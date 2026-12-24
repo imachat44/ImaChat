@@ -408,7 +408,7 @@ fun StatusGifPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(360.dp)
+                            .heightIn(max = 360.dp)
                     ) {
                         items(STATUS_GIF_PRESETS, key = { it.id }) { preset ->
                             Surface(

@@ -3,6 +3,8 @@ package com.example.features.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.ViewGroup
+import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,15 +45,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -96,6 +107,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +116,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.ConfigureFullscreenDialogWindow
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.PrimaryBlue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -358,7 +373,7 @@ fun ChatInAppCameraDialog(
                             withContext(Dispatchers.IO) {
                                 CameraRecentMediaStore.saveFromFile(context, photoFile, isVideo = false)
                             }
-                            onPhotoCaptured(Uri.fromFile(photoFile))
+                            onPhotoCaptured(photoFile.toUri())
                         }
                     }
 
@@ -403,7 +418,7 @@ fun ChatInAppCameraDialog(
                                     withContext(Dispatchers.IO) {
                                         CameraRecentMediaStore.saveFromFile(context, videoFile, isVideo = true)
                                     }
-                                    onVideoCaptured(Uri.fromFile(videoFile))
+                                    onVideoCaptured(videoFile.toUri())
                                 }
                             } else {
                                 Toast.makeText(context, "Video kaydedilemedi.", Toast.LENGTH_SHORT).show()
@@ -444,12 +459,17 @@ fun ChatInAppCameraDialog(
                 onDismiss()
             }
         },
-        properties = DialogProperties(
+        properties = nonDismissingDialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
-        BackHandler {
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false,
+            adjustResize = true
+        )
+        DialogImeBackHandler {
             if (isGalleryExpanded) {
                 isGalleryExpanded = false
             } else {
@@ -457,13 +477,52 @@ fun ChatInAppCameraDialog(
             }
         }
 
+        val topSafeInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
+        val bottomSafeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+        val topInsetDp = topSafeInsets.asPaddingValues().calculateTopPadding()
+        val bottomInsetDp = bottomSafeInsets.asPaddingValues().calculateBottomPadding()
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
             val maxHeightDp = maxHeight
-            val expandedHeightDp = (maxHeightDp * 0.88f).coerceAtLeast(360.dp)
+            val maxWidthDp = maxWidth
+            val usableHeightDp = (maxHeightDp - topInsetDp - bottomInsetDp).coerceAtLeast(240.dp)
+            val isUltraCompactHeight = usableHeightDp < 480.dp
+            val isCompactHeight = usableHeightDp < 660.dp
+            val isNarrowWidth = maxWidthDp < 360.dp
+
+            val shutterOuterSize = when {
+                isUltraCompactHeight -> 58.dp
+                isCompactHeight -> 68.dp
+                else -> 76.dp
+            }
+            val shutterInnerSize = when {
+                isUltraCompactHeight -> 46.dp
+                isCompactHeight -> 54.dp
+                else -> 60.dp
+            }
+            val sideButtonSize = if (isCompactHeight || isNarrowWidth) 48.dp else 50.dp
+            val sideRowHorizontalPadding = when {
+                isNarrowWidth -> 16.dp
+                isUltraCompactHeight -> 24.dp
+                else -> 32.dp
+            }
+            val verticalGap = when {
+                isUltraCompactHeight -> 4.dp
+                isCompactHeight -> 6.dp
+                else -> 10.dp
+            }
+            val bottomRowPadding = when {
+                isUltraCompactHeight -> 6.dp
+                isCompactHeight -> 10.dp
+                else -> 14.dp
+            }
+
+            val maxDrawerHeight = (maxHeightDp - topInsetDp - 12.dp).coerceAtLeast(180.dp)
+            val expandedHeightDp = (maxHeightDp * 0.88f).coerceAtMost(maxDrawerHeight)
             val panelHeight by animateDpAsState(
                 targetValue = if (isGalleryExpanded) expandedHeightDp else 0.dp,
                 animationSpec = spring(
@@ -477,6 +536,10 @@ fun ChatInAppCameraDialog(
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }.also { previewViewRef = it }
@@ -527,20 +590,26 @@ fun ChatInAppCameraDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF0E1117)),
+                        .background(Color(0xFF0E1117))
+                        .padding(
+                            top = topInsetDp + 56.dp,
+                            bottom = bottomInsetDp + (if (isUltraCompactHeight) 132.dp else 230.dp),
+                            start = 24.dp,
+                            end = 24.dp
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 32.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoCamera,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(if (isUltraCompactHeight) 36.dp else 48.dp)
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(if (isUltraCompactHeight) 6.dp else 12.dp))
                         Text(
                             text = msg,
                             color = Color.White.copy(alpha = 0.85f),
@@ -551,7 +620,7 @@ fun ChatInAppCameraDialog(
                 }
             }
 
-            // Top translucent gradient scrim + top actions (Close, Timer, Flash, Flip)
+            // Top translucent gradient scrim + top actions (Close, Timer, Flash)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -560,8 +629,10 @@ fun ChatInAppCameraDialog(
                             colors = listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
                         )
                     )
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .windowInsetsPadding(
+                        topSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(horizontal = 8.dp, vertical = if (isUltraCompactHeight) 4.dp else 8.dp)
                     .align(Alignment.TopCenter)
             ) {
                 Row(
@@ -641,11 +712,13 @@ fun ChatInAppCameraDialog(
                             colors = listOf(
                                 Color.Transparent,
                                 Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.88f)
+                                Color.Black.copy(alpha = 0.90f)
                             )
                         )
                     )
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(
+                        bottomSafeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
             ) {
                 // Quick floating send button if items were selected directly from collapsed thumbnail strip
                 AnimatedVisibility(
@@ -662,7 +735,9 @@ fun ChatInAppCameraDialog(
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("camera_strip_send_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("camera_strip_send_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
@@ -673,13 +748,16 @@ fun ChatInAppCameraDialog(
                         Text(
                             text = "Gönder (${selectedGalleryIds.size})",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Compact gallery thumbnail strip (drag upward to expand)
-                if (!isRecordingVideo) {
+                // Compact gallery thumbnail strip (drag upward to expand); hidden only in ultra-short viewports where a Galeri tab takes its place
+                if (!isRecordingVideo && !isUltraCompactHeight) {
                     CameraCollapsedGalleryStrip(
                         items = galleryItems,
                         selectedIds = selectedGalleryIds,
@@ -693,30 +771,46 @@ fun ChatInAppCameraDialog(
                                 isGalleryExpanded = true
                             }
                         },
-                        onDragStopped = { dragAccumulatedPx = 0f }
+                        onDragStopped = { dragAccumulatedPx = 0f },
+                        compact = isCompactHeight
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(verticalGap))
 
-                // Mode selector: Fotoğraf | Video
+                // Mode selector: Fotoğraf | Video (+ Galeri shortcut in ultra-compact/landscape viewports)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isUltraCompactHeight && !isRecordingVideo) {
+                        CameraModeTab(
+                            label = "GALERİ",
+                            selected = false,
+                            enabled = true,
+                            compact = true,
+                            onClick = { isGalleryExpanded = true },
+                            modifier = Modifier.testTag("camera_compact_gallery_tab")
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     CameraModeTab(
                         label = "FOTOĞRAF",
                         selected = captureMode == CameraCaptureMode.PHOTO,
                         enabled = !isRecordingVideo,
+                        compact = isNarrowWidth || isCompactHeight,
                         onClick = { captureMode = CameraCaptureMode.PHOTO },
                         modifier = Modifier.testTag("camera_mode_photo_tab")
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(if (isNarrowWidth || isUltraCompactHeight) 6.dp else 12.dp))
                     CameraModeTab(
                         label = "VİDEO",
                         selected = captureMode == CameraCaptureMode.VIDEO,
                         enabled = !isRecordingVideo,
+                        compact = isNarrowWidth || isCompactHeight,
                         onClick = {
                             captureMode = CameraCaptureMode.VIDEO
                             val hasAudio = ContextCompat.checkSelfPermission(
@@ -731,14 +825,14 @@ fun ChatInAppCameraDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(verticalGap))
 
                 // Main bottom controls row: Flash | Shutter / Record | Flip camera
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp)
-                        .padding(bottom = 16.dp),
+                        .padding(horizontal = sideRowHorizontalPadding)
+                        .padding(bottom = bottomRowPadding),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -749,7 +843,7 @@ fun ChatInAppCameraDialog(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.16f),
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(sideButtonSize)
                                 .testTag("in_app_camera_flash_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -765,19 +859,24 @@ fun ChatInAppCameraDialog(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = flashState.label,
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (!isUltraCompactHeight) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = flashState.label,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     // Shutter / Video Record button
                     Box(
                         modifier = Modifier
-                            .size(78.dp)
+                            .size(shutterOuterSize)
                             .clip(CircleShape)
                             .border(4.dp, Color.White, CircleShape)
                             .clickable(
@@ -802,21 +901,21 @@ fun ChatInAppCameraDialog(
                         } else if (captureMode == CameraCaptureMode.PHOTO) {
                             Box(
                                 modifier = Modifier
-                                    .size(62.dp)
+                                    .size(shutterInnerSize)
                                     .clip(CircleShape)
                                     .background(Color.White)
                             )
                         } else if (isRecordingVideo) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(if (isUltraCompactHeight) 22.dp else 28.dp)
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(Color(0xFFE53935))
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(62.dp)
+                                    .size(shutterInnerSize)
                                     .clip(CircleShape)
                                     .background(Color(0xFFE53935)),
                                 contentAlignment = Alignment.Center
@@ -825,7 +924,7 @@ fun ChatInAppCameraDialog(
                                     imageVector = Icons.Rounded.Videocam,
                                     contentDescription = "Video çek",
                                     tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(if (isUltraCompactHeight) 22.dp else 26.dp)
                                 )
                             }
                         }
@@ -838,7 +937,7 @@ fun ChatInAppCameraDialog(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.16f),
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(sideButtonSize)
                                 .testTag("in_app_camera_flip_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -852,13 +951,18 @@ fun ChatInAppCameraDialog(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Döndür",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (!isUltraCompactHeight) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Döndür",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -880,6 +984,7 @@ fun ChatInAppCameraDialog(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(panelHeight)
+                        .imePadding()
                 ) {
                     CameraExpandedGalleryPanel(
                         items = galleryItems,
@@ -915,22 +1020,33 @@ private fun CameraModeTab(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         color = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-        modifier = modifier
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        Text(
-            text = label,
-            color = if (selected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.72f),
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 12.dp else 16.dp,
+                vertical = if (compact) 6.dp else 8.dp
+            )
+        ) {
+            Text(
+                text = label,
+                color = if (selected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.72f),
+                fontSize = if (compact) 11.sp else 12.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

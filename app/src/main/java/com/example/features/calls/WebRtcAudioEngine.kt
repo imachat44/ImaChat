@@ -51,6 +51,7 @@ import org.webrtc.VideoCapturer
 import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import java.util.Collections
 import java.util.WeakHashMap
@@ -112,6 +113,9 @@ class WebRtcAudioEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
+    private var attachedLocalTrack: VideoTrack? = null
+    private var attachedRemoteTrack: VideoTrack? = null
+    private var cameraFreezeRecoveryScheduled: Boolean = false
     private var onRemoteVideoTrack: ((VideoTrack?) -> Unit)? = null
     private var onCameraStartFailed: ((String) -> Unit)? = null
     private val initializedRenderers: MutableSet<SurfaceViewRenderer> =
@@ -124,7 +128,8 @@ class WebRtcAudioEngine(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer()
+        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
     )
 
     companion object {
@@ -384,6 +389,19 @@ class WebRtcAudioEngine(
 
             override fun onCameraFreezed(errorDescription: String?) {
                 Log.w(TAG, "Camera frozen: $errorDescription")
+                if (isReleasing || !isCameraEnabled || cameraFreezeRecoveryScheduled) return
+                cameraFreezeRecoveryScheduled = true
+                mainHandler.postDelayed({
+                    cameraFreezeRecoveryScheduled = false
+                    if (isReleasing || !isCameraEnabled) return@postDelayed
+                    val capturer = videoCapturer ?: return@postDelayed
+                    runCatching {
+                        capturer.stopCapture()
+                        capturer.startCapture(640, 480, 24)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Camera freeze recovery failed: ${err.message}")
+                    }
+                }, 800L)
             }
 
             override fun onCameraOpening(cameraName: String?) {
@@ -399,8 +417,8 @@ class WebRtcAudioEngine(
         enableNoiseSuppression: Boolean,
         enableVideo: Boolean = false
     ) {
-        isReleasing = false
         closePeerConnectionOnly()
+        isReleasing = false
         ensureFactoryInitialized(appContext)
         remoteDescriptionSet = false
         pendingRemoteCandidates.clear()
@@ -420,6 +438,8 @@ class WebRtcAudioEngine(
 
         val encoderFactory = if (effectiveVideo) {
             runCatching {
+                DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, true)
+            }.recoverCatching {
                 DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, false)
             }.onFailure {
                 Log.w(TAG, "DefaultVideoEncoderFactory failed: ${it.message}")
@@ -445,6 +465,10 @@ class WebRtcAudioEngine(
 
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
+            iceCandidatePoolSize = 4
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
 
@@ -506,6 +530,7 @@ class WebRtcAudioEngine(
         if (effectiveVideo) {
             if (!hasCameraPermission()) {
                 isCameraEnabled = false
+                ensureReceiveOnlyVideoTransceiver(pc)
                 mainHandler.post {
                     onCameraStartFailed?.invoke("Kamera izni verilmedi; sesli görüşme devam ediyor.")
                 }
@@ -515,10 +540,27 @@ class WebRtcAudioEngine(
                 } catch (e: Throwable) {
                     Log.e(TAG, "Local video start failed: ${e.message}", e)
                     isCameraEnabled = false
+                    ensureReceiveOnlyVideoTransceiver(pc)
                     mainHandler.post {
                         onCameraStartFailed?.invoke("Kamera başlatılamadı; sesli görüşme devam ediyor.")
                     }
                 }
+            }
+        }
+    }
+
+    private fun ensureReceiveOnlyVideoTransceiver(pc: PeerConnection) {
+        runCatching {
+            val hasVideoTransceiver = pc.transceivers.any {
+                it.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+            }
+            if (!hasVideoTransceiver) {
+                pc.addTransceiver(
+                    org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                    org.webrtc.RtpTransceiver.RtpTransceiverInit(
+                        org.webrtc.RtpTransceiver.RtpTransceiverDirection.RECV_ONLY
+                    )
+                )
             }
         }
     }
@@ -530,12 +572,13 @@ class WebRtcAudioEngine(
         mainHandler.post {
             if (isReleasing || remoteVideoTrack !== videoTrack) return@post
             val renderer = remoteRenderer
-            if (renderer != null && renderer in initializedRenderers) {
-                runCatching { videoTrack.removeSink(renderer) }
+            if (renderer != null && renderer in initializedRenderers && attachedRemoteTrack !== videoTrack) {
+                runCatching { attachedRemoteTrack?.removeSink(renderer) }
                 runCatching { videoTrack.addSink(renderer) }
+                attachedRemoteTrack = videoTrack
             }
+            onRemoteVideoTrack?.invoke(videoTrack)
         }
-        onRemoteVideoTrack?.invoke(videoTrack)
     }
 
     private fun attachRemoteTrackIfPresent(pc: PeerConnection) {
@@ -571,7 +614,7 @@ class WebRtcAudioEngine(
         val best = formats.minByOrNull { fmt ->
             kotlin.math.abs(fmt.width - targetW) + kotlin.math.abs(fmt.height - targetH)
         } ?: return Triple(targetW, targetH, 24)
-        val maxFps = (best.framerate.max / 1000).coerceIn(15, 30)
+        val maxFps = (best.framerate.max / 1000).coerceIn(15, 24)
         return Triple(best.width, best.height, maxFps)
     }
 
@@ -635,6 +678,7 @@ class WebRtcAudioEngine(
             setEnabled(true)
         }
         localVideoSender = pc.addTrack(vTrack, listOf("IMACHAT_STREAM_0"))
+        setVideoQualityConstrained(false)
         videoCapturer = capturer
         surfaceTextureHelper = helper
         videoSource = source
@@ -643,58 +687,68 @@ class WebRtcAudioEngine(
         mainHandler.post {
             if (isReleasing || localVideoTrack !== vTrack) return@post
             val renderer = localRenderer
-            if (renderer != null && renderer in initializedRenderers) {
-                runCatching { vTrack.removeSink(renderer) }
+            if (renderer != null && renderer in initializedRenderers && attachedLocalTrack !== vTrack) {
+                runCatching { attachedLocalTrack?.removeSink(renderer) }
                 runCatching { vTrack.addSink(renderer) }
+                attachedLocalTrack = vTrack
             }
         }
     }
 
-    private fun applyRoundedCorners(view: View, cornerRadiusDp: Float) {
+    private fun applyRoundedCorners(view: View, cornerRadiusDp: Float, enabled: Boolean) {
         runCatching {
-            val radiusPx = cornerRadiusDp * view.resources.displayMetrics.density
-            view.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(target: View, outline: Outline) {
-                    if (target.width > 0 && target.height > 0) {
-                        outline.setRoundRect(0, 0, target.width, target.height, radiusPx)
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val radiusPx = cornerRadiusDp * view.resources.displayMetrics.density
+                view.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(target: View, outline: Outline) {
+                        if (target.width > 0 && target.height > 0) {
+                            outline.setRoundRect(0, 0, target.width, target.height, radiusPx)
+                        }
                     }
                 }
+                view.clipToOutline = true
+            } else {
+                view.clipToOutline = false
+                view.outlineProvider = ViewOutlineProvider.BACKGROUND
             }
-            view.clipToOutline = true
         }
     }
 
-    fun attachLocalRenderer(renderer: SurfaceViewRenderer) {
+    fun attachLocalRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = true) {
         if (localRenderer === renderer && renderer in initializedRenderers) {
-            localVideoTrack?.let { track ->
-                if (!isReleasing) {
-                    runCatching { track.removeSink(renderer) }
-                    runCatching { track.addSink(renderer) }
-                }
+            runCatching { renderer.setMirror(isCameraFront) }
+            applyRoundedCorners(renderer, 18f, isPip)
+            val track = localVideoTrack
+            if (track != null && !isReleasing && attachedLocalTrack !== track) {
+                runCatching { attachedLocalTrack?.removeSink(renderer) }
+                runCatching { track.addSink(renderer) }
+                attachedLocalTrack = track
             }
             return
         }
         localRenderer?.let { old ->
             if (!isReleasing) {
                 runCatching { localVideoTrack?.removeSink(old) }
+                runCatching { attachedLocalTrack?.removeSink(old) }
             }
         }
+        attachedLocalTrack = null
         localRenderer = renderer
         try {
             val egl = getOrCreateEglBase() ?: return
             if (renderer !in initializedRenderers) {
-                runCatching { renderer.setZOrderMediaOverlay(true) }
+                runCatching { renderer.setZOrderMediaOverlay(isPip) }
                 renderer.init(egl.eglBaseContext, null)
                 initializedRenderers.add(renderer)
             }
             runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
             runCatching { renderer.setMirror(isCameraFront) }
             runCatching { renderer.setEnableHardwareScaler(true) }
-            applyRoundedCorners(renderer, 16f)
+            applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
                 localVideoTrack?.let { track ->
-                    runCatching { track.removeSink(renderer) }
                     runCatching { track.addSink(renderer) }
+                    attachedLocalTrack = track
                 }
             }
         } catch (e: Throwable) {
@@ -702,36 +756,40 @@ class WebRtcAudioEngine(
         }
     }
 
-    fun attachRemoteRenderer(renderer: SurfaceViewRenderer) {
+    fun attachRemoteRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = false) {
         if (remoteRenderer === renderer && renderer in initializedRenderers) {
-            remoteVideoTrack?.let { track ->
-                if (!isReleasing) {
-                    runCatching { track.removeSink(renderer) }
-                    runCatching { track.addSink(renderer) }
-                }
+            applyRoundedCorners(renderer, 18f, isPip)
+            val track = remoteVideoTrack
+            if (track != null && !isReleasing && attachedRemoteTrack !== track) {
+                runCatching { attachedRemoteTrack?.removeSink(renderer) }
+                runCatching { track.addSink(renderer) }
+                attachedRemoteTrack = track
             }
             return
         }
         remoteRenderer?.let { old ->
             if (!isReleasing) {
                 runCatching { remoteVideoTrack?.removeSink(old) }
+                runCatching { attachedRemoteTrack?.removeSink(old) }
             }
         }
+        attachedRemoteTrack = null
         remoteRenderer = renderer
         try {
             val egl = getOrCreateEglBase() ?: return
             if (renderer !in initializedRenderers) {
-                runCatching { renderer.setZOrderMediaOverlay(false) }
+                runCatching { renderer.setZOrderMediaOverlay(isPip) }
                 renderer.init(egl.eglBaseContext, null)
                 initializedRenderers.add(renderer)
             }
             runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
             runCatching { renderer.setMirror(false) }
             runCatching { renderer.setEnableHardwareScaler(true) }
+            applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
                 remoteVideoTrack?.let { track ->
-                    runCatching { track.removeSink(renderer) }
                     runCatching { track.addSink(renderer) }
+                    attachedRemoteTrack = track
                 }
             }
         } catch (e: Throwable) {
@@ -807,6 +865,30 @@ class WebRtcAudioEngine(
 
     fun isVideoCall(): Boolean = isVideoEnabled
 
+    fun setVideoQualityConstrained(constrained: Boolean) {
+        val sender = localVideoSender ?: return
+        runCatching {
+            val params = sender.parameters ?: return@runCatching
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            val maxBitrate = if (constrained) 350_000 else 900_000
+            val minBitrate = if (constrained) 80_000 else 120_000
+            val maxFps = if (constrained) 15 else 24
+            params.encodings?.forEach { enc ->
+                enc.maxBitrateBps = maxBitrate
+                enc.minBitrateBps = minBitrate
+                enc.maxFramerate = maxFps
+            }
+            sender.parameters = params
+        }
+    }
+
+    fun restartIce() {
+        runCatching {
+            peerConnection?.restartIce()
+        }
+    }
+
+    fun isFrontCameraActive(): Boolean = isCameraFront
 
     fun createOffer(onOfferCreated: (String) -> Unit, onError: (String) -> Unit) {
         val pc = peerConnection ?: return onError("Arama motoru hazır değil.")
@@ -996,6 +1078,9 @@ class WebRtcAudioEngine(
         // 1. Detach sinks from tracks WITHOUT releasing SurfaceViewRenderers while Compose still holds them
         localRenderer?.let { r -> runCatching { localVideoTrack?.removeSink(r) } }
         remoteRenderer?.let { r -> runCatching { remoteVideoTrack?.removeSink(r) } }
+        attachedLocalTrack = null
+        attachedRemoteTrack = null
+        cameraFreezeRecoveryScheduled = false
 
         // 2. Stop and dispose camera capturer first
         val capturerToClose = videoCapturer

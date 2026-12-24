@@ -371,7 +371,8 @@ class ChatRepository(
         forwardedFrom: String? = null,
         sharedStatus: StatusStory? = null,
         sharedPost: ProfilePost? = null,
-        sharedProfile: PublicProfile? = null
+        sharedProfile: PublicProfile? = null,
+        customPreview: String? = null
     ): Result<String> {
         val uid = requireUid()
         if (chatRoom.chatType == ChatType.GROUP.name && uid !in chatRoom.memberUids) {
@@ -401,7 +402,7 @@ class ChatRepository(
         }
         val effectiveMemberUids = (chatRoom.memberUids.filter { it.isNotBlank() } + uid).distinct().take(50)
         val msgRef = db.collection("chats").document(chatId).collection("messages").document()
-        val preview = when (messageType) {
+        val preview = customPreview?.takeIf { it.isNotBlank() }?.take(450) ?: when (messageType) {
             MessageType.TEXT -> text.trim()
             MessageType.IMAGE -> "📷 Fotoğraf"
             MessageType.VIDEO -> "🎥 Video"
@@ -929,6 +930,48 @@ class ChatRepository(
         }
     }
 
+    suspend fun deleteAlbumPhoto(
+        chatId: String,
+        targetMessage: ChatMessage,
+        albumMessages: List<ChatMessage>
+    ): Result<Unit> {
+        val path = "chats/$chatId/messages/${targetMessage.id}"
+        return try {
+            val uid = requireUid()
+            if (targetMessage.senderId != uid) {
+                return Result.failure(IllegalStateException("Yalnızca kendi gönderdiğiniz fotoğrafları silebilirsiniz."))
+            }
+            val remaining = albumMessages.filter { it.id != targetMessage.id }
+            val captionToCarry = targetMessage.text.trim()
+            if (captionToCarry.isNotEmpty() &&
+                remaining.isNotEmpty() &&
+                remaining.none { it.text.isNotBlank() }
+            ) {
+                val carryTarget = remaining.first()
+                if (carryTarget.senderId == uid) {
+                    runCatching {
+                        db.collection("chats").document(chatId)
+                            .collection("messages").document(carryTarget.id)
+                            .update(
+                                mapOf(
+                                    "text" to captionToCarry.take(4000),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
+            }
+            db.document(path).delete().await()
+            refreshChatPreviewAfterMutation(chatId, uid)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun refreshChatPreviewAfterMutation(chatId: String, uid: String) {
         runCatching {
             val chatRef = db.collection("chats").document(chatId)
@@ -1445,7 +1488,8 @@ class ChatRepository(
             }
             val chatSnap = db.document(chatPath).get().await()
             val currentName = (chatSnap.getString("groupName") ?: chatRoom.groupName).ifBlank { "Grup" }.take(80)
-            val currentDesc = (chatSnap.getString("groupDescription") ?: chatRoom.groupDescription).take(300)
+            val rawDesc = chatSnap.getString("groupDescription") ?: chatRoom.groupDescription
+            val currentDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(rawDesc).take(300)
             val currentPhoto = (chatSnap.getString("groupPhotoUrl") ?: chatRoom.groupPhotoUrl)
                 .takeIf { it.length <= 350000 }
                 .orEmpty()
@@ -1511,7 +1555,8 @@ class ChatRepository(
             val chatSnap = db.document(chatPath).get().await()
             val oldCode = chatSnap.getString("inviteCode").orEmpty().trim()
             val currentName = (chatSnap.getString("groupName") ?: chatRoom.groupName).ifBlank { "Grup" }.take(80)
-            val currentDesc = (chatSnap.getString("groupDescription") ?: chatRoom.groupDescription).take(300)
+            val rawDesc = chatSnap.getString("groupDescription") ?: chatRoom.groupDescription
+            val currentDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(rawDesc).take(300)
             val currentPhoto = (chatSnap.getString("groupPhotoUrl") ?: chatRoom.groupPhotoUrl)
                 .takeIf { it.length <= 350000 }
                 .orEmpty()
@@ -1727,12 +1772,15 @@ class ChatRepository(
                 return Result.failure(IllegalStateException("Yalnızca grup yöneticileri grup bilgilerini düzenleyebilir."))
             }
             val cleanName = trimmedName.take(80)
-            val cleanDesc = groupDescription.trim().take(300)
+            val visibleDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(groupDescription)
+            val preserveAdminPin = com.example.core.util.ChatPinUtils.parseOnlyAdminsCanPin(chatRoom.groupDescription)
+            val encodedDesc = com.example.core.util.ChatPinUtils.encodeGroupDescription(visibleDesc, preserveAdminPin)
+            val inviteDesc = visibleDesc.take(300)
             val cleanPhoto = groupPhotoUrl.takeIf { it.length <= 350000 }.orEmpty()
             db.document(path).update(
                 mapOf(
                     "groupName" to cleanName,
-                    "groupDescription" to cleanDesc,
+                    "groupDescription" to encodedDesc,
                     "groupPhotoUrl" to cleanPhoto,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1743,7 +1791,7 @@ class ChatRepository(
                     db.collection("group_invites").document(inviteCode).update(
                         mapOf(
                             "groupName" to cleanName,
-                            "groupDescription" to cleanDesc,
+                            "groupDescription" to inviteDesc,
                             "groupPhotoUrl" to cleanPhoto,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1801,6 +1849,110 @@ class ChatRepository(
                 )
             ).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setOnlyAdminsCanPin(
+        chatRoom: ChatRoom,
+        onlyAdminsCanPin: Boolean
+    ): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri sabitleme ayarını değiştirebilir."))
+            }
+            val snap = db.document(path).get().await()
+            val currentRawDesc = snap.getString("groupDescription") ?: chatRoom.groupDescription
+            val encodedDesc = com.example.core.util.ChatPinUtils.encodeGroupDescription(
+                visibleDescription = currentRawDesc,
+                onlyAdminsCanPin = onlyAdminsCanPin
+            )
+            db.document(path).update(
+                mapOf(
+                    "groupDescription" to encodedDesc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePinMessage(
+        chatRoom: ChatRoom,
+        message: ChatMessage,
+        allMessages: List<ChatMessage>
+    ): Result<Boolean> {
+        if (chatRoom.id.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Mesaj bilgisi bulunamadı."))
+        }
+        val path = "chats/${chatRoom.id}/messages/${message.id}"
+        return try {
+            val uid = requireUid()
+            if (message.deletedForEveryone) {
+                return Result.failure(IllegalStateException("Silinmiş mesaj sabitlenemez."))
+            }
+            val isGroup = chatRoom.chatType == ChatType.GROUP.name
+            val onlyAdmins = isGroup && com.example.core.util.ChatPinUtils.parseOnlyAdminsCanPin(chatRoom.groupDescription)
+            if (onlyAdmins && uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Bu grupta yalnızca yöneticiler mesaj sabitleyebilir."))
+            }
+            val currentlyPinned = com.example.core.util.ChatPinUtils.isMessagePinned(message)
+            if (!currentlyPinned) {
+                val otherPinnedCount = allMessages.count {
+                    it.id != message.id && com.example.core.util.ChatPinUtils.isMessagePinned(it)
+                }
+                if (otherPinnedCount >= com.example.core.util.ChatPinUtils.MAX_PINNED_MESSAGES) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "En fazla ${com.example.core.util.ChatPinUtils.MAX_PINNED_MESSAGES} mesaj sabitlenebilir. Yeni mesaj sabitlemek için önce sabitlenmiş bir mesajı kaldırın."
+                        )
+                    )
+                }
+            }
+            val msgRef = db.document(path)
+            val nowPinned = db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Mesaj bulunamadı.")
+                }
+                val rawMap = snap.get("reactions") as? Map<*, *>
+                val updated = rawMap?.entries
+                    ?.mapNotNull { (k, v) ->
+                        val key = k?.toString()?.trim().orEmpty()
+                        if (key.isEmpty() || (key.startsWith("__") && key.endsWith("__"))) null
+                        else key to (v?.toString() ?: "")
+                    }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                val pinKey = com.example.core.util.ChatPinUtils.PIN_REACTION_KEY
+                val willPin = !updated.containsKey(pinKey)
+                if (willPin) {
+                    updated[pinKey] = System.currentTimeMillis().toString()
+                } else {
+                    updated.remove(pinKey)
+                }
+                tx.update(
+                    msgRef,
+                    mapOf(
+                        "reactions" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                willPin
+            }.await()
+            Result.success(nowPinned)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -93,8 +93,16 @@ fun ProfilePhotoViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(usePlatformDefaultWidth = false)
+        properties = nonDismissingDialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false
+        )
+        DialogImeBackHandler(onDismiss = onDismiss)
         Box(
             modifier = Modifier
                 .fillMaxSize()

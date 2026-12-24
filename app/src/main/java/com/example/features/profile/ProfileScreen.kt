@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -123,6 +124,7 @@ import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
 import com.example.core.model.UserAccount
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.core.util.BirthdayUtils
 import com.example.core.util.MediaUtils
 import com.example.core.util.ProfileLinksUtils
 import com.example.core.util.ProfilePhotoUtils
@@ -130,17 +132,25 @@ import com.example.features.status.StatusAuthorGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.BirthdayCelebrationAvatarFrame
+import com.example.ui.components.BirthdayCelebrationBanner
+import com.example.ui.components.BirthdayConfettiRainOverlay
+import com.example.ui.components.BirthdayDateChip
+import com.example.ui.components.BirthdayEditorSection
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.ProfilePhotoViewerDialog
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
+import com.example.ui.components.rememberIsBirthdayToday
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PurpleAccent
@@ -167,6 +177,7 @@ fun ProfileScreen(
     onOpenAdminPanel: (() -> Unit)? = null,
     onOpenAccountSwitcher: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
+    autoPlayPostVideos: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -254,7 +265,8 @@ fun ProfileScreen(
                             inspectedUserUid = null
                             onStartChatWithUser(target)
                         },
-                        onCallClick = onCallUser?.let { cb -> { cb(target) } }
+                        onCallClick = onCallUser?.let { cb -> { cb(target) } },
+                        autoPlayPostVideos = autoPlayPostVideos
                     )
                 } else {
                     UserNotFoundProfileScreen(onBack = { inspectedUserUid = null })
@@ -276,13 +288,13 @@ fun ProfileScreen(
                     account = account,
                     onBack = { subScreen = ProfileSubScreen.MAIN },
                     onChangeUsernameClick = onChangeUsernameClick,
-                    onSave = { name, bio, website, isPrivate, photoUrl, photoUrls, coverUrl ->
+                    onSave = { name, bio, website, encodedBirthday, isPrivate, photoUrl, photoUrls, coverUrl ->
                         profileViewModel.updateProfile(
                             displayName = name,
                             bio = bio,
                             website = website,
-                            city = "",
-                            birthDate = "",
+                            city = encodedBirthday,
+                            birthDate = encodedBirthday,
                             privateAccount = isPrivate,
                             photoUrl = photoUrl,
                             photoUrls = photoUrls,
@@ -309,9 +321,20 @@ fun ProfileScreen(
         ImeAwareBackHandler { onBack() }
     }
 
-    Scaffold(
-        modifier = modifier,
-        contentWindowInsets = WindowInsets.statusBars,
+    val ownAccountForBirthday = (accountState as? UiState.Success)?.data
+    val myBirthday = remember(ownAccountForBirthday?.birthDate, ownAccountForBirthday?.city) {
+        if (ownAccountForBirthday != null) {
+            BirthdayUtils.resolve(ownAccountForBirthday.birthDate, ownAccountForBirthday.city)
+        } else {
+            null
+        }
+    }
+    val isMyBirthdayToday = rememberIsBirthdayToday(myBirthday)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -432,44 +455,59 @@ fun ProfileScreen(
                             }
                         }
 
-                        Box(
+                        BirthdayCelebrationAvatarFrame(
+                            birthday = myBirthday,
+                            avatarSize = 98.dp,
+                            isActive = isMyBirthdayToday,
                             modifier = Modifier
-                                .padding(start = 20.dp)
-                                .offset(y = 108.dp)
-                                .size(98.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.background)
-                                .border(
-                                    width = 2.5.dp,
-                                    brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
-                                    shape = CircleShape
+                                .padding(
+                                    start = if (isMyBirthdayToday) 10.dp else 20.dp,
+                                    top = if (isMyBirthdayToday) 117.dp else 127.dp
                                 )
-                                .clickable { showOwnEnlargedPhoto = true }
-                                .padding(4.dp)
-                                .testTag("own_profile_avatar_zoom_button")
                         ) {
-                            UserAvatar(
-                                photoUrl = account.photoUrl,
-                                displayName = account.displayName,
-                                size = 90.dp
-                            )
-                            val ownPhotosCount = ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).size
-                            if (ownPhotosCount > 1) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = PrimaryBlue,
-                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(24.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = ownPhotosCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                            Box(
+                                modifier = Modifier
+                                    .size(98.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .then(
+                                        if (!isMyBirthdayToday) {
+                                            Modifier.border(
+                                                width = 2.5.dp,
+                                                brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
+                                                shape = CircleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable { showOwnEnlargedPhoto = true }
+                                    .padding(4.dp)
+                                    .testTag("own_profile_avatar_zoom_button")
+                            ) {
+                                UserAvatar(
+                                    photoUrl = account.photoUrl,
+                                    displayName = account.displayName,
+                                    size = 90.dp
+                                )
+                                val ownPhotosCount = ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).size
+                                if (ownPhotosCount > 1) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = PrimaryBlue,
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(24.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = ownPhotosCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -486,7 +524,7 @@ fun ProfileScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(56.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                         FlowRow(
@@ -566,6 +604,23 @@ fun ProfileScreen(
                                 onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
                             )
                             Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
+                        }
+
+                        if (myBirthday != null && myBirthday.showOnProfile) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            BirthdayDateChip(
+                                birthday = myBirthday,
+                                isBirthdayToday = isMyBirthdayToday
+                            )
+                        }
+
+                        if (isMyBirthdayToday && myBirthday != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            BirthdayCelebrationBanner(
+                                displayName = account.displayName,
+                                birthday = myBirthday,
+                                isOwnProfile = true
+                            )
                         }
 
                         if (account.website.isNotBlank()) {
@@ -690,9 +745,9 @@ fun ProfileScreen(
                         onAddPostToStory = onAddPostToStory,
                         onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
                         onAddPostClick = {
-                            postGalleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            editingPost = null
+                            draftPostImages = emptyList()
+                            showPostComposer = true
                         },
                         onEditPost = { post ->
                             editingPost = post
@@ -701,11 +756,18 @@ fun ProfileScreen(
                         },
                         onDeletePost = { post ->
                             profileViewModel.deletePost(post.id)
-                        }
+                        },
+                        autoPlayVideos = autoPlayPostVideos
                     )
                 }
             }
         }
+        }
+        BirthdayConfettiRainOverlay(
+            isActive = isMyBirthdayToday,
+            triggerKey = ownAccountForBirthday?.uid ?: profileViewModel.currentUserId,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     if (showPostComposer) {
@@ -822,7 +884,11 @@ fun ProfileScreen(
     }
 
     if (showOwnerRequestsSheet) {
-        ModalBottomSheet(onDismissRequest = { showOwnerRequestsSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showOwnerRequestsSheet = false },
+            properties = nonDismissingModalSheetProperties()
+        ) {
+            ModalSheetImeBackHandler(onDismiss = { showOwnerRequestsSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -852,7 +918,7 @@ fun ProfileScreen(
                     LazyColumn(
                         state = reqListState,
                         modifier = Modifier
-                            .height(300.dp)
+                            .heightIn(max = 300.dp)
                             .lazyListScrollbar(reqListState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -927,7 +993,7 @@ private fun EditProfileScreen(
     account: UserAccount,
     onBack: () -> Unit,
     onChangeUsernameClick: () -> Unit,
-    onSave: (String, String, String, Boolean, String?, List<String>, String?) -> Unit
+    onSave: (String, String, String, String, Boolean, String?, List<String>, String?) -> Unit
 ) {
     ImeAwareBackHandler { onBack() }
     val context = LocalContext.current
@@ -942,6 +1008,9 @@ private fun EditProfileScreen(
     }
     var draftLinkLabel by remember { mutableStateOf("") }
     var draftLinkUrl by remember { mutableStateOf("") }
+    var birthdayInfo by remember(account.uid, account.birthDate, account.city) {
+        mutableStateOf(BirthdayUtils.resolve(account.birthDate, account.city))
+    }
     var privateAccount by remember { mutableStateOf(account.privateAccount) }
     var profilePhotos by remember(account.uid, account.photoUrl, account.photoUrls) {
         mutableStateOf(ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls))
@@ -1023,7 +1092,8 @@ private fun EditProfileScreen(
                             profileLinks
                         }
                         val serializedWebsite = ProfileLinksUtils.serializeLinks(finalLinks)
-                        onSave(displayName, bio, serializedWebsite, privateAccount, mainPhotoUrl, profilePhotos, newCoverUrl)
+                        val encodedBirthday = BirthdayUtils.encode(birthdayInfo)
+                        onSave(displayName, bio, serializedWebsite, encodedBirthday, privateAccount, mainPhotoUrl, profilePhotos, newCoverUrl)
                     }) {
                         Text(strings.save, color = PrimaryBlue, fontWeight = FontWeight.Bold)
                     }
@@ -1362,6 +1432,10 @@ private fun EditProfileScreen(
                 onDraftUrlChange = { draftLinkUrl = it },
                 onLinksChange = { profileLinks = it }
             )
+            BirthdayEditorSection(
+                birthday = birthdayInfo,
+                onBirthdayChange = { birthdayInfo = it }
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1604,7 +1678,8 @@ fun OtherUserProfileScreen(
     onInspectUserProfile: (String) -> Unit = {},
     onBack: () -> Unit,
     onMessageClick: () -> Unit,
-    onCallClick: (() -> Unit)? = null
+    onCallClick: (() -> Unit)? = null,
+    autoPlayPostVideos: Boolean = true
 ) {
     if (target.accountFrozen) {
         UserNotFoundProfileScreen(onBack = onBack)
@@ -1639,6 +1714,8 @@ fun OtherUserProfileScreen(
     }
 
     val isTargetOfficialAccount = isOfficialVerifiedUsername(target.username)
+    val targetBirthday = remember(target.city) { BirthdayUtils.parse(target.city) }
+    val isTargetBirthdayToday = rememberIsBirthdayToday(targetBirthday)
     val canViewPosts = !target.privateAccount || isFollowing
     val canInspectFollowLists = !isTargetOfficialAccount && !target.privateAccount && isFollowing
     val targetPosts by profileViewModel.observePostsForUser(
@@ -1675,8 +1752,9 @@ fun OtherUserProfileScreen(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.statusBars,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -1717,105 +1795,134 @@ fun OtherUserProfileScreen(
                 .verticalScrollbar(scrollState)
                 .verticalScroll(scrollState)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise, PurpleAccent)))
-            ) {
-                if (target.coverUrl.isNotBlank()) {
-                    AsyncImage(model = target.coverUrl, contentDescription = "Kapak", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                }
-            }
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise, PurpleAccent)))
                 ) {
-                    Box {
-                        UserAvatar(
-                            photoUrl = target.photoUrl,
-                            displayName = target.displayName,
-                            size = 78.dp,
-                            isOnline = target.onlineNow,
-                            hasUnseenStory = authorStatusGroup?.hasUnseen == true,
-                            hasSeenStory = authorStatusGroup != null && !authorStatusGroup.hasUnseen,
+                    if (target.coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = target.coverUrl,
+                            contentDescription = "Kapak",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                val hasTargetStoryRing = authorStatusGroup != null
+                val otherRingPadding = 3.dp
+                Box(
+                    modifier = Modifier
+                        .padding(
+                            start = if (isTargetBirthdayToday) 10.dp else 20.dp,
+                            top = if (isTargetBirthdayToday) 106.dp else 116.dp
+                        )
+                ) {
+                    BirthdayCelebrationAvatarFrame(
+                        birthday = targetBirthday,
+                        avatarSize = 78.dp + otherRingPadding * 2 + if (hasTargetStoryRing) 6.dp else 0.dp,
+                        isActive = isTargetBirthdayToday
+                    ) {
+                        Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable {
-                                    if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                                        showOtherAvatarMenu = true
-                                    } else {
-                                        showOtherEnlargedPhoto = true
+                                .background(MaterialTheme.colorScheme.background)
+                                .padding(otherRingPadding)
+                        ) {
+                            UserAvatar(
+                                photoUrl = target.photoUrl,
+                                displayName = target.displayName,
+                                size = 78.dp,
+                                isOnline = target.onlineNow,
+                                hasUnseenStory = authorStatusGroup?.hasUnseen == true,
+                                hasSeenStory = authorStatusGroup != null && !authorStatusGroup.hasUnseen,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                                            showOtherAvatarMenu = true
+                                        } else {
+                                            showOtherEnlargedPhoto = true
+                                        }
                                     }
-                                }
-                                .testTag("other_profile_avatar_status_ring")
-                        )
-                        if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                            DropdownMenu(
-                                expanded = showOtherAvatarMenu,
-                                onDismissRequest = { showOtherAvatarMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Profil Fotoğrafını Büyüt") },
-                                    onClick = {
-                                        showOtherAvatarMenu = false
-                                        showOtherEnlargedPhoto = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Durumları Görüntüle (${authorStatusGroup.stories.size})") },
-                                    onClick = {
-                                        showOtherAvatarMenu = false
-                                        onOpenStatusGroup(authorStatusGroup)
-                                    }
-                                )
-                            }
+                                    .testTag("other_profile_avatar_status_ring")
+                            )
                         }
                     }
-                    if (showOtherEnlargedPhoto) {
-                        ProfilePhotoViewerDialog(
-                            photoUrl = target.photoUrl,
-                            displayName = target.displayName,
-                            username = target.username,
-                            photoUrls = target.photoUrls,
-                            onDismiss = { showOtherEnlargedPhoto = false }
-                        )
-                    }
                     if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                        Surface(
-                            onClick = { onOpenStatusGroup(authorStatusGroup) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.testTag("other_profile_view_status_chip")
+                        DropdownMenu(
+                            expanded = showOtherAvatarMenu,
+                            onDismissRequest = { showOtherAvatarMenu = false }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoStories,
-                                    contentDescription = "Durumları görüntüle",
-                                    tint = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${authorStatusGroup.stories.size} aktif durum",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            DropdownMenuItem(
+                                text = { Text("Profil Fotoğrafını Büyüt") },
+                                onClick = {
+                                    showOtherAvatarMenu = false
+                                    showOtherEnlargedPhoto = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Durumları Görüntüle (${authorStatusGroup.stories.size})") },
+                                onClick = {
+                                    showOtherAvatarMenu = false
+                                    onOpenStatusGroup(authorStatusGroup)
+                                }
+                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                    Surface(
+                        onClick = { onOpenStatusGroup(authorStatusGroup) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(
+                                start = if (isTargetBirthdayToday) 124.dp else 116.dp,
+                                end = 20.dp,
+                                bottom = 10.dp
+                            )
+                            .testTag("other_profile_view_status_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = "Durumları görüntüle",
+                                tint = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${authorStatusGroup.stories.size} aktif durum",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            if (showOtherEnlargedPhoto) {
+                ProfilePhotoViewerDialog(
+                    photoUrl = target.photoUrl,
+                    displayName = target.displayName,
+                    username = target.username,
+                    photoUrls = target.photoUrls,
+                    onDismiss = { showOtherEnlargedPhoto = false }
+                )
+            }
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -1844,6 +1951,22 @@ fun OtherUserProfileScreen(
                         onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
                     )
                     Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (targetBirthday != null && targetBirthday.showOnProfile) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    BirthdayDateChip(
+                        birthday = targetBirthday,
+                        isBirthdayToday = isTargetBirthdayToday
+                    )
+                }
+                if (isTargetBirthdayToday && targetBirthday != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    BirthdayCelebrationBanner(
+                        displayName = target.displayName,
+                        birthday = targetBirthday,
+                        isOwnProfile = false,
+                        onCelebrateClick = onMessageClick
+                    )
                 }
                 if (target.website.isNotBlank()) {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -2082,9 +2205,16 @@ fun OtherUserProfileScreen(
                 onInspectUserProfile = onInspectUserProfile,
                 onAddPostClick = {},
                 onEditPost = {},
-                onDeletePost = {}
+                onDeletePost = {},
+                autoPlayVideos = autoPlayPostVideos
             )
         }
+        }
+        BirthdayConfettiRainOverlay(
+            isActive = isTargetBirthdayToday,
+            triggerKey = target.uid,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     if (showFollowListSheet && canInspectFollowLists) {
@@ -2107,11 +2237,11 @@ fun OtherUserProfileScreen(
         var reason by remember { mutableStateOf("Spam") }
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text(strings.report) },
             text = {
                 Column {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showReportDialog = false })
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
@@ -2189,8 +2319,10 @@ private fun OtherUserFollowListsSheet(
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = nonDismissingModalSheetProperties()
     ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2229,7 +2361,7 @@ private fun OtherUserFollowListsSheet(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(320.dp)
+                            .heightIn(max = 320.dp)
                             .lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -2283,7 +2415,7 @@ private fun OtherUserFollowListsSheet(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(320.dp)
+                            .heightIn(max = 320.dp)
                             .lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

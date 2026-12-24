@@ -171,7 +171,7 @@ class ImaChatNotificationSyncJobService : JobService() {
                 if (call.id.isBlank() || call.calleeUid != uid || call.status != CallStatus.RINGING.name) return@forEach
                 if (call.callerUid in blockedUids) return@forEach
                 val createdMs = call.createdAt?.toDate()?.time ?: nowMs
-                if ((nowMs - createdMs) in -10_000L..65_000L) {
+                if ((nowMs - createdMs) in -10_000L..90_000L) {
                     val sorted = listOf(call.callerUid, call.calleeUid).sorted()
                     val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                     ImaChatNotificationHelper.showIncomingCallNotification(
@@ -194,7 +194,7 @@ class ImaChatNotificationSyncJobService : JobService() {
                 if (uid in gcall.joinedUids || uid in gcall.declinedUids) return@forEach
                 if (gcall.starterUid in blockedUids) return@forEach
                 val updatedMs = gcall.updatedAt?.toDate()?.time ?: gcall.createdAt?.toDate()?.time ?: nowMs
-                if ((nowMs - updatedMs) in -10_000L..120_000L) {
+                if ((nowMs - updatedMs) in -10_000L..180_000L) {
                     val isVideo = gcall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                     ImaChatNotificationHelper.showIncomingCallNotification(
                         context = context,

@@ -138,6 +138,7 @@ fun ImaChatAdminScreen(
     val reports by adminViewModel.allReports.collectAsStateWithLifecycle()
     val moderations by adminViewModel.allModerations.collectAsStateWithLifecycle()
     val channels by adminViewModel.allChannels.collectAsStateWithLifecycle()
+    val posts by adminViewModel.allPosts.collectAsStateWithLifecycle()
     val isBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
     var selectedAdminTab by rememberSaveable { mutableIntStateOf(0) }
     val openReportsCount = remember(reports) { reports.count { it.status == "OPEN" } }
@@ -244,6 +245,7 @@ fun ImaChatAdminScreen(
                     reports = reports,
                     moderations = moderations,
                     channels = channels,
+                    posts = posts,
                     directoryProfiles = directoryProfiles,
                     currentAdminUid = currentAdminUid,
                     adminUsername = account?.username ?: "imachat",
@@ -292,6 +294,35 @@ fun ImaChatAdminScreen(
                     },
                     onDeleteChannel = { channelId ->
                         adminViewModel.deleteChannel(channelId)
+                    },
+                    onWarnPost = { post, reason ->
+                        adminViewModel.warnPost(
+                            post = post,
+                            reason = reason,
+                            adminUsername = account?.username ?: "imachat"
+                        )
+                    },
+                    onRestrictPost = { post, days, label, reason ->
+                        adminViewModel.restrictPost(
+                            post = post,
+                            durationDays = days,
+                            durationLabel = label,
+                            reason = reason,
+                            adminUsername = account?.username ?: "imachat"
+                        )
+                    },
+                    onClearPostModeration = { post ->
+                        adminViewModel.clearPostModeration(
+                            post = post,
+                            adminUsername = account?.username ?: "imachat"
+                        )
+                    },
+                    onDeletePost = { post, reason ->
+                        adminViewModel.deletePostByAdmin(
+                            post = post,
+                            reason = reason,
+                            adminUsername = account?.username ?: "imachat"
+                        )
                     },
                     onResolveReport = { reportId ->
                         adminViewModel.resolveReport(reportId)

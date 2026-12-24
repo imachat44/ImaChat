@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.ConfigureFullscreenDialogWindow
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Forward
@@ -354,8 +358,16 @@ fun InAppVideoPlayerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = nonDismissingDialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false
+        )
+        DialogImeBackHandler(onDismiss = onDismiss)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -364,7 +376,7 @@ fun InAppVideoPlayerDialog(
                 .testTag("in_app_video_player_dialog")
         ) {
             // Video Viewport
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = 56.dp, bottom = 128.dp)
@@ -373,6 +385,13 @@ fun InAppVideoPlayerDialog(
                     },
                 contentAlignment = Alignment.Center
             ) {
+                val safeAspect = aspectRatio.coerceIn(0.35f, 3.0f)
+                val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
+                val videoModifier = if (safeAspect >= containerAspect) {
+                    Modifier.fillMaxWidth().aspectRatio(safeAspect)
+                } else {
+                    Modifier.height(maxHeight).aspectRatio(safeAspect)
+                }
                 if (playbackError == null) {
                     AndroidView(
                         factory = { ctx ->
@@ -387,9 +406,7 @@ fun InAppVideoPlayerDialog(
                         update = { textureView ->
                             exoPlayer.setVideoTextureView(textureView)
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(aspectRatio)
+                        modifier = videoModifier
                             .clip(RoundedCornerShape(14.dp))
                     )
                 }

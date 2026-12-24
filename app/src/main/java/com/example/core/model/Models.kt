@@ -524,9 +524,27 @@ data class ProfilePost(
     val hideShareCount: Boolean = false,
     val allowComments: Boolean = true,
     val allowShare: Boolean = true,
+    val moderationStatus: String = "ACTIVE",
+    val moderationReason: String = "",
+    val moderationDurationLabel: String = "",
+    val moderatedUntil: Timestamp? = null,
+    val moderatedByUid: String = "",
+    val moderatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+fun ProfilePost.isModerationRestricted(nowMs: Long = System.currentTimeMillis()): Boolean {
+    return moderationStatus == "RESTRICTED" && (
+        moderationDurationLabel == "Sınırsız" ||
+            (moderatedUntil?.toDate()?.time ?: 0L) > nowMs
+        )
+}
+
+fun ProfilePost.hasModerationWarning(): Boolean = moderationStatus == "WARNED"
+
+fun ProfilePost.isModerationActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+    isModerationRestricted(nowMs) || hasModerationWarning()
 
 @Keep
 @IgnoreExtraProperties

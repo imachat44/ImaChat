@@ -481,7 +481,8 @@ class ChannelRepository(
         senderProfile: PublicProfile,
         text: String,
         mediaUrl: String = "",
-        mediaName: String = ""
+        mediaName: String = "",
+        customPreview: String? = null
     ): Result<Unit> {
         val cleanText = text.trim()
         if (cleanText.isEmpty() && mediaUrl.isBlank()) {
@@ -520,8 +521,9 @@ class ChannelRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val preview = cleanText.ifBlank {
+            val preview = customPreview?.takeIf { it.isNotBlank() } ?: cleanText.ifBlank {
                 when {
+                    com.example.core.util.MediaAlbumMeta.isAlbum(mediaName) -> "📷 Fotoğraf"
                     mediaName.isNotBlank() -> "📎 ${mediaName.take(80)}"
                     mediaUrl.startsWith("data:image") -> "📷 Fotoğraf"
                     mediaUrl.isNotBlank() -> "📎 Dosya"
@@ -600,14 +602,71 @@ class ChannelRepository(
         }
     }
 
+    suspend fun deleteChannelAlbumPhoto(
+        channel: Channel,
+        targetMessage: ChannelMessage,
+        albumMessages: List<ChannelMessage>
+    ): Result<Unit> {
+        val path = "channels/${channel.id}/messages/${targetMessage.id}"
+        return try {
+            val uid = requireUid()
+            if (uid !in channel.adminUids && channel.ownerUid != uid) {
+                return Result.failure(IllegalStateException("Bu fotoğrafı yalnızca kanal yöneticileri silebilir."))
+            }
+            val remaining = albumMessages.filter { it.id != targetMessage.id }
+            val captionToCarry = targetMessage.text.trim()
+            if (captionToCarry.isNotEmpty() &&
+                remaining.isNotEmpty() &&
+                remaining.none { it.text.isNotBlank() } &&
+                !channel.isModerationRestricted() &&
+                uid in channel.adminUids
+            ) {
+                val carryTarget = remaining.first()
+                runCatching {
+                    db.collection("channels").document(channel.id)
+                        .collection("messages").document(carryTarget.id)
+                        .update(
+                            mapOf(
+                                "text" to captionToCarry.take(4000),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            db.document(path).delete().await()
+            refreshChannelLastMessagePreview(channel.id)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun refreshChannelLastMessagePreview(channelId: String) {
         runCatching {
             val channelRef = db.collection("channels").document(channelId)
             val msgsSnap = channelRef.collection("messages").get().await()
-            val newest = msgsSnap.toObjects(ChannelMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
-            val preview = newest?.let {
-                it.text.trim().ifBlank { if (it.mediaUrl.isNotBlank()) "📷 Fotoğraf" else "" }
+            val allMsgs = msgsSnap.toObjects(ChannelMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val newest = allMsgs.maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            val preview = newest?.let { msg ->
+                val albumInfo = com.example.core.util.MediaAlbumMeta.parse(msg.mediaName)
+                if (albumInfo != null) {
+                    val albumCount = allMsgs.count {
+                        com.example.core.util.MediaAlbumMeta.parse(it.mediaName)?.albumId == albumInfo.albumId
+                    }
+                    msg.text.trim().ifBlank { com.example.core.util.MediaAlbumMeta.albumPreviewLabel(albumCount) }
+                } else {
+                    msg.text.trim().ifBlank {
+                        when {
+                            msg.mediaUrl.startsWith("data:image") -> "📷 Fotoğraf"
+                            msg.mediaName.isNotBlank() -> "📎 ${msg.mediaName.take(80)}"
+                            msg.mediaUrl.isNotBlank() -> "📎 Dosya"
+                            else -> ""
+                        }
+                    }
+                }
             }?.take(500).orEmpty()
             channelRef.update(
                 mapOf(

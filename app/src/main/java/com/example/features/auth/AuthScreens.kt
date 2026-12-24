@@ -90,12 +90,12 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.util.SpecialDayKind
 import com.example.core.util.SpecialDayResolver
 import com.example.features.chat.rememberTodaySpecialDayKey
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.LocalIsNewYearSnowTheme
 import com.example.ui.theme.NewYearSnowOverlay
@@ -510,11 +510,11 @@ fun AuthScreen(
         var resetIdentifier by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showForgotDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text(strings.forgotPassword) },
             text = {
                 Column {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showForgotDialog = false })
                     Text(
                         strings.forgotPasswordDesc,
                         style = MaterialTheme.typography.bodySmall,

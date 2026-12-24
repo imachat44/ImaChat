@@ -60,9 +60,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
@@ -378,11 +378,11 @@ fun ClosedAccountGateScreen(
     if (showPermanentDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showPermanentDeleteConfirm = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Hesabı Kalıcı Olarak Sil") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showPermanentDeleteConfirm = false })
                     Text("Hesabınız hemen ve geri alınamaz biçimde kalıcı olarak silinecektir. Devam etmek istiyor musunuz?")
                     if (needsReauthForDelete) {
                         OutlinedTextField(

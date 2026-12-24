@@ -63,12 +63,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.i18n.LocalAppStrings
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -103,9 +104,9 @@ fun AccountSwitcherSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -378,9 +379,9 @@ fun AddAccountDialogSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,11 +625,11 @@ fun SavedAccountPasswordDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = { Text("@${entry.username.ifBlank { entry.email }} hesabına geç") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ImeDismissOnBackEffect()
+                DialogImeBackHandler(onDismiss = onDismiss)
                 Text(
                     text = reason ?: "Bu hesaba geçiş yapmak için şifrenizi girin. Şifre cihazda güvenli biçimde saklanır.",
                     style = MaterialTheme.typography.bodySmall,

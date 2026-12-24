@@ -145,8 +145,9 @@ object ChatMessageSearchHelper {
         }
         if (trimmedQuery.isEmpty()) return true
         val normalizedQuery = trimmedQuery.lowercase(trLocale)
+        val searchableMediaName = com.example.core.util.MediaAlbumMeta.displayLabel(msg.mediaName, "")
         val matchesText = msg.text.lowercase(trLocale).contains(normalizedQuery) ||
-            msg.mediaName.lowercase(trLocale).contains(normalizedQuery) ||
+            searchableMediaName.lowercase(trLocale).contains(normalizedQuery) ||
             msg.pollQuestion.lowercase(trLocale).contains(normalizedQuery) ||
             msg.senderName.lowercase(trLocale).contains(normalizedQuery) ||
             msg.sharedPostTitle.lowercase(trLocale).contains(normalizedQuery)

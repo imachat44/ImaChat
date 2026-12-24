@@ -3,10 +3,14 @@ package com.example.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Color as AndroidColor
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,11 +20,11 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -28,17 +32,51 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 
 /**
- * Tracks when the soft keyboard was last visible across both Activity and Dialog/BottomSheet
- * windows so a Back press that races with the IME hide animation is swallowed cleanly instead
- * of falling through to sheet/screen/tab navigation.
+ * Pure timing and decision helpers for IME-aware Back handling (JVM unit-testable).
+ */
+object ImeBackDecisionLogic {
+    const val HIDE_GRACE_WINDOW_MS = 750L
+    const val VISIBLE_FRAME_SHRINK_THRESHOLD = 0.12f
+
+    fun isFrameShrunkForIme(rootHeightPx: Int, visibleBottomPx: Int): Boolean {
+        if (rootHeightPx <= 0) return false
+        return (rootHeightPx - visibleBottomPx) > (rootHeightPx * VISIBLE_FRAME_SHRINK_THRESHOLD)
+    }
+
+    fun isWithinGraceWindow(
+        lastVisibleElapsedMs: Long,
+        nowElapsedMs: Long,
+        windowMs: Long = HIDE_GRACE_WINDOW_MS
+    ): Boolean {
+        if (lastVisibleElapsedMs <= 0L) return false
+        val elapsed = nowElapsedMs - lastVisibleElapsedMs
+        return elapsed in 0L..windowMs
+    }
+
+    fun shouldConsumeBackForIme(
+        imeVisibleNow: Boolean,
+        lastVisibleElapsedMs: Long,
+        nowElapsedMs: Long,
+        windowMs: Long = HIDE_GRACE_WINDOW_MS
+    ): Boolean {
+        return imeVisibleNow || isWithinGraceWindow(lastVisibleElapsedMs, nowElapsedMs, windowMs)
+    }
+}
+
+/**
+ * Tracks when the soft keyboard was last visible across Activity, Dialog, and ModalBottomSheet
+ * windows so a Back press that races with the IME hide animation or gesture-back dispatch is
+ * swallowed cleanly instead of closing the active sheet, dialog, or screen.
  */
 private object ImeVisibilityTracker {
-    const val HIDE_GRACE_WINDOW_MS = 450L
-
     @Volatile
     private var lastVisibleElapsedMs: Long = 0L
 
@@ -46,9 +84,20 @@ private object ImeVisibilityTracker {
         lastVisibleElapsedMs = SystemClock.elapsedRealtime()
     }
 
-    fun wasRecentlyVisible(windowMs: Long = HIDE_GRACE_WINDOW_MS): Boolean {
-        val last = lastVisibleElapsedMs
-        return last > 0L && (SystemClock.elapsedRealtime() - last) <= windowMs
+    fun wasRecentlyVisible(windowMs: Long = ImeBackDecisionLogic.HIDE_GRACE_WINDOW_MS): Boolean {
+        return ImeBackDecisionLogic.isWithinGraceWindow(
+            lastVisibleElapsedMs = lastVisibleElapsedMs,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            windowMs = windowMs
+        )
+    }
+
+    fun shouldConsumeBack(imeVisibleNow: Boolean): Boolean {
+        return ImeBackDecisionLogic.shouldConsumeBackForIme(
+            imeVisibleNow = imeVisibleNow,
+            lastVisibleElapsedMs = lastVisibleElapsedMs,
+            nowElapsedMs = SystemClock.elapsedRealtime()
+        )
     }
 }
 
@@ -64,10 +113,12 @@ private fun Context.findActivity(): Activity? {
 private fun isSingleViewImeVisible(view: View): Boolean {
     val rootInsets = ViewCompat.getRootWindowInsets(view)
     if (rootInsets?.isVisible(WindowInsetsCompat.Type.ime()) == true) return true
+    val imeBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+    if (imeBottom > 0) return true
     val rect = Rect()
     view.getWindowVisibleDisplayFrame(rect)
     val rootHeight = view.rootView?.height ?: 0
-    return rootHeight > 0 && (rootHeight - rect.bottom) > (rootHeight * 0.14f)
+    return ImeBackDecisionLogic.isFrameShrunkForIme(rootHeight, rect.bottom)
 }
 
 fun isSoftKeyboardVisible(view: View): Boolean {
@@ -89,7 +140,7 @@ fun dismissImeAndFocus(
     focusManager: FocusManager
 ) {
     // Keep the grace window active during the keyboard hide animation so bounced/queued Back
-    // events never fall through to dismissing the sheet or leaving the current screen.
+    // events never fall through to dismissing the sheet, dialog, or underlying screen.
     ImeVisibilityTracker.markVisible()
     keyboardController?.hide()
     val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -107,41 +158,75 @@ fun rememberIsImeVisible(): Boolean {
     val view = LocalView.current
     val composeImeOpen = WindowInsets.ime.getBottom(density) > 0
     var viewImeOpen by remember(view) { mutableStateOf(isSoftKeyboardVisible(view)) }
+    val currentImeOpen = composeImeOpen || viewImeOpen
+    var wasImeOpen by remember(view) { mutableStateOf(currentImeOpen) }
 
-    LaunchedEffect(composeImeOpen, viewImeOpen) {
-        if (composeImeOpen || viewImeOpen) {
+    LaunchedEffect(currentImeOpen) {
+        if (currentImeOpen) {
+            ImeVisibilityTracker.markVisible()
+        } else if (wasImeOpen) {
+            // Capture the exact closing edge for Compose WindowInsets.ime as well as View layout.
             ImeVisibilityTracker.markVisible()
         }
+        wasImeOpen = currentImeOpen
     }
 
     DisposableEffect(view) {
         val activityDecor = view.context.findActivity()?.window?.decorView
+        var attachedViewTreeObserver: ViewTreeObserver? = null
+        var attachedDecorObserver: ViewTreeObserver? = null
+
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             val visible = isSoftKeyboardVisible(view)
-            if (visible) {
-                ImeVisibilityTracker.markVisible()
-            } else if (viewImeOpen) {
-                // Record the exact moment IME started closing so Back presses racing the hide
-                // animation are still treated as keyboard dismissal.
+            if (visible || viewImeOpen) {
                 ImeVisibilityTracker.markVisible()
             }
             if (visible != viewImeOpen) {
                 viewImeOpen = visible
             }
         }
-        view.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        if (activityDecor != null && activityDecor.viewTreeObserver !== view.viewTreeObserver) {
-            activityDecor.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        }
-        onDispose {
-            view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
-            if (activityDecor != null && activityDecor.viewTreeObserver !== view.viewTreeObserver) {
-                activityDecor.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+
+        fun attachObservers() {
+            val currentObserver = view.viewTreeObserver
+            if (currentObserver.isAlive && currentObserver !== attachedViewTreeObserver) {
+                attachedViewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
+                currentObserver.addOnGlobalLayoutListener(listener)
+                attachedViewTreeObserver = currentObserver
             }
+            if (activityDecor != null) {
+                val decorObserver = activityDecor.viewTreeObserver
+                if (decorObserver.isAlive && decorObserver !== currentObserver && decorObserver !== attachedDecorObserver) {
+                    attachedDecorObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
+                    decorObserver.addOnGlobalLayoutListener(listener)
+                    attachedDecorObserver = decorObserver
+                }
+            }
+        }
+
+        val attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                attachObservers()
+                val visible = isSoftKeyboardVisible(v)
+                if (visible) ImeVisibilityTracker.markVisible()
+                viewImeOpen = visible
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                attachedViewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
+                attachedViewTreeObserver = null
+            }
+        }
+
+        attachObservers()
+        view.addOnAttachStateChangeListener(attachListener)
+        onDispose {
+            view.removeOnAttachStateChangeListener(attachListener)
+            attachedViewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
+            attachedDecorObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
         }
     }
 
-    return composeImeOpen || viewImeOpen
+    return currentImeOpen
 }
 
 @Composable
@@ -155,7 +240,8 @@ fun ImeAwareBackHandler(
     val imeVisible = rememberIsImeVisible()
 
     BackHandler(enabled = enabled) {
-        if (imeVisible || isSoftKeyboardVisible(view) || ImeVisibilityTracker.wasRecentlyVisible()) {
+        val visibleNow = imeVisible || isSoftKeyboardVisible(view)
+        if (ImeVisibilityTracker.shouldConsumeBack(visibleNow)) {
             dismissImeAndFocus(view, keyboardController, focusManager)
         } else {
             onBack()
@@ -172,7 +258,7 @@ private fun rememberImeOrGracePeriod(): Boolean {
         if (imeVisible) {
             inGracePeriod = true
         } else if (inGracePeriod) {
-            delay(ImeVisibilityTracker.HIDE_GRACE_WINDOW_MS)
+            delay(ImeBackDecisionLogic.HIDE_GRACE_WINDOW_MS)
             inGracePeriod = false
         }
     }
@@ -215,6 +301,29 @@ fun ModalSheetImeBackHandler(onDismiss: () -> Unit) {
     ImeAwareBackHandler(enabled = true, onBack = onDismiss)
 }
 
+/**
+ * Use together with [DialogImeBackHandler] (or [ImeAwareBackHandler]) inside Dialog / AlertDialog
+ * content so Back is always evaluated in the dialog's own window instead of the parent Activity.
+ */
+fun nonDismissingDialogProperties(
+    dismissOnClickOutside: Boolean = true,
+    usePlatformDefaultWidth: Boolean = true,
+    decorFitsSystemWindows: Boolean = true
+): DialogProperties = DialogProperties(
+    dismissOnBackPress = false,
+    dismissOnClickOutside = dismissOnClickOutside,
+    usePlatformDefaultWidth = usePlatformDefaultWidth,
+    decorFitsSystemWindows = decorFitsSystemWindows
+)
+
+@Composable
+fun DialogImeBackHandler(
+    enabled: Boolean = true,
+    onDismiss: () -> Unit
+) {
+    ImeAwareBackHandler(enabled = enabled, onBack = onDismiss)
+}
+
 @Composable
 fun imeAwareDialogProperties(
     usePlatformDefaultWidth: Boolean = true,
@@ -230,3 +339,49 @@ fun imeAwareDialogProperties(
     )
 }
 
+/**
+ * Forces a Compose [androidx.compose.ui.window.Dialog] window to fill the exact screen bounds
+ * with transparent edge-to-edge system bars, proper display cutout support, and fresh insets
+ * so bottom capture/action buttons never get clipped under system navigation bars on any device.
+ */
+@Composable
+fun ConfigureFullscreenDialogWindow(
+    lightStatusBars: Boolean = false,
+    lightNavigationBars: Boolean = false,
+    adjustResize: Boolean = false
+) {
+    val dialogView = LocalView.current
+    SideEffect {
+        val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        dialogWindow.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        @Suppress("DEPRECATION")
+        dialogWindow.statusBarColor = AndroidColor.TRANSPARENT
+        @Suppress("DEPRECATION")
+        dialogWindow.navigationBarColor = AndroidColor.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            dialogWindow.isNavigationBarContrastEnforced = false
+            @Suppress("DEPRECATION")
+            dialogWindow.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dialogWindow.attributes = dialogWindow.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (adjustResize) {
+            @Suppress("DEPRECATION")
+            dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+        WindowInsetsControllerCompat(dialogWindow, dialogView).apply {
+            isAppearanceLightStatusBars = lightStatusBars
+            isAppearanceLightNavigationBars = lightNavigationBars
+        }
+        ViewCompat.requestApplyInsets(dialogView)
+    }
+}

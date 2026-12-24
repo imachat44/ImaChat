@@ -45,8 +45,18 @@ object ChatPreviewHelper {
     ): ComputedChatPreview {
         val sortedDesc = messages.sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
         val newestGlobal = sortedDesc.firstOrNull { !it.deletedForEveryone }
-        val globalText = newestGlobal?.let { formatMessagePreview(it) }
-            ?: if (chatRoom.chatType == ChatType.GROUP.name && messages.isEmpty()) chatRoom.lastMessageText else ""
+        val globalText = newestGlobal?.let { msg ->
+            val alb = com.example.core.util.MediaAlbumMeta.parse(msg.mediaName)
+            if (alb != null && !msg.deletedForEveryone) {
+                val count = sortedDesc.count {
+                    !it.deletedForEveryone &&
+                        com.example.core.util.MediaAlbumMeta.parse(it.mediaName)?.albumId == alb.albumId
+                }
+                com.example.core.util.MediaAlbumMeta.albumPreviewLabel(count)
+            } else {
+                formatMessagePreview(msg)
+            }
+        } ?: if (chatRoom.chatType == ChatType.GROUP.name && messages.isEmpty()) chatRoom.lastMessageText else ""
         val globalType = newestGlobal?.messageType ?: MessageType.TEXT.name
         val globalSender = newestGlobal?.senderId ?: ""
         val globalAt = newestGlobal?.createdAt
@@ -56,7 +66,18 @@ object ChatPreviewHelper {
             val newestForMember = sortedDesc.firstOrNull {
                 !it.deletedForEveryone && memberUid !in it.deletedForUids
             }
-            val memberPreview = newestForMember?.let { formatMessagePreview(it) } ?: ""
+            val memberPreview = newestForMember?.let { msg ->
+                val alb = com.example.core.util.MediaAlbumMeta.parse(msg.mediaName)
+                if (alb != null) {
+                    val count = sortedDesc.count {
+                        !it.deletedForEveryone && memberUid !in it.deletedForUids &&
+                            com.example.core.util.MediaAlbumMeta.parse(it.mediaName)?.albumId == alb.albumId
+                    }
+                    com.example.core.util.MediaAlbumMeta.albumPreviewLabel(count)
+                } else {
+                    formatMessagePreview(msg)
+                }
+            } ?: ""
             if (memberPreview != globalText) {
                 perUserMap[memberUid] = memberPreview
             }

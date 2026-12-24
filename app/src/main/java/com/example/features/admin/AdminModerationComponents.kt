@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Gavel
@@ -72,15 +73,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.example.core.model.Channel
+import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.ReportEntry
 import com.example.core.model.UserModerationRecord
 import com.example.core.util.DateFormatUtils
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
@@ -109,9 +111,34 @@ private enum class AdminModerationFilter(val label: String) {
     COMPLAINTS("Şikayetler"),
     APPEALS("İtirazlar"),
     REQUESTS("Talepler"),
+    POSTS("Gönderiler"),
     CHANNELS("Kanallar"),
     MODERATED("Engelli / Silinen"),
     USERS("Tüm Kullanıcılar")
+    pendingPostTarget?.let { target ->
+        PostModerationDialog(
+            post = target.post,
+            initialAction = target.initialAction,
+            isBusy = isBusy,
+            onDismiss = { pendingPostTarget = null },
+            onConfirmWarn = { reason ->
+                onWarnPost(target.post, reason)
+                pendingPostTarget = null
+            },
+            onConfirmRestrict = { days, label, reason ->
+                onRestrictPost(target.post, days, label, reason)
+                pendingPostTarget = null
+            },
+            onConfirmDelete = { reason ->
+                onDeletePost(target.post, reason)
+                pendingPostTarget = null
+            },
+            onClearModeration = {
+                onClearPostModeration(target.post)
+                pendingPostTarget = null
+            }
+        )
+    }
 }
 
 private data class ModerationDialogTarget(
@@ -124,6 +151,11 @@ private data class ModerationDialogTarget(
 private data class ChannelModerationDialogTarget(
     val channel: Channel,
     val isCloseMode: Boolean
+)
+
+private data class PostModerationDialogTarget(
+    val post: ProfilePost,
+    val initialAction: PostModerationAction
 )
 
 fun isUserModerationActive(
@@ -178,6 +210,7 @@ fun AdminReportsAndUsersTab(
     reports: List<ReportEntry>,
     moderations: Map<String, UserModerationRecord>,
     channels: List<Channel>,
+    posts: List<ProfilePost>,
     directoryProfiles: List<PublicProfile>,
     currentAdminUid: String,
     adminUsername: String,
@@ -189,6 +222,10 @@ fun AdminReportsAndUsersTab(
     onModerateChannel: (channelId: String, status: String, days: Int, label: String, reason: String) -> Unit,
     onReopenChannel: (channelId: String) -> Unit,
     onDeleteChannel: (channelId: String) -> Unit,
+    onWarnPost: (post: ProfilePost, reason: String) -> Unit,
+    onRestrictPost: (post: ProfilePost, days: Int, label: String, reason: String) -> Unit,
+    onClearPostModeration: (post: ProfilePost) -> Unit,
+    onDeletePost: (post: ProfilePost, reason: String) -> Unit,
     onResolveReport: (reportId: String) -> Unit,
     onDeleteReport: (reportId: String) -> Unit
 ) {
@@ -197,6 +234,7 @@ fun AdminReportsAndUsersTab(
     var pendingModerationTarget by remember { mutableStateOf<ModerationDialogTarget?>(null) }
     var pendingChannelTarget by remember { mutableStateOf<ChannelModerationDialogTarget?>(null) }
     var pendingDeleteChannel by remember { mutableStateOf<Channel?>(null) }
+    var pendingPostTarget by remember { mutableStateOf<PostModerationDialogTarget?>(null) }
 
     val profileByUid = remember(directoryProfiles) {
         directoryProfiles.associateBy { it.uid }
@@ -211,6 +249,7 @@ fun AdminReportsAndUsersTab(
                 AdminModerationFilter.COMPLAINTS -> isComplaintEntry(report)
                 AdminModerationFilter.APPEALS -> report.targetType == "APPEAL"
                 AdminModerationFilter.REQUESTS -> report.targetType == "FEEDBACK" || report.targetId == "app_support"
+                AdminModerationFilter.POSTS,
                 AdminModerationFilter.CHANNELS,
                 AdminModerationFilter.MODERATED,
                 AdminModerationFilter.USERS -> false
@@ -228,6 +267,19 @@ fun AdminReportsAndUsersTab(
                 (target?.username?.lowercase(Locale.ROOT)?.contains(query) == true) ||
                 (target?.displayName?.lowercase(Locale.ROOT)?.contains(query) == true) ||
                 report.targetId.lowercase(Locale.ROOT).contains(query)
+        }
+    }
+
+    val filteredPosts = remember(posts, query) {
+        posts.filter { post ->
+            if (query.isBlank()) true
+            else {
+                post.title.lowercase(Locale.ROOT).contains(query) ||
+                    post.description.lowercase(Locale.ROOT).contains(query) ||
+                    post.authorUsername.lowercase(Locale.ROOT).contains(query) ||
+                    post.authorDisplayName.lowercase(Locale.ROOT).contains(query) ||
+                    post.id.lowercase(Locale.ROOT).contains(query)
+            }
         }
     }
 
@@ -280,7 +332,7 @@ fun AdminReportsAndUsersTab(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Kullanıcı, kanal, şikayet veya itiraz ara...") },
+                placeholder = { Text("Kullanıcı, gönderi, kanal veya şikayet ara...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -299,6 +351,7 @@ fun AdminReportsAndUsersTab(
                         AdminModerationFilter.COMPLAINTS -> reports.count { isComplaintEntry(it) }
                         AdminModerationFilter.APPEALS -> reports.count { it.targetType == "APPEAL" }
                         AdminModerationFilter.REQUESTS -> reports.count { it.targetType == "FEEDBACK" || it.targetId == "app_support" }
+                        AdminModerationFilter.POSTS -> posts.size
                         AdminModerationFilter.CHANNELS -> channels.size
                         AdminModerationFilter.MODERATED -> moderations.values.count { isUserModerationActive(it, nowMs) }
                         AdminModerationFilter.USERS -> directoryProfiles.count {
@@ -386,6 +439,47 @@ fun AdminReportsAndUsersTab(
                                 },
                                 onResolveReport = { onResolveReport(report.id) },
                                 onDeleteReport = { onDeleteReport(report.id) }
+                            )
+                        }
+                    }
+                }
+
+                AdminModerationFilter.POSTS -> {
+                    if (filteredPosts.isEmpty()) {
+                        item(key = "empty_posts") {
+                            EmptyStateView(
+                                icon = Icons.Rounded.DynamicFeed,
+                                title = "Gönderi Bulunamadı",
+                                subtitle = "Henüz arama kriterine uygun bir gönderi bulunmuyor.",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp)
+                            )
+                        }
+                    } else {
+                        items(filteredPosts, key = { it.id }) { post ->
+                            AdminPostModerationCard(
+                                post = post,
+                                isBusy = isBusy,
+                                onWarnClick = {
+                                    pendingPostTarget = PostModerationDialogTarget(
+                                        post = post,
+                                        initialAction = PostModerationAction.WARN
+                                    )
+                                },
+                                onRestrictClick = {
+                                    pendingPostTarget = PostModerationDialogTarget(
+                                        post = post,
+                                        initialAction = PostModerationAction.RESTRICT
+                                    )
+                                },
+                                onClearModerationClick = { onClearPostModeration(post) },
+                                onDeleteClick = {
+                                    pendingPostTarget = PostModerationDialogTarget(
+                                        post = post,
+                                        initialAction = PostModerationAction.DELETE
+                                    )
+                                }
                             )
                         }
                     }
@@ -594,6 +688,31 @@ fun AdminReportsAndUsersTab(
             }
         )
     }
+
+    pendingPostTarget?.let { target ->
+        PostModerationDialog(
+            post = target.post,
+            initialAction = target.initialAction,
+            isBusy = isBusy,
+            onDismiss = { pendingPostTarget = null },
+            onConfirmWarn = { reason ->
+                onWarnPost(target.post, reason)
+                pendingPostTarget = null
+            },
+            onConfirmRestrict = { days, label, reason ->
+                onRestrictPost(target.post, days, label, reason)
+                pendingPostTarget = null
+            },
+            onConfirmDelete = { reason ->
+                onDeletePost(target.post, reason)
+                pendingPostTarget = null
+            },
+            onClearModeration = {
+                onClearPostModeration(target.post)
+                pendingPostTarget = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -620,6 +739,7 @@ private fun ReportModerationCard(
         !isComplaint -> "Talep / Geri Bildirim"
         report.targetType == "MESSAGE" -> "Mesaj Şikayeti"
         report.targetType == "STATUS" -> "Durum Şikayeti"
+        report.targetType == "POST" -> "Gönderi Şikayeti"
         else -> "Kullanıcı Şikayeti"
     }
     val typeColor = when {
@@ -1078,7 +1198,7 @@ private fun SuspendUserByAdminDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = {
             Text(
                 text = "Erişim Engeli Ver",
@@ -1087,7 +1207,7 @@ private fun SuspendUserByAdminDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ImeDismissOnBackEffect()
+                DialogImeBackHandler(onDismiss = { if (!isBusy) onDismiss() })
                 Text(
                     text = "${target.displayName}" + (target.username?.let { " (@$it)" } ?: "") +
                         " hesabına uygulanacak erişim engeli süresini seçin:",
@@ -1149,7 +1269,7 @@ private fun DeleteAccountByAdminDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = {
             Text(
                 text = "Hesabı Kalıcı Olarak Sil",
@@ -1159,7 +1279,7 @@ private fun DeleteAccountByAdminDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ImeDismissOnBackEffect()
+                DialogImeBackHandler(onDismiss = { if (!isBusy) onDismiss() })
                 Text(
                     text = "${target.displayName}" + (target.username?.let { " (@$it)" } ?: "") +
                         " hesabını silmek üzeresiniz. Bu kullanıcı dizinden kaldırılacak ve uygulamaya erişimi kalıcı olarak kapatılacaktır.",

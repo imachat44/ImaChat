@@ -17,6 +17,8 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -117,7 +119,7 @@ object GifStudioUtils {
                     val w = (bmp.width * scaleFactor).roundToInt().coerceAtLeast(48)
                     val h = (bmp.height * scaleFactor).roundToInt().coerceAtLeast(48)
                     if (w == bmp.width && h == bmp.height) bmp
-                    else Bitmap.createScaledBitmap(bmp, w, h, true)
+                    else bmp.scale(w, h)
                 }
             } else {
                 workingFrames
@@ -175,7 +177,7 @@ object GifStudioUtils {
 
         for (rawFrame in frames) {
             val frame = if (rawFrame.width != width || rawFrame.height != height) {
-                Bitmap.createScaledBitmap(rawFrame, width, height, true)
+                rawFrame.scale(width, height)
             } else {
                 rawFrame
             }
@@ -326,7 +328,7 @@ object GifStudioUtils {
                         val w = drawable.intrinsicWidth.coerceIn(96, 190)
                         val h = drawable.intrinsicHeight.coerceIn(96, 190)
                         drawable.setBounds(0, 0, w, h)
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val bmp = createBitmap(w, h)
                         val c = Canvas(bmp)
                         drawable.draw(c)
                         val url = encodeFramesToDataUrl(listOf(bmp), delayMs = 250, maxBytes = maxBytes)
@@ -340,7 +342,7 @@ object GifStudioUtils {
             val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return null
             val base = scaleToMaxDimension(decoded, 200)
             if (base !== decoded) decoded.recycle()
-            val frame2 = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).apply {
+            val frame2 = createBitmap(base.width, base.height).apply {
                 val c = Canvas(this)
                 c.scale(1.04f, 1.04f, base.width / 2f, base.height / 2f)
                 c.drawBitmap(base, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
@@ -374,7 +376,7 @@ object GifStudioUtils {
             List(frameCount) { idx ->
                 val timeMs = (idx * duration) / frameCount
                 movie.setTime(timeMs)
-                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                val bmp = createBitmap(targetW, targetH)
                 val canvas = Canvas(bmp)
                 canvas.drawColor(android.graphics.Color.WHITE)
                 canvas.scale(targetW.toFloat() / w0.toFloat(), targetH.toFloat() / h0.toFloat())
@@ -503,7 +505,7 @@ object GifStudioUtils {
         bgColorInt: Int,
         textColorInt: Int
     ): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(size, size)
         val canvas = Canvas(bmp)
         canvas.drawColor(bgColorInt)
 
@@ -618,7 +620,7 @@ object GifStudioUtils {
         val x = (src.width - side) / 2
         val y = (src.height - side) / 2
         val cropped = Bitmap.createBitmap(src, x, y, side, side)
-        val scaled = Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
+        val scaled = cropped.scale(targetSize, targetSize)
         if (cropped !== scaled) cropped.recycle()
         return scaled
     }
@@ -629,7 +631,7 @@ object GifStudioUtils {
         val scale = minOf(1f, maxDim.toFloat() / maxOf(w, h).toFloat())
         val tw = (w * scale).roundToInt().coerceAtLeast(48)
         val th = (h * scale).roundToInt().coerceAtLeast(48)
-        return if (tw == w && th == h) src else Bitmap.createScaledBitmap(src, tw, th, true)
+        return if (tw == w && th == h) src else src.scale(tw, th)
     }
 
     fun toCoilGifModel(mediaUrl: String): Any {

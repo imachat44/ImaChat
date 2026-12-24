@@ -127,6 +127,23 @@ class ProfileFollowRepository(
         }
     }
 
+    fun observePublicPostsFeed(): Flow<List<ProfilePost>> {
+        return db.collection("posts")
+            .whereEqualTo("visibilityPublic", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ProfilePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+    }
+
     fun observePostById(postId: String): Flow<ProfilePost?> {
         if (postId.isBlank()) return flowOf(null)
         return db.collection("posts").document(postId)

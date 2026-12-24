@@ -3,8 +3,14 @@ package com.example.core.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.core.util.AppIconManager
+import com.example.core.util.ThemePreferences
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -15,6 +21,16 @@ class BootCompletedReceiver : BroadcastReceiver() {
             if (!uid.isNullOrBlank()) {
                 ImaChatNotificationSyncJobService.schedulePeriodic(appContext)
                 ImaChatNotificationSyncJobService.scheduleImmediateCheck(appContext)
+            }
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val prefs = ThemePreferences(appContext).appearanceFlow.first()
+                    AppIconManager.syncActiveIcon(appContext, prefs.appIconOption)
+                } catch (_: Throwable) {
+                } finally {
+                    pendingResult.finish()
+                }
             }
         }
     }

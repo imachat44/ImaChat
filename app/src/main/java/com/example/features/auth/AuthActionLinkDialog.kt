@@ -55,8 +55,8 @@ import androidx.compose.ui.unit.dp
 import com.example.core.util.AuthActionLinkUtils
 import com.example.core.util.AuthActionMode
 import com.example.core.util.AuthActionPayload
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -145,8 +145,9 @@ fun AuthActionLinkDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = {
+            DialogImeBackHandler(onDismiss = { if (!isSubmitting) onDismiss() })
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
@@ -199,7 +200,6 @@ fun AuthActionLinkDialog(
             }
         },
         text = {
-            ImeDismissOnBackEffect()
             when (val s = state) {
                 AuthLinkDialogState.Loading -> {
                     Column(

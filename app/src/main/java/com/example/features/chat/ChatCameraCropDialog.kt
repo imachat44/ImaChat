@@ -66,13 +66,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.core.util.MediaUtils
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.ConfigureFullscreenDialogWindow
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.Dispatchers
@@ -162,9 +164,17 @@ fun ChatCameraCropDialog(
 
     Dialog(
         onDismissRequest = { if (!isSending) onCancel() },
-        properties = imeAwareDialogProperties(usePlatformDefaultWidth = false)
+        properties = nonDismissingDialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        ImeDismissOnBackEffect()
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false,
+            adjustResize = true
+        )
+        DialogImeBackHandler(onDismiss = { if (!isSending) onCancel() })
         Surface(
             color = Color(0xFF0A0F1A),
             modifier = Modifier
@@ -195,7 +205,12 @@ fun ChatCameraCropDialog(
                         text = if (isCropMode) "Fotoğrafı Kırp" else "Fotoğraf Önizleme",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (workingBitmap !== sourceBitmap && sourceBitmap != null) {
@@ -467,9 +482,7 @@ fun ChatCameraCropDialog(
                 Surface(
                     color = Color(0xFF121A2B),
                     shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -502,6 +515,7 @@ fun ChatCameraCropDialog(
                                 enabled = !isSending,
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("chat_camera_retake_button")
@@ -513,7 +527,13 @@ fun ChatCameraCropDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tekrar Çek", color = Color.White)
+                                Text(
+                                    text = "Tekrar Çek",
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Button(

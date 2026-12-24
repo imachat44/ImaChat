@@ -2,6 +2,8 @@ package com.example.core.util
 
 import android.content.ContentValues
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
@@ -93,11 +95,9 @@ object MediaUtils {
             val h = oriented.height.coerceAtLeast(1)
             val scale = minOf(1f, maxDimension.toFloat() / maxOf(w, h).toFloat())
             working = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    oriented,
+                oriented.scale(
                     (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1),
-                    true
+                    (h * scale).toInt().coerceAtLeast(1)
                 )
             } else {
                 oriented
@@ -122,7 +122,7 @@ object MediaUtils {
                 val nextW = (cur.width * 0.78f).toInt().coerceAtLeast(64)
                 val nextH = (cur.height * 0.78f).toInt().coerceAtLeast(64)
                 if (nextW == cur.width && nextH == cur.height) break
-                val smaller = Bitmap.createScaledBitmap(cur, nextW, nextH, true)
+                val smaller = cur.scale(nextW, nextH)
                 if (smaller !== cur) {
                     cur.recycle()
                 }
@@ -153,6 +153,111 @@ object MediaUtils {
             }
         }
     }
+
+    fun compressImageUriWithDimensions(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 1080,
+        quality: Int = 74,
+        maxBytes: Int = 210_000
+    ): Triple<String, Int, Int>? {
+        var decoded: Bitmap? = null
+        var oriented: Bitmap? = null
+        var working: Bitmap? = null
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            var sampleSize = 1
+            if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                val targetWindow = maxDimension * 2
+                while ((boundsOpts.outWidth / sampleSize) > targetWindow ||
+                    (boundsOpts.outHeight / sampleSize) > targetWindow
+                ) {
+                    sampleSize *= 2
+                }
+            }
+
+            decoded = decodeSampledBitmap(context, uri, sampleSize) ?: return null
+
+            val exifRotation = readExifRotationDegrees(context, uri)
+            oriented = if (exifRotation != 0f) {
+                val matrix = Matrix().apply { postRotate(exifRotation) }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            } else {
+                decoded
+            }
+            if (oriented !== decoded) {
+                decoded.recycle()
+                decoded = null
+            }
+
+            val origW = oriented.width.coerceAtLeast(1)
+            val origH = oriented.height.coerceAtLeast(1)
+            val scale = minOf(1f, maxDimension.toFloat() / maxOf(origW, origH).toFloat())
+            working = if (scale < 1f) {
+                oriented.scale(
+                    (origW * scale).toInt().coerceAtLeast(1),
+                    (origH * scale).toInt().coerceAtLeast(1)
+                )
+            } else {
+                oriented
+            }
+            if (working !== oriented) {
+                oriented.recycle()
+                oriented = null
+            }
+
+            val outputStream = ByteArrayOutputStream()
+            var q = quality
+            working.compress(Bitmap.CompressFormat.JPEG, q, outputStream)
+            while (outputStream.size() > maxBytes && q > 25) {
+                outputStream.reset()
+                q -= 10
+                working.compress(Bitmap.CompressFormat.JPEG, q, outputStream)
+            }
+
+            var downscaleAttempts = 0
+            while (outputStream.size() > maxBytes && downscaleAttempts < 8) {
+                val cur = working ?: break
+                val nextW = (cur.width * 0.78f).toInt().coerceAtLeast(64)
+                val nextH = (cur.height * 0.78f).toInt().coerceAtLeast(64)
+                if (nextW == cur.width && nextH == cur.height) break
+                val smaller = cur.scale(nextW, nextH)
+                if (smaller !== cur) {
+                    cur.recycle()
+                }
+                working = smaller
+                outputStream.reset()
+                smaller.compress(Bitmap.CompressFormat.JPEG, q.coerceAtLeast(30), outputStream)
+                downscaleAttempts++
+            }
+
+            val bytes = outputStream.toByteArray()
+            if (bytes.isEmpty()) return null
+            val finalW = working.width.takeIf { it > 0 } ?: origW
+            val finalH = working.height.takeIf { it > 0 } ?: origH
+            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            Triple("data:image/jpeg;base64,$encoded", finalW, finalH)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                working?.recycle()
+            } catch (_: Throwable) {
+            }
+            try {
+                oriented?.recycle()
+            } catch (_: Throwable) {
+            }
+            try {
+                decoded?.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
 
     fun decodeOrientedBitmap(
         context: Context,
@@ -190,11 +295,9 @@ object MediaUtils {
             val h = oriented.height.coerceAtLeast(1)
             val scale = minOf(1f, maxDimension.toFloat() / maxOf(w, h).toFloat())
             if (scale < 1f) {
-                val scaled = Bitmap.createScaledBitmap(
-                    oriented,
+                val scaled = oriented.scale(
                     (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1),
-                    true
+                    (h * scale).toInt().coerceAtLeast(1)
                 )
                 if (scaled !== oriented) {
                     oriented.recycle()
@@ -225,11 +328,9 @@ object MediaUtils {
             val h = source.height.coerceAtLeast(1)
             val scale = minOf(1f, maxDimension.toFloat() / maxOf(w, h).toFloat())
             working = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    source,
+                source.scale(
                     (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1),
-                    true
+                    (h * scale).toInt().coerceAtLeast(1)
                 )
             } else {
                 source.copy(Bitmap.Config.ARGB_8888, false)
@@ -247,7 +348,7 @@ object MediaUtils {
                 val cur = working ?: break
                 val nextW = (cur.width * 0.78f).toInt().coerceAtLeast(64)
                 val nextH = (cur.height * 0.78f).toInt().coerceAtLeast(64)
-                val smaller = Bitmap.createScaledBitmap(cur, nextW, nextH, true)
+                val smaller = cur.scale(nextW, nextH)
                 if (smaller !== cur) cur.recycle()
                 working = smaller
                 outputStream.reset()
@@ -375,10 +476,10 @@ object MediaUtils {
                         val bytes = Base64.decode(b64, Base64.DEFAULT)
                         cacheFile.writeBytes(bytes)
                     }
-                    Uri.fromFile(cacheFile)
+                    cacheFile.toUri()
                 }
-                mediaUrl.startsWith("/") -> Uri.fromFile(File(mediaUrl))
-                else -> Uri.parse(mediaUrl)
+                mediaUrl.startsWith("/") -> File(mediaUrl).toUri()
+                else -> mediaUrl.toUri()
             }
         } catch (_: Throwable) {
             null
@@ -398,7 +499,7 @@ object MediaUtils {
                     retriever.setDataSource(path)
                 }
                 mediaUrl.startsWith("file://") -> {
-                    val path = Uri.parse(mediaUrl).path ?: return null
+                    val path = mediaUrl.toUri().path ?: return null
                     if (!File(path).exists()) return null
                     retriever.setDataSource(path)
                 }
@@ -407,7 +508,7 @@ object MediaUtils {
                     retriever.setDataSource(mediaUrl)
                 }
                 mediaUrl.startsWith("content://") -> {
-                    retriever.setDataSource(context, Uri.parse(mediaUrl))
+                    retriever.setDataSource(context, mediaUrl.toUri())
                 }
                 mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://") -> {
                     retriever.setDataSource(mediaUrl, emptyMap())
@@ -424,11 +525,9 @@ object MediaUtils {
             val h = raw.height.coerceAtLeast(1)
             val scale = minOf(1f, maxDim / maxOf(w, h).toFloat())
             val finalBmp = if (scale < 1f) {
-                val scaled = Bitmap.createScaledBitmap(
-                    raw,
+                val scaled = raw.scale(
                     (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1),
-                    true
+                    (h * scale).toInt().coerceAtLeast(1)
                 )
                 if (scaled !== raw) raw.recycle()
                 scaled
@@ -584,7 +683,7 @@ object MediaUtils {
                     body.byteStream()
                 }
                 trimmed.startsWith("file://", ignoreCase = true) -> {
-                    val path = Uri.parse(trimmed).path
+                    val path = trimmed.toUri().path
                         ?: return Result.failure(IllegalArgumentException("Dosya yolu okunamadı."))
                     val file = File(path)
                     if (!file.exists()) {
@@ -600,7 +699,7 @@ object MediaUtils {
                     FileInputStream(file)
                 }
                 trimmed.startsWith("content://", ignoreCase = true) -> {
-                    val uri = Uri.parse(trimmed)
+                    val uri = trimmed.toUri()
                     headerContentType = context.contentResolver.getType(uri)
                     context.contentResolver.openInputStream(uri)
                         ?: return Result.failure(IllegalStateException("Medya içeriği açılamadı."))
@@ -786,7 +885,7 @@ object MediaUtils {
                     }
                 }
                 trimmed.startsWith("file://", ignoreCase = true) || trimmed.startsWith("/") -> {
-                    val path = if (trimmed.startsWith("file://")) Uri.parse(trimmed).path else trimmed
+                    val path = if (trimmed.startsWith("file://")) trimmed.toUri().path else trimmed
                     if (path.isNullOrBlank()) {
                         return Result.failure(IllegalArgumentException("Dosya yolu okunamadı."))
                     }
@@ -909,7 +1008,7 @@ class VoicePlayerHelper(private val context: Context) {
                 temp.writeBytes(bytes)
                 temp.absolutePath
             } else if (mediaUrl.startsWith("file:")) {
-                Uri.parse(mediaUrl).path ?: mediaUrl
+                mediaUrl.toUri().path ?: mediaUrl
             } else {
                 mediaUrl
             }

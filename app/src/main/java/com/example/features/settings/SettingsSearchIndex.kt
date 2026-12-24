@@ -137,9 +137,11 @@ internal fun buildSettingsSearchEntries(
         )
     )
     item("app_theme", SettingsCategory.APPEARANCE, strings.themeSelection, "Açık, Koyu veya Sistem temasını seçin", "tema karanlik aydinlik dark light mod")
+    item("app_icon", SettingsCategory.APPEARANCE, "Uygulama Simgesi", "Orijinal, mevsimsel, gece modu veya yılbaşı logosunu seçin", "simge logo icon ikon uygulama yilbasi mevsim degistir")
     item("app_wallpaper", SettingsCategory.APPEARANCE, strings.chatWallpaper, "Genel sohbet arka plan rengi veya fotoğrafı", "arka plan duvar kagidi renk fotograf wallpaper")
     item("app_font", SettingsCategory.APPEARANCE, strings.fontSize, "Uygulama içi yazı boyutunu ayarlayın", "yazi boyutu font kucuk buyuk olcek")
     item("app_channels", SettingsCategory.APPEARANCE, "Kanallar Bölümünü Gizle", "Alt menüdeki Kanallar sekmesini gizleyin", "kanal kanallar sekme gizle kaldir alt menu")
+    item("app_autoplay_videos", SettingsCategory.APPEARANCE, "Gönderi Videolarını Otomatik Oynat", "Gönderilerdeki videolar ekrana geldiğinde otomatik oynasın", "video otomatik oynat autoplay gonderi ses oynatma")
 
     // Chat
     item("chat_enter", SettingsCategory.CHAT, "Enter ile Mesaj Gönder", "Klavyedeki gönder tuşu ile mesajı hemen ilet", "enter klavye gonder hizli")

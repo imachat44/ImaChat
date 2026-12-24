@@ -1,5 +1,7 @@
 package com.example.features.status
 
+import androidx.core.graphics.toColorInt
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -581,6 +583,7 @@ internal fun StatusStudioSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -977,7 +980,7 @@ internal fun StudioColorCircle(
 
 internal fun parseColorSafe(hex: String, fallback: Color): Color {
     return try {
-        Color(android.graphics.Color.parseColor(hex))
+        Color(hex.toColorInt())
     } catch (_: Exception) {
         fallback
     }

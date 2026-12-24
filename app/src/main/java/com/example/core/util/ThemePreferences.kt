@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.graphics.scale
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -41,6 +42,8 @@ data class LocalAppearanceState(
     val chatWallpaper: String = "DEFAULT",
     val languageCode: String = "tr",
     val mentionEveryoneNotifications: Boolean = true,
+    val appIconOption: AppIconOption = AppIconOption.ORIGINAL,
+    val autoPlayPostVideos: Boolean = true,
     val chatBackgrounds: Map<String, ChatBackgroundConfig> = emptyMap()
 )
 
@@ -50,6 +53,8 @@ class ThemePreferences(private val context: Context) {
     private val wallpaperKey = stringPreferencesKey("chat_wallpaper")
     private val languageKey = stringPreferencesKey("language_code")
     private val mentionEveryoneKey = booleanPreferencesKey("mention_everyone_notifications")
+    private val appIconKey = stringPreferencesKey("app_icon_option")
+    private val autoPlayPostVideosKey = booleanPreferencesKey("auto_play_post_videos")
     private val chatBackgroundsKey = stringPreferencesKey("chat_backgrounds_json")
 
     val appearanceFlow: Flow<LocalAppearanceState> = context.dataStore.data.map { prefs ->
@@ -59,6 +64,8 @@ class ThemePreferences(private val context: Context) {
             chatWallpaper = prefs[wallpaperKey] ?: "DEFAULT",
             languageCode = prefs[languageKey] ?: "tr",
             mentionEveryoneNotifications = prefs[mentionEveryoneKey] ?: true,
+            appIconOption = safeEnum(prefs[appIconKey], AppIconOption.ORIGINAL),
+            autoPlayPostVideos = prefs[autoPlayPostVideosKey] ?: true,
             chatBackgrounds = decodeBackgrounds(prefs[chatBackgroundsKey])
         )
     }
@@ -82,6 +89,19 @@ class ThemePreferences(private val context: Context) {
     suspend fun setMentionEveryoneNotifications(enabled: Boolean) {
         context.dataStore.edit { it[mentionEveryoneKey] = enabled }
         ImaChatNotificationHelper.setMentionEveryoneEnabled(context, enabled)
+    }
+
+    suspend fun setAppIconOption(option: AppIconOption): Boolean {
+        if (option == AppIconOption.NEW_YEAR && !AppIconManager.isTodayNewYearIconAvailable()) {
+            return false
+        }
+        context.dataStore.edit { it[appIconKey] = option.name }
+        AppIconManager.syncActiveIcon(context, option)
+        return true
+    }
+
+    suspend fun setAutoPlayPostVideos(enabled: Boolean) {
+        context.dataStore.edit { it[autoPlayPostVideosKey] = enabled }
     }
 
     suspend fun setChatBackgroundColor(
@@ -181,11 +201,9 @@ class ThemePreferences(private val context: Context) {
             val h = decoded.height
             val scale = minOf(1f, maxDim.toFloat() / maxOf(w, h).toFloat())
             val finalBitmap = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    decoded,
+                decoded.scale(
                     (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1),
-                    true
+                    (h * scale).toInt().coerceAtLeast(1)
                 )
             } else {
                 decoded

@@ -93,6 +93,9 @@ class CallsViewModel(
     private var candidatesJob: Job? = null
     private var timerJob: Job? = null
     private var ringTimeoutJob: Job? = null
+    private var iceFailedGraceJob: Job? = null
+    private var iceDisconnectJob: Job? = null
+    private var iceRestartAttempts: Int = 0
     private var autoCloseJob: Job? = null
 
     private var remoteAnswerApplied = false
@@ -187,7 +190,7 @@ class CallsViewModel(
             if (call.id.isBlank() || call.id in ignoredIncomingCallIds) return@firstOrNull false
             if (call.calleeUid != currentUserId || call.status != CallStatus.RINGING.name) return@firstOrNull false
             val createdMs = call.createdAt?.toDate()?.time ?: nowMs
-            (nowMs - createdMs) in -10_000L..65_000L
+            (nowMs - createdMs) in -120_000L..120_000L
         } ?: return
 
         val cur = _activeCall.value
@@ -333,7 +336,7 @@ class CallsViewModel(
                 )
                 _activeCall.update { it.copy(call = placeholder, statusText = if (isVideo) "Görüntülü çalıyor..." else "Çalıyor...") }
                 try {
-                    webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker)
+                    runCatching { webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker) }
                     webRtcEngine.initializePeerConnection(
                         enableNoiseSuppression = currentSettings.callNoiseSuppression,
                         enableVideo = isVideo
@@ -342,7 +345,14 @@ class CallsViewModel(
                     webRtcEngine.createOffer(
                         onOfferCreated = { offerSdp ->
                             viewModelScope.launch {
-                                repository.updateOfferSdp(callId, offerSdp)
+                                val first = repository.updateOfferSdp(callId, offerSdp)
+                                if (first.isFailure) {
+                                    delay(500L)
+                                    val second = repository.updateOfferSdp(callId, offerSdp)
+                                    if (second.isFailure) {
+                                        Log.e("CallsViewModel", "updateOfferSdp failed after retry")
+                                    }
+                                }
                             }
                         },
                         onError = { err ->
@@ -388,7 +398,7 @@ class CallsViewModel(
         }
 
         try {
-            webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker)
+            runCatching { webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker) }
             webRtcEngine.initializePeerConnection(
                 enableNoiseSuppression = currentSettings.callNoiseSuppression,
                 enableVideo = isVideo
@@ -402,6 +412,29 @@ class CallsViewModel(
         }
     }
 
+    fun openOrAcceptIncomingCallById(callId: String, autoAccept: Boolean) {
+        if (callId.isBlank()) return
+        val cur = _activeCall.value
+        if (cur.call?.id == callId) {
+            if (autoAccept && cur.phase == CallPhase.INCOMING_RINGING) {
+                acceptIncomingCall()
+            }
+            _activeCall.update { it.copy(isMinimized = false) }
+            return
+        }
+        viewModelScope.launch {
+            val match = callHistory.value.firstOrNull { it.id == callId && it.status == CallStatus.RINGING.name }
+                ?: callHistory.value.firstOrNull { it.id == callId }
+            if (match != null) {
+                ignoredIncomingCallIds.remove(match.id)
+                inspectIncomingCalls(listOf(match))
+                if (autoAccept && _activeCall.value.call?.id == match.id && _activeCall.value.phase == CallPhase.INCOMING_RINGING) {
+                    acceptIncomingCall()
+                }
+            }
+        }
+    }
+
     private fun respondToOffer(callId: String, offerSdp: String) {
         if (offerHandledForCallId == callId) return
         offerHandledForCallId = callId
@@ -410,18 +443,28 @@ class CallsViewModel(
             offerSdp = offerSdp,
             onAnswerCreated = { answerSdp ->
                 viewModelScope.launch {
-                    repository.acceptCallWithAnswer(
+                    val first = repository.acceptCallWithAnswer(
                         callId = callId,
                         answerSdp = answerSdp,
                         callerUid = active?.callerUid.orEmpty(),
                         calleeUid = active?.calleeUid.orEmpty()
-                    ).onFailure {
-                        endCurrentCall(CallStatus.ENDED, "Arama yanıtlanamadı")
+                    )
+                    if (first.isFailure) {
+                        delay(500L)
+                        repository.acceptCallWithAnswer(
+                            callId = callId,
+                            answerSdp = answerSdp,
+                            callerUid = active?.callerUid.orEmpty(),
+                            calleeUid = active?.calleeUid.orEmpty()
+                        ).onFailure {
+                            endCurrentCall(CallStatus.ENDED, "Arama yanıtlanamadı")
+                        }
                     }
                 }
             },
             onError = { err ->
                 Log.e("CallsViewModel", "Answer failed: $err")
+                offerHandledForCallId = null
                 endCurrentCall(CallStatus.ENDED, "Bağlantı kurulamadı")
             }
         )
@@ -529,12 +572,12 @@ class CallsViewModel(
         webRtcEngine.switchCamera()
     }
 
-    fun attachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
-        webRtcEngine.attachLocalRenderer(renderer)
+    fun attachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer, isPip: Boolean = true) {
+        webRtcEngine.attachLocalRenderer(renderer, isPip)
     }
 
-    fun attachRemoteVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
-        webRtcEngine.attachRemoteRenderer(renderer)
+    fun attachRemoteVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer, isPip: Boolean = false) {
+        webRtcEngine.attachRemoteRenderer(renderer, isPip)
     }
 
     fun detachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
@@ -673,18 +716,70 @@ class CallsViewModel(
         when (iceState) {
             PeerConnection.IceConnectionState.CONNECTED,
             PeerConnection.IceConnectionState.COMPLETED -> {
+                iceFailedGraceJob?.cancel()
+                iceFailedGraceJob = null
+                iceDisconnectJob?.cancel()
+                iceDisconnectJob = null
+                iceRestartAttempts = 0
+                webRtcEngine.setVideoQualityConstrained(false)
                 webRtcEngine.stopRingFeedback()
                 ringTimeoutJob?.cancel()
                 _activeCall.update { it.copy(phase = CallPhase.CONNECTED, statusText = "Bağlandı") }
                 startCallTimerIfNeeded()
             }
+            PeerConnection.IceConnectionState.CHECKING -> {
+                iceFailedGraceJob?.cancel()
+                iceFailedGraceJob = null
+            }
             PeerConnection.IceConnectionState.DISCONNECTED -> {
                 if (_activeCall.value.phase == CallPhase.CONNECTED) {
                     _activeCall.update { it.copy(statusText = "Yeniden bağlanıyor...") }
+                    webRtcEngine.setVideoQualityConstrained(true)
+                    if (iceDisconnectJob?.isActive != true) {
+                        val disconnectedCallId = _activeCall.value.call?.id
+                        iceDisconnectJob = viewModelScope.launch {
+                            delay(2_500L)
+                            val cur = _activeCall.value
+                            if (cur.call?.id == disconnectedCallId && cur.phase == CallPhase.CONNECTED) {
+                                iceRestartAttempts++
+                                webRtcEngine.restartIce()
+                            }
+                        }
+                    }
                 }
             }
             PeerConnection.IceConnectionState.FAILED -> {
-                endCurrentCall(CallStatus.ENDED, "Bağlantı koptu")
+                if (iceFailedGraceJob?.isActive == true) return
+                val failedCallId = _activeCall.value.call?.id
+                _activeCall.update {
+                    if (it.phase == CallPhase.CONNECTED || it.phase == CallPhase.CONNECTING) {
+                        it.copy(statusText = "Yeniden bağlanıyor...")
+                    } else it
+                }
+                webRtcEngine.setVideoQualityConstrained(true)
+                iceRestartAttempts++
+                webRtcEngine.restartIce()
+                iceFailedGraceJob = viewModelScope.launch {
+                    if (iceRestartAttempts < 2) {
+                        delay(5_000L)
+                        val mid = _activeCall.value
+                        if (mid.call?.id == failedCallId &&
+                            (mid.phase == CallPhase.CONNECTED || mid.phase == CallPhase.CONNECTING)
+                        ) {
+                            iceRestartAttempts++
+                            webRtcEngine.restartIce()
+                        }
+                        delay(11_000L)
+                    } else {
+                        delay(16_000L)
+                    }
+                    val cur = _activeCall.value
+                    if (cur.call?.id == failedCallId &&
+                        (cur.phase == CallPhase.CONNECTED || cur.phase == CallPhase.CONNECTING)
+                    ) {
+                        endCurrentCall(CallStatus.ENDED, "Bağlantı koptu")
+                    }
+                }
             }
             else -> {}
         }
@@ -693,7 +788,7 @@ class CallsViewModel(
     private fun startRingTimeout(callId: String, isCaller: Boolean) {
         ringTimeoutJob?.cancel()
         ringTimeoutJob = viewModelScope.launch {
-            delay(45_000L)
+            delay(60_000L)
             val phase = _activeCall.value.phase
             if (phase == CallPhase.OUTGOING_RINGING || phase == CallPhase.INCOMING_RINGING) {
                 val curCall = _activeCall.value.call
@@ -751,10 +846,15 @@ class CallsViewModel(
         candidatesJob?.cancel()
         timerJob?.cancel()
         ringTimeoutJob?.cancel()
+        iceFailedGraceJob?.cancel()
+        iceDisconnectJob?.cancel()
+        iceRestartAttempts = 0
         callDocJob = null
         candidatesJob = null
         timerJob = null
         ringTimeoutJob = null
+        iceFailedGraceJob = null
+        iceDisconnectJob = null
     }
 
     override fun onCleared() {

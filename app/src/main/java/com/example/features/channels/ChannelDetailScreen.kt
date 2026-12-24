@@ -1,5 +1,7 @@
 package com.example.features.channels
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import java.io.File
 import androidx.compose.material.icons.rounded.AttachFile
@@ -117,13 +119,25 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyStateView
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.compose.material.icons.rounded.PhotoCamera
+import com.example.core.util.MediaAlbumMeta
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.PhotoAlbumCollageGrid
+import com.example.ui.components.PhotoAlbumFullscreenViewerDialog
+import com.example.ui.components.PhotoAlbumSelectionBar
+import com.example.ui.components.PhotoAlbumUploadBubble
+import com.example.ui.components.PhotoAlbumViewerItem
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
@@ -177,38 +191,109 @@ fun ChannelDetailScreen(
     }
 
     var inputText by rememberSaveable { mutableStateOf("") }
-    var pendingPhotoUrl by rememberSaveable { mutableStateOf("") }
+    var selectedPhotoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingCameraOutputUri by remember { mutableStateOf<Uri?>(null) }
     var pendingFileUrl by rememberSaveable { mutableStateOf("") }
     var pendingFileName by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
-    var previewImageUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewerAlbumState by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var editingMessage by remember { mutableStateOf<ChannelMessage?>(null) }
+    var pendingDeleteAlbumConfirm by remember { mutableStateOf<List<ChannelMessage>?>(null) }
+
+    val pendingAlbumUploadsAll by channelViewModel.pendingAlbumUploads.collectAsStateWithLifecycle()
+    val channelPendingUploads = remember(pendingAlbumUploadsAll, channelId) {
+        pendingAlbumUploadsAll.filter { it.targetId == channelId }
+    }
 
     val listState = rememberLazyListState()
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val groupedItems = remember(messages) {
+        MediaAlbumMeta.groupItems(
+            items = messages,
+            idProvider = { it.id },
+            mediaNameProvider = { it.mediaName },
+            isEligibleForAlbum = { msg ->
+                msg.mediaUrl.isNotBlank() && MediaAlbumMeta.isAlbum(msg.mediaName)
+            },
+            groupOwnerProvider = { it.senderUid },
+            captionProvider = { it.text },
+            timestampProvider = { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+        )
+    }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(groupedItems.size, channelPendingUploads.size) {
+        val total = groupedItems.size + channelPendingUploads.size
+        if (total > 0) {
+            listState.animateScrollToItem(total - 1)
         }
     }
 
     val scope = rememberCoroutineScope()
     val mediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        uri?.let { picked ->
-            scope.launch {
-                val dataUrl = withContext(Dispatchers.IO) {
-                    MediaUtils.compressImageUriToDataUrl(context, picked, maxDimension = 1080)
-                }
-                if (dataUrl != null) {
-                    pendingPhotoUrl = dataUrl
-                } else {
-                    Toast.makeText(context, "Fotoğraf yüklenemedi.", Toast.LENGTH_SHORT).show()
-                }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MediaAlbumMeta.MAX_ALBUM_PHOTOS)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            pendingFileUrl = ""
+            pendingFileName = ""
+            val combined = (selectedPhotoUris + uris).distinct().take(MediaAlbumMeta.MAX_ALBUM_PHOTOS)
+            if (selectedPhotoUris.size + uris.size > MediaAlbumMeta.MAX_ALBUM_PHOTOS) {
+                Toast.makeText(
+                    context,
+                    "Tek seferde en fazla ${MediaAlbumMeta.MAX_ALBUM_PHOTOS} fotoğraf gönderebilirsiniz.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            selectedPhotoUris = combined
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val outUri = pendingCameraOutputUri
+        pendingCameraOutputUri = null
+        if (success && outUri != null) {
+            pendingFileUrl = ""
+            pendingFileName = ""
+            if (selectedPhotoUris.size >= MediaAlbumMeta.MAX_ALBUM_PHOTOS) {
+                Toast.makeText(
+                    context,
+                    "Tek seferde en fazla ${MediaAlbumMeta.MAX_ALBUM_PHOTOS} fotoğraf gönderebilirsiniz.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                selectedPhotoUris = selectedPhotoUris + outUri
             }
         }
+    }
+
+    val launchChannelCamera: () -> Unit = {
+        runCatching {
+            val file = File(context.cacheDir, "channel_cam_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingCameraOutputUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            Toast.makeText(context, "Kamera başlatılamadı.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchChannelCamera()
+        } else {
+            Toast.makeText(context, "Kamera izni gerekli.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val openCameraWithPermission: () -> Unit = {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) launchChannelCamera() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -219,7 +304,7 @@ fun ChannelDetailScreen(
             val prepared = withContext(Dispatchers.IO) {
                 val copied = MediaUtils.copyMediaToAppCache(context, uri, "doc") ?: return@withContext null
                 val (fileUriStr, name) = copied
-                val pathStr = Uri.parse(fileUriStr).path
+                val pathStr = fileUriStr.toUri().path
                 val file = pathStr?.let { File(it) }
                 if (file == null || !file.exists()) return@withContext null
                 val mime = context.contentResolver.getType(uri) ?: MediaUtils.guessMimeFromName(name)
@@ -234,7 +319,7 @@ fun ChannelDetailScreen(
                     Toast.LENGTH_LONG
                 ).show()
                 else -> {
-                    pendingPhotoUrl = ""
+                    selectedPhotoUris = emptyList()
                     pendingFileUrl = prepared.first
                     pendingFileName = prepared.second
                 }
@@ -377,7 +462,7 @@ fun ChannelDetailScreen(
                         subtitle = state.message
                     )
                     is UiState.Success -> {
-                        if (messages.isEmpty()) {
+                        if (groupedItems.isEmpty() && channelPendingUploads.isEmpty()) {
                             EmptyStateView(
                                 icon = Icons.Rounded.Campaign,
                                 title = channel?.name ?: strings.channelsTitle,
@@ -397,27 +482,91 @@ fun ChannelDetailScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(messages, key = { it.id }) { msg ->
-                                    val myReactions by remember(channelId, msg.id) {
-                                        channelViewModel.observeMyReactions(channelId, msg.id)
-                                    }.collectAsStateWithLifecycle(initialValue = emptySet())
+                                items(groupedItems, key = { it.stableKey }) { entry ->
+                                    when (entry) {
+                                        is MediaAlbumMeta.GroupedMediaItem.Single -> {
+                                            val msg = entry.item
+                                            val myReactions by remember(channelId, msg.id) {
+                                                channelViewModel.observeMyReactions(channelId, msg.id)
+                                            }.collectAsStateWithLifecycle(initialValue = emptySet())
 
-                                    ChannelMessageCard(
-                                        message = msg,
-                                        channel = channel,
-                                        channelName = channel?.name ?: "",
-                                        channelPhotoUrl = channel?.photoUrl,
-                                        isAdmin = isAdmin,
-                                        canEdit = isAdmin && !isRestricted,
-                                        myReactions = myReactions,
-                                        onToggleReaction = { emoji ->
-                                            channelViewModel.toggleReaction(channelId, msg.id, emoji)
+                                            ChannelMessageCard(
+                                                message = msg,
+                                                albumMessages = listOf(msg),
+                                                albumCaption = msg.text,
+                                                channel = channel,
+                                                channelName = channel?.name ?: "",
+                                                channelPhotoUrl = channel?.photoUrl,
+                                                isAdmin = isAdmin,
+                                                canEdit = isAdmin && !isRestricted,
+                                                myReactions = myReactions,
+                                                onToggleReaction = { emoji ->
+                                                    channelViewModel.toggleReaction(channelId, msg.id, emoji)
+                                                },
+                                                onEdit = { editingMessage = msg },
+                                                onDelete = {
+                                                    channelViewModel.deleteMessage(channelId, msg.id)
+                                                },
+                                                onOpenAlbumPhoto = { _ ->
+                                                    viewerAlbumState = "single:${msg.id}" to 0
+                                                }
+                                            )
+                                        }
+                                        is MediaAlbumMeta.GroupedMediaItem.Album -> {
+                                            val primaryMsg = entry.items.first()
+                                            val myReactions by remember(channelId, primaryMsg.id) {
+                                                channelViewModel.observeMyReactions(channelId, primaryMsg.id)
+                                            }.collectAsStateWithLifecycle(initialValue = emptySet())
+
+                                            ChannelMessageCard(
+                                                message = primaryMsg,
+                                                albumMessages = entry.items,
+                                                albumCaption = entry.caption,
+                                                channel = channel,
+                                                channelName = channel?.name ?: "",
+                                                channelPhotoUrl = channel?.photoUrl,
+                                                isAdmin = isAdmin,
+                                                canEdit = isAdmin && !isRestricted,
+                                                myReactions = myReactions,
+                                                onToggleReaction = { emoji ->
+                                                    channelViewModel.toggleReaction(channelId, primaryMsg.id, emoji)
+                                                },
+                                                onEdit = {
+                                                    editingMessage = entry.items.firstOrNull { it.text.isNotBlank() } ?: primaryMsg
+                                                },
+                                                onDelete = {
+                                                    if (entry.items.size > 1) {
+                                                        pendingDeleteAlbumConfirm = entry.items
+                                                    } else {
+                                                        channelViewModel.deleteMessage(channelId, primaryMsg.id)
+                                                    }
+                                                },
+                                                onOpenAlbumPhoto = { photoIdx ->
+                                                    viewerAlbumState = "album:${entry.albumId}" to photoIdx
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                items(channelPendingUploads, key = { "pending_${it.albumId}" }) { upload ->
+                                    PhotoAlbumUploadBubble(
+                                        upload = upload,
+                                        alignEnd = true,
+                                        onRetryFailed = {
+                                            val activeCh = channel
+                                            if (activeCh != null && myProfile != null) {
+                                                channelViewModel.retryFailedAlbumUpload(
+                                                    albumId = upload.albumId,
+                                                    channel = activeCh,
+                                                    senderProfile = myProfile,
+                                                    context = context
+                                                )
+                                            }
                                         },
-                                        onEdit = { editingMessage = msg },
-                                        onDelete = {
-                                            channelViewModel.deleteMessage(channelId, msg.id)
-                                        },
-                                        onOpenImage = { url -> previewImageUrl = url }
+                                        onDismiss = {
+                                            channelViewModel.dismissPendingAlbumUpload(upload.albumId)
+                                        }
                                     )
                                 }
                             }
@@ -435,7 +584,23 @@ fun ChannelDetailScreen(
                     ChannelSenderMode.ADMIN_NAME -> myProfile.displayName.ifBlank { myProfile.username }
                 }
 
-                AnimatedVisibility(visible = pendingPhotoUrl.isNotBlank()) {
+                AnimatedVisibility(visible = selectedPhotoUris.isNotEmpty()) {
+                    PhotoAlbumSelectionBar(
+                        selectedUris = selectedPhotoUris,
+                        onRemoveAt = { removeIdx ->
+                            selectedPhotoUris = selectedPhotoUris.filterIndexed { i, _ -> i != removeIdx }
+                        },
+                        onAddMore = {
+                            mediaPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onOpenCamera = openCameraWithPermission,
+                        onClearAll = { selectedPhotoUris = emptyList() }
+                    )
+                }
+
+                AnimatedVisibility(visible = pendingFileName.isNotBlank() && selectedPhotoUris.isEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth()
@@ -444,21 +609,19 @@ fun ChannelDetailScreen(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AsyncImage(
-                                model = pendingPhotoUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = PrimaryBlue)
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = strings.photo,
+                                text = pendingFileName,
                                 style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { pendingPhotoUrl = "" }) {
+                            IconButton(onClick = {
+                                pendingFileUrl = ""
+                                pendingFileName = ""
+                            }) {
                                 Icon(Icons.Rounded.Close, contentDescription = strings.close)
                             }
                         }
@@ -497,7 +660,7 @@ fun ChannelDetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -505,9 +668,16 @@ fun ChannelDetailScreen(
                                     mediaPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
-                                }
+                                },
+                                modifier = Modifier.testTag("channel_attach_photos_button")
                             ) {
                                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = strings.photo, tint = PrimaryBlue)
+                            }
+                            IconButton(
+                                onClick = openCameraWithPermission,
+                                modifier = Modifier.testTag("channel_camera_button")
+                            ) {
+                                Icon(Icons.Rounded.PhotoCamera, contentDescription = "Kamera", tint = PrimaryBlue)
                             }
                             IconButton(
                                 onClick = {
@@ -520,7 +690,12 @@ fun ChannelDetailScreen(
                             OutlinedTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
-                                placeholder = { Text(strings.writeMessage) },
+                                placeholder = {
+                                    Text(
+                                        if (selectedPhotoUris.isNotEmpty()) "Açıklama ekle..."
+                                        else strings.writeMessage
+                                    )
+                                },
                                 maxLines = 4,
                                 shape = RoundedCornerShape(22.dp),
                                 modifier = Modifier
@@ -530,24 +705,36 @@ fun ChannelDetailScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 onClick = {
-                                    if (inputText.isNotBlank() || pendingPhotoUrl.isNotBlank() || pendingFileUrl.isNotBlank()) {
-                                        channelViewModel.sendMessage(
-                                            channel = activeCh,
-                                            senderProfile = myProfile,
-                                            text = inputText,
-                                            mediaUrl = pendingPhotoUrl.ifBlank { pendingFileUrl },
-                                            mediaName = pendingFileName
-                                        )
-                                        inputText = ""
-                                        pendingPhotoUrl = ""
-                                        pendingFileUrl = ""
-                                        pendingFileName = ""
+                                    when {
+                                        selectedPhotoUris.isNotEmpty() -> {
+                                            channelViewModel.sendPhotoAlbum(
+                                                channel = activeCh,
+                                                senderProfile = myProfile,
+                                                uris = selectedPhotoUris,
+                                                caption = inputText,
+                                                context = context
+                                            )
+                                            inputText = ""
+                                            selectedPhotoUris = emptyList()
+                                        }
+                                        inputText.isNotBlank() || pendingFileUrl.isNotBlank() -> {
+                                            channelViewModel.sendMessage(
+                                                channel = activeCh,
+                                                senderProfile = myProfile,
+                                                text = inputText,
+                                                mediaUrl = pendingFileUrl,
+                                                mediaName = pendingFileName
+                                            )
+                                            inputText = ""
+                                            pendingFileUrl = ""
+                                            pendingFileName = ""
+                                        }
                                     }
                                 },
                                 shape = CircleShape,
                                 color = PrimaryBlue,
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .testTag("channel_send_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -638,35 +825,114 @@ fun ChannelDetailScreen(
         )
     }
 
-    if (previewImageUrl != null) {
-        Dialog(
-            onDismissRequest = { previewImageUrl = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .clickable { previewImageUrl = null }
-            ) {
-                AsyncImage(
-                    model = previewImageUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                )
-                IconButton(
-                    onClick = { previewImageUrl = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = Color.White)
+    viewerAlbumState?.let { (viewerKey, initialIndex) ->
+        val canDeleteInChannel = (isAdmin || isOwner || isOfficialImaChat)
+        val liveAlbumMessages = remember(groupedItems, messages, viewerKey) {
+            when {
+                viewerKey.startsWith("album:") -> {
+                    val albId = viewerKey.removePrefix("album:")
+                    groupedItems.filterIsInstance<MediaAlbumMeta.GroupedMediaItem.Album<ChannelMessage>>()
+                        .firstOrNull { it.albumId == albId }
+                        ?.items
+                        .orEmpty()
                 }
+                viewerKey.startsWith("single:") -> {
+                    val msgId = viewerKey.removePrefix("single:")
+                    messages.filter { it.id == msgId }
+                }
+                else -> emptyList()
             }
         }
+        val viewerCaption = remember(liveAlbumMessages) {
+            liveAlbumMessages.firstOrNull { it.text.isNotBlank() }?.text.orEmpty()
+        }
+        val viewerPhotos = remember(liveAlbumMessages, canDeleteInChannel) {
+            liveAlbumMessages.map { msg ->
+                val info = MediaAlbumMeta.parse(msg.mediaName)
+                PhotoAlbumViewerItem(
+                    id = msg.id,
+                    mediaUrl = msg.mediaUrl,
+                    mediaName = MediaAlbumMeta.displayLabel(msg.mediaName),
+                    caption = msg.text,
+                    aspectRatio = info?.aspectRatio ?: 1f,
+                    canDelete = canDeleteInChannel
+                )
+            }
+        }
+
+        if (viewerPhotos.isEmpty()) {
+            LaunchedEffect(Unit) { viewerAlbumState = null }
+        } else {
+            PhotoAlbumFullscreenViewerDialog(
+                photos = viewerPhotos,
+                initialIndex = initialIndex,
+                albumCaption = viewerCaption,
+                onDismiss = { viewerAlbumState = null },
+                onDeletePhoto = { item ->
+                    val activeCh = channel
+                    val targetMsg = liveAlbumMessages.firstOrNull { it.id == item.id }
+                    if (activeCh != null && targetMsg != null) {
+                        if (liveAlbumMessages.size > 1) {
+                            channelViewModel.deleteAlbumPhoto(activeCh, targetMsg, liveAlbumMessages)
+                        } else {
+                            channelViewModel.deleteMessage(activeCh.id, targetMsg.id)
+                            viewerAlbumState = null
+                        }
+                    }
+                },
+                onDownloadPhoto = { item ->
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            MediaUtils.saveChatMediaToGallery(
+                                context = context,
+                                mediaUrl = item.mediaUrl,
+                                isVideo = false,
+                                suggestedName = item.mediaName
+                            )
+                        }
+                        Toast.makeText(
+                            context,
+                            res.fold(
+                                onSuccess = { "Fotoğraf galeriye kaydedildi." },
+                                onFailure = { it.message ?: "Fotoğraf indirilemedi." }
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+        }
+    }
+
+    pendingDeleteAlbumConfirm?.let { albumToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAlbumConfirm = null },
+            title = { Text("Fotoğraf Grubunu Sil", fontWeight = FontWeight.Bold, color = ErrorRed) },
+            text = {
+                Text(
+                    "Bu gruptaki ${albumToDelete.size} fotoğrafın tamamını silmek istediğinize emin misiniz? Tek tek silmek için fotoğrafı büyütüp silme simgesine dokunabilirsiniz.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteAlbumConfirm = null
+                        albumToDelete.forEach { m ->
+                            channelViewModel.deleteMessage(channelId, m.id)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                ) {
+                    Text("Tümünü Sil", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteAlbumConfirm = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
     }
 
     val messageToEdit = editingMessage
@@ -675,11 +941,11 @@ fun ChannelDetailScreen(
         var editedText by rememberSaveable(messageToEdit.id) { mutableStateOf(messageToEdit.text) }
         AlertDialog(
             onDismissRequest = { editingMessage = null },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Kanal Mesajını Düzenle") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { editingMessage = null })
                     OutlinedTextField(
                         value = editedText,
                         onValueChange = { editedText = it },
@@ -719,6 +985,8 @@ fun ChannelDetailScreen(
 @Composable
 private fun ChannelMessageCard(
     message: ChannelMessage,
+    albumMessages: List<ChannelMessage> = listOf(message),
+    albumCaption: String = message.text,
     channel: Channel?,
     channelName: String,
     channelPhotoUrl: String?,
@@ -728,7 +996,7 @@ private fun ChannelMessageCard(
     onToggleReaction: (String) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onOpenImage: (String) -> Unit
+    onOpenAlbumPhoto: (Int) -> Unit
 ) {
     var showReactionPicker by remember { mutableStateOf(false) }
 
@@ -820,14 +1088,36 @@ private fun ChannelMessageCard(
                 }
             }
 
-            if (message.mediaUrl.isNotBlank()) {
+            val isAlbumCard = albumMessages.size > 1 || MediaAlbumMeta.isAlbum(message.mediaName)
+            if (isAlbumCard) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val collageItems = remember(albumMessages) {
+                    albumMessages.map { item ->
+                        val info = MediaAlbumMeta.parse(item.mediaName)
+                        PhotoAlbumViewerItem(
+                            id = item.id,
+                            mediaUrl = item.mediaUrl,
+                            mediaName = MediaAlbumMeta.displayLabel(item.mediaName),
+                            caption = item.text,
+                            aspectRatio = info?.aspectRatio ?: 1f,
+                            canDelete = isAdmin
+                        )
+                    }
+                }
+                PhotoAlbumCollageGrid(
+                    photos = collageItems,
+                    onOpenPhoto = onOpenAlbumPhoto,
+                    cornerRadius = 14.dp
+                )
+            } else if (message.mediaUrl.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 val isImage = message.mediaUrl.startsWith("data:image", ignoreCase = true) ||
+                    MediaAlbumMeta.isAlbum(message.mediaName) ||
                     message.mediaName.lowercase().let { n ->
                         n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") ||
                             n.endsWith(".gif") || n.endsWith(".webp")
                     } || message.mediaName.isBlank()
-                if (isImage && message.mediaName.isBlank()) {
+                if (isImage && (message.mediaName.isBlank() || message.mediaUrl.startsWith("data:image"))) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(message.mediaUrl)
@@ -839,21 +1129,7 @@ private fun ChannelMessageCard(
                             .fillMaxWidth()
                             .height(220.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenImage(message.mediaUrl) }
-                    )
-                } else if (isImage && message.mediaUrl.startsWith("data:image")) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(message.mediaUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenImage(message.mediaUrl) }
+                            .clickable { onOpenAlbumPhoto(0) }
                     )
                 } else {
                     val fileContext = LocalContext.current
@@ -889,7 +1165,7 @@ private fun ChannelMessageCard(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = message.mediaName.ifBlank { "Dosya" },
+                                    text = MediaAlbumMeta.displayLabel(message.mediaName, "Dosya"),
                                     style = MaterialTheme.typography.bodyLarge,
                                     maxLines = 1
                                 )
@@ -905,11 +1181,11 @@ private fun ChannelMessageCard(
                 }
             }
 
-            if (message.text.isNotBlank()) {
+            if (albumCaption.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 val msgContext = LocalContext.current
                 val linked = ChatLinkUtils.buildLinkedMessageText(
-                    text = message.text,
+                    text = albumCaption,
                     linkColor = PrimaryBlue,
                     clickable = true,
                     onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(msgContext, url) }
@@ -1074,9 +1350,9 @@ private fun ChannelSettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

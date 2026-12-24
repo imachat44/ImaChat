@@ -59,6 +59,68 @@ class ProfileViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val publicPostsFeed: StateFlow<List<ProfilePost>> = repository.observePublicPostsFeed()
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _seenPublicPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val seenPublicPostIds: StateFlow<Set<String>> = _seenPublicPostIds.asStateFlow()
+
+    private val _publicFeedOrderIds = MutableStateFlow<List<String>>(emptyList())
+    val publicFeedOrderIds: StateFlow<List<String>> = _publicFeedOrderIds.asStateFlow()
+
+    private val _publicFeedScrollToTopTick = MutableStateFlow(0)
+    val publicFeedScrollToTopTick: StateFlow<Int> = _publicFeedScrollToTopTick.asStateFlow()
+
+    private val _isRefreshingPublicFeed = MutableStateFlow(false)
+    val isRefreshingPublicFeed: StateFlow<Boolean> = _isRefreshingPublicFeed.asStateFlow()
+
+    private var lastPublicFeedRefreshMs: Long = 0L
+
+    fun markPublicPostsSeen(postIds: Collection<String>) {
+        if (postIds.isEmpty()) return
+        val current = _seenPublicPostIds.value
+        val next = current + postIds.filter { it.isNotBlank() }
+        if (next.size != current.size) {
+            _seenPublicPostIds.value = next
+        }
+    }
+
+    fun refreshPublicPostsFeed(): Boolean {
+        val now = System.currentTimeMillis()
+        if (!com.example.core.util.PublicPostsFeedUtils.canRefresh(now, lastPublicFeedRefreshMs)) {
+            val remaining = com.example.core.util.PublicPostsFeedUtils.remainingCooldownSeconds(
+                nowMs = now,
+                lastRefreshMs = lastPublicFeedRefreshMs
+            )
+            _feedback.value = "Yenilemek için $remaining sn bekleyin."
+            return false
+        }
+        lastPublicFeedRefreshMs = now
+        val snapshot = publicPostsFeed.value
+        _isRefreshingPublicFeed.value = true
+        val (orderedIds, shouldResetSeen) = com.example.core.util.PublicPostsFeedUtils.orderIdsForRefresh(
+            posts = snapshot,
+            seenPostIds = _seenPublicPostIds.value
+        )
+        if (shouldResetSeen) {
+            _seenPublicPostIds.value = emptySet()
+        }
+        _publicFeedOrderIds.value = orderedIds
+        _publicFeedScrollToTopTick.value = _publicFeedScrollToTopTick.value + 1
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(450L)
+            _isRefreshingPublicFeed.value = false
+        }
+        return true
+    }
+
     val myFollowers: StateFlow<List<FollowRelation>> = repository.observeFollowers(currentUserId, false)
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }

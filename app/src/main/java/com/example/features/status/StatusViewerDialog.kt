@@ -1,5 +1,7 @@
 package com.example.features.status
 
+import androidx.core.net.toUri
+
 import android.content.Intent
 import android.net.Uri
 import android.view.TextureView
@@ -143,11 +145,13 @@ import com.example.core.model.TextPositionOption
 import com.example.core.model.safeEnum
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
-import com.example.ui.components.ImeDismissOnBackEffect
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.dismissImeAndFocus
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.PrimaryBlue
@@ -304,12 +308,14 @@ fun StatusViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(
+        properties = nonDismissingDialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
         val dialogView = LocalView.current
+        val dialogFocusManager = LocalFocusManager.current
+        val dialogKeyboardController = LocalSoftwareKeyboardController.current
         SideEffect {
             val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
             if (dialogWindow != null) {
@@ -326,7 +332,19 @@ fun StatusViewerDialog(
                 }
             }
         }
-        ImeDismissOnBackEffect()
+        val anyViewerSheetOpen = audienceSheetTab != null ||
+            showCommentsSheet ||
+            showShareSheet ||
+            showQuestionSubmitSheet ||
+            showQuestionResponsesSheet
+        DialogImeBackHandler(enabled = !anyViewerSheetOpen) {
+            if (isInlineCommentFocused) {
+                dismissImeAndFocus(dialogView, dialogKeyboardController, dialogFocusManager)
+                isInlineCommentFocused = false
+            } else {
+                onDismiss()
+            }
+        }
         val dismissScale = (1f - (verticalDismissOffsetPx / 1800f)).coerceIn(0.86f, 1f)
         BoxWithConstraints(
             modifier = Modifier
@@ -748,7 +766,7 @@ fun StatusViewerDialog(
                         onReplyToChat(story, me, clean)
                     }
                     inlineCommentText = ""
-                    focusManager.clearFocus()
+                    dismissImeAndFocus(dialogView, dialogKeyboardController, dialogFocusManager)
                     isInlineCommentFocused = false
                 }
             }
@@ -1383,9 +1401,9 @@ private fun StatusVideoPlayerSurface(
         ExoPlayer.Builder(context).build().apply {
             repeatMode = Player.REPEAT_MODE_ONE
             val parsedUri = if (mediaUrl.startsWith("/")) {
-                Uri.fromFile(File(mediaUrl))
+                File(mediaUrl).toUri()
             } else {
-                Uri.parse(mediaUrl)
+                mediaUrl.toUri()
             }
             setMediaItem(MediaItem.fromUri(parsedUri))
             prepare()
@@ -1430,7 +1448,7 @@ private fun StatusVideoPlayerSurface(
                         .size(72.dp)
                         .clickable {
                             try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mediaUrl)))
+                                context.startActivity(Intent(Intent.ACTION_VIEW, mediaUrl.toUri()))
                             } catch (_: Exception) {
                             }
                         }
@@ -1454,7 +1472,11 @@ private fun StatusAudienceFeedbackSheet(
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     val listState = rememberLazyListState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(

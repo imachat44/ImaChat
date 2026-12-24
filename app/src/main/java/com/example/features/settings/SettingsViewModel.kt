@@ -125,6 +125,23 @@ class SettingsViewModel(
         }
     }
 
+    fun setAutoPlayPostVideos(enabled: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setAutoPlayPostVideos(enabled)
+        }
+    }
+
+    fun setAppIconOption(option: com.example.core.util.AppIconOption) {
+        viewModelScope.launch {
+            val applied = themePreferences.setAppIconOption(option)
+            _feedback.value = if (applied) {
+                "Uygulama simgesi \"${option.title}\" olarak güncellendi. Değişiklik birkaç saniye içinde ana ekrana yansır."
+            } else {
+                "Yılbaşı simgesi yalnızca 20 Aralık – 5 Ocak arasında kullanılabilir."
+            }
+        }
+    }
+
     fun updatePresence(online: Boolean) {
         viewModelScope.launch {
             settingsRepository.setPresence(online)

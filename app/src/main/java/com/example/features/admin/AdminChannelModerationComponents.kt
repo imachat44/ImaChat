@@ -51,10 +51,10 @@ import com.example.core.model.isModerationRestricted
 import com.example.core.model.isOfficialImaChatChannel
 import com.example.core.util.DateFormatUtils
 import com.example.ui.components.ChannelAvatar
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.Turquoise
 
@@ -269,7 +269,7 @@ fun ChannelModerationDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = {
             Text(
                 text = if (isCloseMode) "Kanalı Kapat" else "Kanala Erişim Engeli Ver",
@@ -279,7 +279,7 @@ fun ChannelModerationDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ImeDismissOnBackEffect()
+                DialogImeBackHandler(onDismiss = { if (!isBusy) onDismiss() })
                 Text(
                     text = if (isCloseMode) {
                         "\"${channel.name}\" kanalı @imachat tarafından kalıcı olarak kapatılacaktır. Üyeler ve yöneticiler paylaşım yapamayacak veya kanala katılamayacaktır."

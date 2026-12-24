@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -111,12 +112,12 @@ import com.example.core.util.MentionAndPresenceUtils
 import com.example.features.status.StatusAuthorGroup
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ImaChatHeaderLogo
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1121,9 +1122,9 @@ private fun NewDirectChatSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1148,7 +1149,7 @@ private fun NewDirectChatSheet(
             LazyColumn(
                 state = sheetListState,
                 modifier = Modifier
-                    .height(360.dp)
+                    .heightIn(max = 360.dp)
                     .lazyListScrollbar(sheetListState),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1306,9 +1307,9 @@ internal fun EditSelfChatSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1444,9 +1445,9 @@ private fun NewGroupChatSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

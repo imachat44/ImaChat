@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -89,9 +90,9 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.LocationHelper
 import com.example.core.util.LocationSearchResult
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -194,9 +195,9 @@ fun LocationPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -643,7 +644,7 @@ fun LocationMessageCard(
         // Stylized mini-map header card
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = if (isDark) Color(0xFF132238) else Color(0xFFE7F2FE),
+            color = if (isDark) Color(0xFF263852) else Color(0xFFE7F2FE),
             border = BorderStroke(
                 width = 1.dp,
                 color = if (isLiveCurrentlyActive) Turquoise.copy(alpha = 0.7f) else contentColor.copy(alpha = 0.16f)
@@ -851,7 +852,11 @@ fun StarredMessagesSheet(
     val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -894,7 +899,7 @@ fun StarredMessagesSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp)
+                        .heightIn(max = 360.dp)
                         .lazyListScrollbar(listState),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

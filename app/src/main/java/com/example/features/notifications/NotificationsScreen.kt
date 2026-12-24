@@ -81,8 +81,10 @@ import com.example.core.util.DateFormatUtils
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
 import com.example.ui.components.ImeAwareBackHandler
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -939,7 +941,11 @@ private fun NotificationDetailSheet(
     val visualMeta = remember(item.type) { notificationVisualMeta(item.type) }
     val strings = LocalAppStrings.current
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

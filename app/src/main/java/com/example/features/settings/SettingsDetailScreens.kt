@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -58,18 +61,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.R
+import com.example.core.util.AppIconManager
+import com.example.core.util.AppIconOption
+import com.example.core.util.AppIconSeason
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.BlockedUser
@@ -83,10 +95,10 @@ import com.example.core.model.WhoCanMessage
 import com.example.core.model.safeEnum
 import com.example.features.update.AppUpdateViewModel
 import com.example.ui.theme.PurpleAccent
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.ImaChatLogo
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -231,11 +243,11 @@ private fun AccountSettingsContent(
         var newUsername by remember { mutableStateOf(account?.username ?: "") }
         AlertDialog(
             onDismissRequest = { showUsernameDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Kullanıcı Adını Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showUsernameDialog = false })
                     OutlinedTextField(
                         value = newUsername,
                         onValueChange = { newUsername = it },
@@ -263,11 +275,11 @@ private fun AccountSettingsContent(
         var newEmail by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showEmailDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("E-posta Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showEmailDialog = false })
                     OutlinedTextField(
                         value = newEmail,
                         onValueChange = { newEmail = it },
@@ -299,11 +311,11 @@ private fun AccountSettingsContent(
         var newPass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showPasswordDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Şifre Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showPasswordDialog = false })
                     OutlinedTextField(
                         value = currentPass,
                         onValueChange = { currentPass = it },
@@ -359,11 +371,11 @@ private fun AccountSettingsContent(
         var pass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Hesabı Kalıcı Sil") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showDeleteDialog = false })
                     Text("Bu işlem geri alınamaz. Devam etmek için şifrenizi girin.")
                     OutlinedTextField(
                         value = pass,
@@ -596,6 +608,16 @@ private fun AppearanceSettingsContent(
     var showGlobalBgSheet by remember { mutableStateOf(false) }
     val appearanceState by settingsViewModel.appearanceState.collectAsStateWithLifecycle()
     val globalBgConfig = appearanceState.chatBackgrounds["GLOBAL"] ?: com.example.core.util.ChatBackgroundConfig()
+    val todayKey = com.example.features.chat.rememberTodaySpecialDayKey()
+    val currentSeason = remember(todayKey) { AppIconManager.currentSeason() }
+    val isNewYearIconUnlocked = remember(todayKey) { AppIconManager.isTodayNewYearIconAvailable() }
+
+    AppIconSelectorCard(
+        selectedOption = appearanceState.appIconOption,
+        currentSeason = currentSeason,
+        isNewYearAvailable = isNewYearIconUnlocked,
+        onSelectOption = { opt -> settingsViewModel.setAppIconOption(opt) }
+    )
 
     SectionCard {
         Text(strings.chatWallpaper, style = MaterialTheme.typography.titleSmall)
@@ -666,6 +688,198 @@ private fun AppearanceSettingsContent(
         switchTestTag = "settings_hide_channels_switch",
         onCheckedChange = { settingsViewModel.updateSetting("hideChannelsTab", it) }
     )
+
+    ToggleCard(
+        title = "Gönderi Videolarını Otomatik Oynat",
+        subtitle = "Gönderilerdeki videolar ekrana geldiğinde sessiz olarak otomatik oynar",
+        checked = appearanceState.autoPlayPostVideos,
+        switchTestTag = "settings_autoplay_videos_switch",
+        onCheckedChange = { settingsViewModel.setAutoPlayPostVideos(it) }
+    )
+}
+
+@Composable
+private fun AppIconSelectorCard(
+    selectedOption: AppIconOption,
+    currentSeason: AppIconSeason,
+    isNewYearAvailable: Boolean,
+    onSelectOption: (AppIconOption) -> Unit
+) {
+    val seasonBgRes = when (currentSeason) {
+        AppIconSeason.SPRING -> R.drawable.ic_launcher_bg_spring
+        AppIconSeason.SUMMER -> R.drawable.ic_launcher_bg_summer
+        AppIconSeason.AUTUMN -> R.drawable.ic_launcher_bg_autumn
+        AppIconSeason.WINTER -> R.drawable.ic_launcher_bg_winter
+    }
+
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Uygulama Simgesi",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = selectedOption.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val rows = listOf(
+            listOf(AppIconOption.ORIGINAL, AppIconOption.SEASONAL),
+            listOf(AppIconOption.ALTERNATE, AppIconOption.NEW_YEAR)
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            rows.forEach { rowOptions ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowOptions.forEach { option ->
+                        val isLocked = option == AppIconOption.NEW_YEAR && !isNewYearAvailable
+                        val isSelected = selectedOption == option && !isLocked
+                        val bgRes = when (option) {
+                            AppIconOption.ORIGINAL -> R.drawable.ic_launcher_background
+                            AppIconOption.SEASONAL -> seasonBgRes
+                            AppIconOption.ALTERNATE -> R.drawable.ic_launcher_bg_alt
+                            AppIconOption.NEW_YEAR -> R.drawable.ic_launcher_bg_newyear
+                        }
+                        val badgeText = when {
+                            option == AppIconOption.SEASONAL -> currentSeason.label
+                            option == AppIconOption.NEW_YEAR && isLocked -> "20 Ara – 5 Oca"
+                            option == AppIconOption.NEW_YEAR -> "Özel"
+                            else -> null
+                        }
+
+                        Surface(
+                            onClick = { onSelectOption(option) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("app_icon_option_${option.name.lowercase()}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                                    .alpha(if (isLocked) 0.58f else 1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(contentAlignment = Alignment.TopEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(15.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            painter = painterResource(bgRes),
+                                            contentDescription = option.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (option == AppIconOption.NEW_YEAR) {
+                                            Image(
+                                                painter = painterResource(R.drawable.ic_launcher_owl_fg),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .padding(top = 17.8.dp)
+                                                    .size(32.2.dp)
+                                            )
+                                            Image(
+                                                painter = painterResource(R.drawable.ic_launcher_newyear_santa_hat),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = painterResource(R.drawable.ic_launcher_owl_fg),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(38.dp)
+                                            )
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Seçili",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                        )
+                                    } else if (isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Tarih kilitli",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                                .padding(2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = option.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = badgeText ?: option.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLocked) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Yılbaşı simgesi yalnızca 20 Aralık – 5 Ocak arasında aktiftir. Süre dolduğunda otomatik olarak orijinal simgeye döner.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 @Composable
@@ -864,11 +1078,11 @@ private fun HelpSupportContent(
         var details by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showFeedbackDialog = false },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Geri Bildirim / Sorun Bildir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { showFeedbackDialog = false })
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },

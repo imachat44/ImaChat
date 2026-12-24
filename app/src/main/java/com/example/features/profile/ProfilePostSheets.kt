@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +45,9 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import com.example.core.util.PostMetaUtils
+import com.example.ui.components.ConfigureFullscreenDialogWindow
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,10 +93,10 @@ import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.util.DateFormatUtils
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -114,8 +118,16 @@ fun PostPhotoViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = nonDismissingDialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false
+        )
+        DialogImeBackHandler(onDismiss = onDismiss)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -139,7 +151,8 @@ fun PostPhotoViewerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -181,6 +194,9 @@ fun PostPhotoViewerDialog(
                                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
                             )
                         )
+                        .navigationBarsPadding()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -360,10 +376,10 @@ fun PostCommentsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -863,10 +879,10 @@ fun PostShareSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

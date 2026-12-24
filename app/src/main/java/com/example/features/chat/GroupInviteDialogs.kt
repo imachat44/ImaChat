@@ -49,9 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.GroupInvite
 import com.example.core.util.GroupInviteUtils
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.UserAvatar
-import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -68,9 +68,10 @@ fun JoinGroupByLinkDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         shape = RoundedCornerShape(22.dp),
         icon = {
+            DialogImeBackHandler(onDismiss = onDismiss)
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -98,7 +99,6 @@ fun JoinGroupByLinkDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ImeDismissOnBackEffect()
                 Text(
                     text = "Bir grup davet bağlantısı veya davet kodu girin.",
                     style = MaterialTheme.typography.bodySmall,
@@ -304,9 +304,10 @@ fun GroupInvitePreviewDialog(
                                 )
                             }
                         }
-                        if (invite.groupDescription.isNotBlank()) {
+                        val visibleInviteDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(invite.groupDescription)
+                        if (visibleInviteDesc.isNotBlank()) {
                             Text(
-                                text = invite.groupDescription,
+                                text = visibleInviteDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,

@@ -1,5 +1,7 @@
 package com.example.features.profile
 
+import androidx.core.net.toUri
+
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -50,12 +52,16 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
+import android.widget.Toast
+import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,15 +112,19 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatRoom
 import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
+import com.example.core.model.isModerationActive
+import com.example.core.model.isModerationRestricted
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
 import com.example.core.util.MentionAndPresenceUtils
 import com.example.core.util.PostMetaUtils
 import com.example.core.util.PostShareLinkUtils
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.core.util.PostVideoUtils
+import com.example.features.admin.PostModerationStatusPill
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -138,13 +148,20 @@ fun ProfilePostsSection(
     onInspectUserProfile: (String) -> Unit = {},
     onAddPostClick: () -> Unit,
     onEditPost: (ProfilePost) -> Unit,
-    onDeletePost: (ProfilePost) -> Unit
+    onDeletePost: (ProfilePost) -> Unit,
+    autoPlayVideos: Boolean = true,
+    isOfficialImaChat: Boolean = false,
+    onModeratePost: ((ProfilePost) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val savedPostIds by profileViewModel.savedPostIds.collectAsStateWithLifecycle()
     val blockedUsers by profileViewModel.blockedUsers.collectAsStateWithLifecycle()
     val blockedUids = remember(blockedUsers) { blockedUsers.map { it.blockedUid }.toSet() }
+    val visiblePosts = remember(posts, isOwner, isOfficialImaChat) {
+        if (isOwner || isOfficialImaChat) posts
+        else posts.filterNot { it.isModerationRestricted() }
+    }
 
     var selectedDetailPostId by remember { mutableStateOf<String?>(null) }
     var viewerPost by remember { mutableStateOf<ProfilePost?>(null) }
@@ -177,7 +194,7 @@ fun ProfilePostsSection(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isPrivateLocked) strings.postsTitle else "${strings.postsTitle} (${posts.size})",
+                    text = if (isPrivateLocked) strings.postsTitle else "${strings.postsTitle} (${visiblePosts.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -235,7 +252,7 @@ fun ProfilePostsSection(
                     )
                 }
             }
-        } else if (posts.isEmpty()) {
+        } else if (visiblePosts.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -299,7 +316,29 @@ fun ProfilePostsSection(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
+                } else if (onModerateClick != null) {
+                    IconButton(
+                        onClick = onModerateClick,
+                        modifier = Modifier.testTag("moderate_post_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gavel,
+                            contentDescription = "Gönderi moderasyonu",
+                            tint = if (post.isModerationRestricted()) ErrorRed else Color(0xFFD97706),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
+            }
+
+            if (post.isModerationActive()) {
+                PostModerationStatusPill(
+                    post = post,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 8.dp)
+                )
             }
         }
 
@@ -366,6 +405,8 @@ fun ProfilePostsSection(
                             isOwner = isOwner,
                             isLiked = isLiked,
                             isSaved = isSaved,
+                            autoPlayVideos = autoPlayVideos,
+                            isMediaVisible = true,
                             directoryProfiles = directoryProfiles,
                             onPhotoClick = { pageIndex ->
                                 viewerPost = activeDetailPost
@@ -417,7 +458,10 @@ fun ProfilePostsSection(
                             },
                             onDeleteClick = {
                                 deleteCandidate = activeDetailPost
-                            }
+                            },
+                            onModerateClick = if (!isOwner && onModeratePost != null) {
+                                { onModeratePost(activeDetailPost) }
+                            } else null
                         )
                     }
                 }
@@ -628,12 +672,23 @@ private fun ProfilePostGridTile(
             .testTag("profile_post_grid_item_${post.id}")
     ) {
         if (hasPhoto) {
-            AsyncImage(
-                model = photos.first(),
-                contentDescription = post.title.ifBlank { strings.photo },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            val firstMedia = photos.first()
+            val firstIsVideo = PostVideoUtils.isVideoMediaUrl(firstMedia)
+            if (firstIsVideo) {
+                PostVideoThumbnail(
+                    videoUrl = firstMedia,
+                    contentDescription = post.title.ifBlank { "Video" },
+                    modifier = Modifier.fillMaxSize(),
+                    showBadge = true
+                )
+            } else {
+                AsyncImage(
+                    model = firstMedia,
+                    contentDescription = post.title.ifBlank { strings.photo },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             if (post.title.isNotBlank()) {
                 Box(
                     modifier = Modifier
@@ -783,7 +838,10 @@ fun ProfilePostCard(
     onTaggedUserClick: (String) -> Unit = {},
     onControlsClick: () -> Unit = {},
     onEditClick: () -> Unit = {},
-    onDeleteClick: () -> Unit = {}
+    onDeleteClick: () -> Unit = {},
+    onModerateClick: (() -> Unit)? = null,
+    autoPlayVideos: Boolean = true,
+    isMediaVisible: Boolean = true
 ) {
     val strings = LocalAppStrings.current
     val photos = post.imageUrls
@@ -928,28 +986,49 @@ fun ProfilePostCard(
                 }
             }
 
-            // Single photo or swipeable photo carousel
+            // Single photo/video or swipeable media carousel
             if (photos.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize()
-                    ) { page ->
-                        AsyncImage(
-                            model = photos[page],
-                            contentDescription = post.title.ifBlank { strings.photo },
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable { onPhotoClick(page) }
-                        )
-                    }
-                    if (photos.size > 1) {
+                val singleIsVideo = photos.size == 1 && PostVideoUtils.isVideoMediaUrl(photos.first())
+                if (singleIsVideo) {
+                    PostVideoPlayer(
+                        videoUrl = photos.first(),
+                        postId = post.id,
+                        autoPlayEnabled = autoPlayVideos,
+                        isVisibleInViewport = isMediaVisible,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize()
+                        ) { page ->
+                            val mediaUrl = photos[page]
+                            if (PostVideoUtils.isVideoMediaUrl(mediaUrl)) {
+                                PostVideoPlayer(
+                                    videoUrl = mediaUrl,
+                                    postId = "${post.id}_$page",
+                                    autoPlayEnabled = autoPlayVideos,
+                                    isVisibleInViewport = isMediaVisible && pagerState.currentPage == page,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = mediaUrl,
+                                    contentDescription = post.title.ifBlank { strings.photo },
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable { onPhotoClick(page) }
+                                )
+                            }
+                        }
+                        if (photos.size > 1) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color.Black.copy(alpha = 0.62f),
@@ -967,8 +1046,9 @@ fun ProfilePostCard(
                         }
                     }
                 }
+            }
 
-                if (photos.size > 1) {
+            if (photos.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1361,13 +1441,51 @@ fun PostComposerSheet(
         }
     }
 
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && images.size < 6) {
+            isProcessingImages = true
+            scope.launch {
+                val (mediaUrl, isLocalOnly) = withContext(Dispatchers.IO) {
+                    val copied = MediaUtils.copyMediaToAppCache(context, uri, "post_video")
+                    val cachedUri = copied?.first
+                    if (cachedUri == null) {
+                        return@withContext null to false
+                    }
+                    val path = cachedUri.toUri().path
+                    val file = path?.let { File(it) }
+                    val dataUrl = file?.let { MediaUtils.encodeVideoFileToDataUrlIfSmall(it, maxBytes = 420_000) }
+                    if (dataUrl != null) {
+                        dataUrl to false
+                    } else {
+                        cachedUri to true
+                    }
+                }
+                if (mediaUrl != null) {
+                    images.add(mediaUrl)
+                    if (isLocalOnly) {
+                        Toast.makeText(
+                            context,
+                            "Video eklendi. Boyutu büyük olduğu için yalnızca bu cihazda oynatılır; tüm kullanıcılarda görünmesi için daha kısa/küçük video seçin.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    Toast.makeText(context, "Video eklenemedi.", Toast.LENGTH_SHORT).show()
+                }
+                isProcessingImages = false
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1429,12 +1547,21 @@ fun PostComposerSheet(
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
-                        AsyncImage(
-                            model = imgUrl,
-                            contentDescription = "${strings.photo} ${index + 1}",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (PostVideoUtils.isVideoMediaUrl(imgUrl)) {
+                            PostVideoThumbnail(
+                                videoUrl = imgUrl,
+                                contentDescription = "Video ${index + 1}",
+                                modifier = Modifier.fillMaxSize(),
+                                showBadge = true
+                            )
+                        } else {
+                            AsyncImage(
+                                model = imgUrl,
+                                contentDescription = "${strings.photo} ${index + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color.Black.copy(alpha = 0.65f),
@@ -1555,6 +1682,48 @@ fun PostComposerSheet(
                                         text = if (images.isEmpty()) strings.selectPhotosFromGallery else strings.addMorePhotos,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = PrimaryBlue,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Surface(
+                            onClick = {
+                                videoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            enabled = !isProcessingImages,
+                            shape = RoundedCornerShape(16.dp),
+                            color = Turquoise.copy(alpha = 0.08f),
+                            border = BorderStroke(1.5.dp, Turquoise.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .size(width = 120.dp, height = 160.dp)
+                                .testTag("post_add_video_button")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (isProcessingImages) {
+                                    CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = "Video Ekle",
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Video Ekle",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Turquoise,
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -1915,10 +2084,10 @@ private fun PostTagUsersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -59,10 +60,12 @@ import androidx.compose.ui.unit.sp
 import com.example.core.i18n.AppStrings
 import com.example.core.model.ChatMessage
 import com.example.core.model.MessageType
+import com.example.core.util.ChatPinUtils
 import com.example.core.util.DateFormatUtils
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareDialogProperties
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -95,12 +98,15 @@ fun ChatMessageActionSheet(
     onOpenReactions: () -> Unit,
     onReply: () -> Unit,
     onToggleStar: () -> Unit,
+    canPin: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     onSelectMessages: () -> Unit,
     onEdit: () -> Unit,
     onReport: () -> Unit
 ) {
     val isMine = message.senderId == currentUid
     val isStarred = currentUid in message.starredByUids
+    val isPinned = ChatPinUtils.isMessagePinned(message)
     val myReactions = parseUserReactionEmojis(message.reactions[currentUid])
     val otherReaders = message.readByUids.filter { it != message.senderId }
     val otherDelivered = message.deliveredToUids.filter { it != message.senderId }
@@ -180,6 +186,18 @@ fun ChatMessageActionSheet(
                 )
             )
         }
+        if (canPin && onTogglePin != null && !message.deletedForEveryone) {
+            add(
+                MessageQuickActionItem(
+                    label = if (isPinned) "Kaldır" else "Sabitle",
+                    icon = Icons.Rounded.PushPin,
+                    tint = PrimaryBlue,
+                    containerColor = PrimaryBlue.copy(alpha = if (isPinned) 0.22f else 0.12f),
+                    testTag = "message_pin_menu_item",
+                    onClick = onTogglePin
+                )
+            )
+        }
         if (canEdit) {
             add(
                 MessageQuickActionItem(
@@ -216,7 +234,7 @@ fun ChatMessageActionSheet(
                 )
             )
         }
-        if (message.reactions.isNotEmpty()) {
+        if (ChatPinUtils.hasVisibleReactions(message.reactions)) {
             add(
                 MessageQuickActionItem(
                     label = strings.reactionsTitle,
@@ -232,9 +250,9 @@ fun ChatMessageActionSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -517,8 +535,9 @@ fun BatchDeleteMessagesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(),
+        properties = nonDismissingDialogProperties(),
         title = {
+            DialogImeBackHandler(onDismiss = onDismiss)
             Text(
                 text = strings.deleteSelected,
                 style = MaterialTheme.typography.titleMedium,

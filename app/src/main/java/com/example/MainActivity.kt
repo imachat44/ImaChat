@@ -35,6 +35,8 @@ import com.example.core.util.GroupInviteUtils
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.core.util.LocalAppearanceState
 import com.example.core.util.PostShareLinkUtils
+import androidx.compose.runtime.LaunchedEffect
+import com.example.core.util.AppIconManager
 import com.example.core.util.SpecialDayResolver
 import com.example.core.util.ThemePreferences
 import com.example.navigation.ImaChatRoot
@@ -48,15 +50,14 @@ class MainActivity : ComponentActivity() {
     private var pendingGroupInviteCode by mutableStateOf<String?>(null)
     private var pendingOpenPostId by mutableStateOf<String?>(null)
     private var pendingAuthActionPayload by mutableStateOf<AuthActionPayload?>(null)
+    private var pendingOpenCallId by mutableStateOf<String?>(null)
+    private var pendingOpenGroupCallId by mutableStateOf<String?>(null)
+    private var pendingCallIsVideo by mutableStateOf(false)
+    private var pendingAutoAcceptCall by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingNotificationChatId = intent?.getStringExtra(ImaChatNotificationHelper.EXTRA_OPEN_CHAT_ID)
-            ?.takeIf { it.isNotBlank() }
-        pendingOpenNotifications = intent?.getBooleanExtra(ImaChatNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true
-        pendingGroupInviteCode = GroupInviteUtils.extractInviteCode(intent?.dataString)
-        pendingOpenPostId = PostShareLinkUtils.extractPostId(intent?.dataString)
-        pendingAuthActionPayload = AuthActionLinkUtils.extractPayload(intent?.dataString)
+        extractIntentExtras(intent)
         ImaChatNotificationHelper.recordInstallTimeIfNeeded(applicationContext)
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
@@ -110,6 +111,9 @@ class MainActivity : ComponentActivity() {
                 val isNewYearSnowTheme = remember(todayKey) {
                     SpecialDayResolver.isTodayNewYearSnowTheme()
                 }
+                LaunchedEffect(todayKey, appearance.appIconOption) {
+                    AppIconManager.syncActiveIcon(applicationContext, appearance.appIconOption)
+                }
                 ImaChatTheme(
                     themeMode = appearance.themeMode,
                     fontScaleOption = appearance.fontScale,
@@ -130,7 +134,17 @@ class MainActivity : ComponentActivity() {
                             pendingOpenPostId = pendingOpenPostId,
                             onConsumePendingOpenPostId = { pendingOpenPostId = null },
                             pendingAuthActionPayload = pendingAuthActionPayload,
-                            onConsumePendingAuthActionPayload = { pendingAuthActionPayload = null }
+                            onConsumePendingAuthActionPayload = { pendingAuthActionPayload = null },
+                            pendingOpenCallId = pendingOpenCallId,
+                            pendingOpenGroupCallId = pendingOpenGroupCallId,
+                            pendingCallIsVideo = pendingCallIsVideo,
+                            pendingAutoAcceptCall = pendingAutoAcceptCall,
+                            onConsumePendingCall = {
+                                pendingOpenCallId = null
+                                pendingOpenGroupCallId = null
+                                pendingCallIsVideo = false
+                                pendingAutoAcceptCall = false
+                            }
                         )
                     }
                 }
@@ -141,6 +155,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        extractIntentExtras(intent)
+    }
+
+    private fun extractIntentExtras(intent: Intent?) {
+        if (intent == null) return
         val chatId = intent.getStringExtra(ImaChatNotificationHelper.EXTRA_OPEN_CHAT_ID)
             ?.takeIf { it.isNotBlank() }
         if (chatId != null) {
@@ -148,6 +167,20 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(ImaChatNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false)) {
             pendingOpenNotifications = true
+        }
+        val callId = intent.getStringExtra(ImaChatNotificationHelper.EXTRA_OPEN_CALL_ID)
+            ?.takeIf { it.isNotBlank() }
+        val groupCallId = intent.getStringExtra(ImaChatNotificationHelper.EXTRA_OPEN_GROUP_CALL_ID)
+            ?.takeIf { it.isNotBlank() }
+        if (callId != null || groupCallId != null) {
+            pendingOpenCallId = callId
+            pendingOpenGroupCallId = groupCallId
+            pendingCallIsVideo = intent.getBooleanExtra(ImaChatNotificationHelper.EXTRA_CALL_IS_VIDEO, false)
+            pendingAutoAcceptCall = intent.getBooleanExtra(ImaChatNotificationHelper.EXTRA_AUTO_ACCEPT_CALL, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
         }
         GroupInviteUtils.extractInviteCode(intent.dataString)?.let { code ->
             pendingGroupInviteCode = code

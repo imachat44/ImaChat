@@ -1,6 +1,7 @@
 package com.example.core.util
 
 import android.net.Uri
+import androidx.core.net.toUri
 import com.google.firebase.auth.ActionCodeSettings
 
 enum class AuthActionMode(val wireValue: String) {
@@ -46,7 +47,7 @@ object AuthActionLinkUtils {
 
     fun extractPayload(rawUrl: String?): AuthActionPayload? {
         if (rawUrl.isNullOrBlank()) return null
-        return extractFromUri(Uri.parse(rawUrl.trim()), depth = 0)
+        return extractFromUri(rawUrl.trim().toUri(), depth = 0)
     }
 
     private fun extractFromUri(uri: Uri, depth: Int): AuthActionPayload? {
@@ -71,7 +72,7 @@ object AuthActionLinkUtils {
         )
         for (nested in nestedCandidates) {
             if (nested.isNotBlank() && nested != uri.toString()) {
-                val found = extractFromUri(Uri.parse(nested), depth + 1)
+                val found = extractFromUri(nested.toUri(), depth + 1)
                 if (found != null) return found
             }
         }

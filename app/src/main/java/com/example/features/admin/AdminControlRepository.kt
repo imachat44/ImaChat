@@ -3,11 +3,16 @@ package com.example.features.admin
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.Channel
+import com.example.core.model.ChatType
 import com.example.core.model.ErrorModeConfig
 import com.example.core.model.MaintenanceConfig
+import com.example.core.model.MessageType
+import com.example.core.model.ProfilePost
 import com.example.core.model.ReportEntry
 import com.example.core.model.SystemNotificationBroadcast
 import com.example.core.model.UserModerationRecord
+import com.example.core.util.DateFormatUtils
+import com.example.core.util.PostMetaUtils
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -597,6 +602,394 @@ class AdminControlRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    fun observeAllPostsForAdmin(): Flow<List<ProfilePost>> {
+        return db.collection("posts")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ProfilePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            }
+    }
+
+    suspend fun warnPost(
+        post: ProfilePost,
+        reason: String,
+        adminUsername: String
+    ): Result<Boolean> {
+        val postId = post.id.trim()
+        if (postId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz gönderi kimliği."))
+        }
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUid()
+            val cleanReason = reason.trim()
+                .ifBlank { "Gönderiniz topluluk kuralları kapsamında uyarıldı." }
+                .take(300)
+            db.document(path).update(
+                mapOf(
+                    "moderationStatus" to "WARNED",
+                    "moderationReason" to cleanReason,
+                    "moderationDurationLabel" to "",
+                    "moderatedUntil" to null,
+                    "moderatedByUid" to uid,
+                    "moderatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val postLabel = resolvePostModerationLabel(post)
+            val dmText = buildString {
+                append("⚠️ @imachat Gönderi Uyarısı\n\n")
+                append("$postLabel hakkında topluluk kuralları kapsamında bir uyarı verildi.\n")
+                append("Sebep: $cleanReason\n\n")
+                append("Lütfen topluluk kurallarına uygun içerikler paylaşmaya özen gösterin.")
+            }
+            val dmSent = sendOfficialPostModerationMessage(
+                adminUid = uid,
+                adminUsername = adminUsername,
+                targetUid = post.authorUid,
+                targetFallbackUsername = post.authorUsername,
+                targetFallbackDisplayName = post.authorDisplayName,
+                targetFallbackPhotoUrl = post.authorPhotoUrl,
+                messageText = dmText
+            )
+            Result.success(dmSent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restrictPost(
+        post: ProfilePost,
+        durationDays: Int,
+        durationLabel: String,
+        reason: String,
+        adminUsername: String
+    ): Result<Boolean> {
+        val postId = post.id.trim()
+        if (postId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz gönderi kimliği."))
+        }
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUid()
+            val cleanReason = reason.trim()
+                .ifBlank { "Gönderiniz topluluk kuralları nedeniyle erişime kapatıldı." }
+                .take(300)
+            val isUnlimited = durationDays <= 0 || durationLabel == "Sınırsız"
+            val safeDurationLabel = when {
+                isUnlimited -> "Sınırsız"
+                durationDays == 1 -> "1 Gün"
+                durationDays == 3 -> "3 Gün"
+                durationDays == 7 -> "7 Gün"
+                durationDays == 30 -> "1 Ay"
+                else -> durationLabel.ifBlank { "1 Gün" }
+            }
+            val moderatedUntil: Timestamp? = if (isUnlimited) {
+                null
+            } else {
+                Timestamp(Date(System.currentTimeMillis() + (durationDays.toLong() * 86_400_000L)))
+            }
+            db.document(path).update(
+                mapOf(
+                    "moderationStatus" to "RESTRICTED",
+                    "moderationReason" to cleanReason,
+                    "moderationDurationLabel" to safeDurationLabel,
+                    "moderatedUntil" to moderatedUntil,
+                    "moderatedByUid" to uid,
+                    "moderatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val postLabel = resolvePostModerationLabel(post)
+            val dmText = buildString {
+                append("⛔ @imachat Gönderi Erişim Engeli\n\n")
+                append("$postLabel için erişim engeli uygulandı.\n")
+                append("Süre: $safeDurationLabel\n")
+                if (moderatedUntil != null) {
+                    append("Bitiş: ${DateFormatUtils.formatFullDateTime(moderatedUntil)}\n")
+                }
+                append("Sebep: $cleanReason\n\n")
+                append("Bu süre boyunca gönderiniz diğer kullanıcılara gösterilmeyecektir.")
+            }
+            val dmSent = sendOfficialPostModerationMessage(
+                adminUid = uid,
+                adminUsername = adminUsername,
+                targetUid = post.authorUid,
+                targetFallbackUsername = post.authorUsername,
+                targetFallbackDisplayName = post.authorDisplayName,
+                targetFallbackPhotoUrl = post.authorPhotoUrl,
+                messageText = dmText
+            )
+            Result.success(dmSent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearPostModeration(
+        post: ProfilePost,
+        adminUsername: String
+    ): Result<Boolean> {
+        val postId = post.id.trim()
+        if (postId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz gönderi kimliği."))
+        }
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUid()
+            val previousAction = if (post.moderationStatus == "RESTRICTED") "erişim engeli" else "uyarı"
+            db.document(path).update(
+                mapOf(
+                    "moderationStatus" to "ACTIVE",
+                    "moderationReason" to "",
+                    "moderationDurationLabel" to "",
+                    "moderatedUntil" to null,
+                    "moderatedByUid" to uid,
+                    "moderatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val postLabel = resolvePostModerationLabel(post)
+            val dmText = buildString {
+                append("✅ @imachat Gönderi Erişimi Açıldı\n\n")
+                append("$postLabel üzerindeki $previousAction kaldırıldı. ")
+                append("Gönderiniz artık normal şekilde görüntülenebilir ve etkileşim alabilir.")
+            }
+            val dmSent = sendOfficialPostModerationMessage(
+                adminUid = uid,
+                adminUsername = adminUsername,
+                targetUid = post.authorUid,
+                targetFallbackUsername = post.authorUsername,
+                targetFallbackDisplayName = post.authorDisplayName,
+                targetFallbackPhotoUrl = post.authorPhotoUrl,
+                messageText = dmText
+            )
+            Result.success(dmSent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePostByAdmin(
+        post: ProfilePost,
+        reason: String,
+        adminUsername: String
+    ): Result<Boolean> {
+        val postId = post.id.trim()
+        if (postId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz gönderi kimliği."))
+        }
+        val path = "posts/$postId"
+        return try {
+            val uid = requireUid()
+            val cleanReason = reason.trim()
+                .ifBlank { "Gönderiniz topluluk kurallarının ihlali nedeniyle kaldırıldı." }
+                .take(300)
+            val postRef = db.collection("posts").document(postId)
+            for (sub in listOf("likes", "comments")) {
+                while (true) {
+                    val snap = postRef.collection(sub).limit(400).get().await()
+                    if (snap.isEmpty) break
+                    val batch = db.batch()
+                    snap.documents.forEach { doc -> batch.delete(doc.reference) }
+                    batch.commit().await()
+                }
+            }
+            postRef.delete().await()
+            runCatching {
+                db.collection("users").document(uid)
+                    .collection("saved_posts").document(postId)
+                    .delete()
+                    .await()
+            }
+            val postLabel = resolvePostModerationLabel(post)
+            val dmText = buildString {
+                append("🗑️ @imachat Gönderi Kaldırıldı\n\n")
+                append("$postLabel topluluk kuralları kapsamında kaldırıldı.\n")
+                append("Sebep: $cleanReason\n\n")
+                append("Gönderi profilinizden ve diğer kullanıcıların akışından kalıcı olarak silinmiştir.")
+            }
+            val dmSent = sendOfficialPostModerationMessage(
+                adminUid = uid,
+                adminUsername = adminUsername,
+                targetUid = post.authorUid,
+                targetFallbackUsername = post.authorUsername,
+                targetFallbackDisplayName = post.authorDisplayName,
+                targetFallbackPhotoUrl = post.authorPhotoUrl,
+                messageText = dmText
+            )
+            Result.success(dmSent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun resolvePostModerationLabel(post: ProfilePost): String {
+        val title = post.title.trim()
+        if (title.isNotBlank()) return "\"${title.take(80)}\" başlıklı gönderiniz"
+        val cleanDesc = PostMetaUtils.cleanDescription(post.description).trim()
+        if (cleanDesc.isNotBlank()) return "\"${cleanDesc.take(60)}\" açıklamalı gönderiniz"
+        return "Paylaştığınız gönderi"
+    }
+
+    private suspend fun sendOfficialPostModerationMessage(
+        adminUid: String,
+        adminUsername: String,
+        targetUid: String,
+        targetFallbackUsername: String,
+        targetFallbackDisplayName: String,
+        targetFallbackPhotoUrl: String,
+        messageText: String
+    ): Boolean {
+        if (targetUid.isBlank() || targetUid == adminUid) return false
+        return try {
+            val cleanText = messageText.trim().take(4000)
+            if (cleanText.isEmpty()) return false
+
+            val adminProfileSnap = runCatching {
+                db.collection("public_profiles").document(adminUid).get().await()
+            }.getOrNull()
+            val targetProfileSnap = runCatching {
+                db.collection("public_profiles").document(targetUid).get().await()
+            }.getOrNull()
+
+            val adminUser = adminProfileSnap?.getString("username")?.trim().orEmpty()
+                .ifBlank { adminUsername.trim().ifBlank { "imachat" } }
+                .take(60)
+            val adminDisplay = adminProfileSnap?.getString("displayName")?.trim().orEmpty()
+                .ifBlank { "İmaChat" }
+                .take(60)
+            val adminPhoto = adminProfileSnap?.getString("photoUrl")?.trim().orEmpty()
+                .takeIf { it.length <= 350000 }.orEmpty()
+
+            val targetUser = targetProfileSnap?.getString("username")?.trim().orEmpty()
+                .ifBlank { targetFallbackUsername.trim().ifBlank { "kullanici" } }
+                .take(60)
+            val targetDisplay = targetProfileSnap?.getString("displayName")?.trim().orEmpty()
+                .ifBlank { targetFallbackDisplayName.trim().ifBlank { targetUser } }
+                .take(60)
+            val targetPhoto = targetProfileSnap?.getString("photoUrl")?.trim().orEmpty()
+                .ifBlank { targetFallbackPhotoUrl.trim() }
+                .takeIf { it.length <= 350000 }.orEmpty()
+
+            val sortedIds = listOf(adminUid, targetUid).sorted()
+            val chatId = "dm_${sortedIds[0]}_${sortedIds[1]}"
+            val chatRef = db.collection("chats").document(chatId)
+            val existingChat = chatRef.get().await()
+
+            val existingUnread = mutableMapOf<String, Long>()
+            if (!existingChat.exists()) {
+                val summaries = mapOf(
+                    adminUid to mapOf(
+                        "uid" to adminUid,
+                        "username" to adminUser,
+                        "displayName" to adminDisplay,
+                        "photoUrl" to adminPhoto
+                    ),
+                    targetUid to mapOf(
+                        "uid" to targetUid,
+                        "username" to targetUser,
+                        "displayName" to targetDisplay,
+                        "photoUrl" to targetPhoto
+                    )
+                )
+                chatRef.set(
+                    mapOf(
+                        "chatType" to ChatType.DIRECT.name,
+                        "createdBy" to adminUid,
+                        "groupName" to "",
+                        "groupDescription" to "",
+                        "groupPhotoUrl" to "",
+                        "inviteCode" to "",
+                        "onlyAdminsCanMessage" to false,
+                        "memberUids" to sortedIds,
+                        "leftMemberUids" to emptyList<String>(),
+                        "adminUids" to sortedIds,
+                        "memberSummaries" to summaries,
+                        "pinnedByUids" to emptyList<String>(),
+                        "archivedByUids" to emptyList<String>(),
+                        "mutedByUids" to emptyList<String>(),
+                        "hiddenByUids" to emptyList<String>(),
+                        "typingUids" to emptyList<String>(),
+                        "unreadCounts" to mapOf(adminUid to 0L, targetUid to 0L),
+                        "lastMessageText" to "",
+                        "lastMessageType" to MessageType.TEXT.name,
+                        "lastMessageSenderId" to "",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val rawUnread = existingChat.get("unreadCounts") as? Map<*, *>
+                rawUnread?.forEach { (k, v) ->
+                    val key = k as? String ?: return@forEach
+                    existingUnread[key] = (v as? Number)?.toLong() ?: 0L
+                }
+            }
+
+            existingUnread[adminUid] = 0L
+            existingUnread[targetUid] = (existingUnread[targetUid] ?: 0L) + 1L
+
+            val msgRef = chatRef.collection("messages").document()
+            val msgPayload = mapOf(
+                "chatId" to chatId,
+                "senderId" to adminUid,
+                "senderName" to adminDisplay,
+                "memberUids" to sortedIds,
+                "text" to cleanText,
+                "messageType" to MessageType.TEXT.name,
+                "reactions" to emptyMap<String, String>(),
+                "deliveredToUids" to listOf(adminUid),
+                "deliveredAtBy" to emptyMap<String, Any>(),
+                "readByUids" to listOf(adminUid),
+                "readAtBy" to emptyMap<String, Any>(),
+                "starredByUids" to emptyList<String>(),
+                "deletedForUids" to emptyList<String>(),
+                "deletedForEveryone" to false,
+                "edited" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val preview = cleanText.replace("\n", " ").take(450)
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(
+                chatRef,
+                mapOf(
+                    "lastMessageText" to preview,
+                    "perUserLastMessageText" to emptyMap<String, String>(),
+                    "lastMessageType" to MessageType.TEXT.name,
+                    "lastMessageSenderId" to adminUid,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to existingUnread,
+                    "hiddenByUids" to emptyList<String>(),
+                    "typingUids" to FieldValue.arrayRemove(adminUid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/post_moderation_dm")
+            false
         }
     }
 }

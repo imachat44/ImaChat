@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.model.Channel
 import com.example.core.model.ErrorModeConfig
 import com.example.core.model.MaintenanceConfig
+import com.example.core.model.ProfilePost
 import com.example.core.model.ReportEntry
 import com.example.core.model.SystemNotificationBroadcast
 import com.example.core.model.UserModerationRecord
@@ -64,6 +65,13 @@ class AdminControlViewModel(
     val allChannels: StateFlow<List<Channel>> = isAdminMode
         .flatMapLatest { enabled ->
             if (enabled) repository.observeAllChannelsForAdmin() else flowOf(emptyList())
+        }
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allPosts: StateFlow<List<ProfilePost>> = isAdminMode
+        .flatMapLatest { enabled ->
+            if (enabled) repository.observeAllPostsForAdmin() else flowOf(emptyList())
         }
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -307,6 +315,99 @@ class AdminControlViewModel(
             repository.deleteReport(reportId)
                 .onSuccess { _feedback.value = "Şikayet/talep kaydı silindi" }
                 .onFailure { _feedback.value = it.localizedMessage ?: "Kayıt silinemedi" }
+        }
+    }
+
+    fun warnPost(
+        post: ProfilePost,
+        reason: String,
+        adminUsername: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.warnPost(post, reason, adminUsername)
+            _isBusy.value = false
+            result.onSuccess { dmSent ->
+                _feedback.value = if (dmSent) {
+                    "Gönderiye uyarı verildi ve kullanıcıya mesaj gönderildi."
+                } else {
+                    "Gönderiye uyarı verildi."
+                }
+                onDone()
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Gönderi uyarılamadı."
+            }
+        }
+    }
+
+    fun restrictPost(
+        post: ProfilePost,
+        durationDays: Int,
+        durationLabel: String,
+        reason: String,
+        adminUsername: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.restrictPost(post, durationDays, durationLabel, reason, adminUsername)
+            _isBusy.value = false
+            result.onSuccess { dmSent ->
+                _feedback.value = if (dmSent) {
+                    "Gönderiye $durationLabel erişim engeli uygulandı ve kullanıcıya mesaj gönderildi."
+                } else {
+                    "Gönderiye $durationLabel erişim engeli uygulandı."
+                }
+                onDone()
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Gönderiye erişim engeli uygulanamadı."
+            }
+        }
+    }
+
+    fun clearPostModeration(
+        post: ProfilePost,
+        adminUsername: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.clearPostModeration(post, adminUsername)
+            _isBusy.value = false
+            result.onSuccess { dmSent ->
+                _feedback.value = if (dmSent) {
+                    "Gönderideki kısıtlama/uyarı kaldırıldı ve kullanıcıya bilgi verildi."
+                } else {
+                    "Gönderideki kısıtlama/uyarı kaldırıldı."
+                }
+                onDone()
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Kısıtlama kaldırılamadı."
+            }
+        }
+    }
+
+    fun deletePostByAdmin(
+        post: ProfilePost,
+        reason: String,
+        adminUsername: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.deletePostByAdmin(post, reason, adminUsername)
+            _isBusy.value = false
+            result.onSuccess { dmSent ->
+                _feedback.value = if (dmSent) {
+                    "Gönderi kaldırıldı ve kullanıcıya mesaj gönderildi."
+                } else {
+                    "Gönderi kalıcı olarak kaldırıldı."
+                }
+                onDone()
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Gönderi kaldırılamadı."
+            }
         }
     }
 

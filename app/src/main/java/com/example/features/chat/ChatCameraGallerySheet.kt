@@ -1,5 +1,8 @@
 package com.example.features.chat
 
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
+
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
@@ -19,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -123,10 +128,10 @@ object CameraRecentMediaStore {
             val target = File(recentDir(context), "${prefix}_${System.currentTimeMillis()}.$ext")
             sourceFile.copyTo(target, overwrite = true)
             pruneOldFiles(context)
-            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, Uri.fromFile(target)) else 0L
+            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, target.toUri()) else 0L
             LocalGalleryItem(
                 id = target.absolutePath,
-                uri = Uri.fromFile(target),
+                uri = target.toUri(),
                 isVideo = isVideo,
                 durationSec = dur,
                 addedAtMs = target.lastModified(),
@@ -155,10 +160,10 @@ object CameraRecentMediaStore {
                 return null
             }
             pruneOldFiles(context)
-            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, Uri.fromFile(target)) else 0L
+            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, target.toUri()) else 0L
             LocalGalleryItem(
                 id = target.absolutePath,
-                uri = Uri.fromFile(target),
+                uri = target.toUri(),
                 isVideo = isVideo,
                 durationSec = dur,
                 addedAtMs = target.lastModified(),
@@ -176,12 +181,12 @@ object CameraRecentMediaStore {
         dir.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file ->
             val lower = file.name.lowercase(Locale.ROOT)
             val isVideo = lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm")
-            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, Uri.fromFile(file)) else 0L
+            val dur = if (isVideo) MediaUtils.extractVideoDurationSec(context, file.toUri()) else 0L
             if (seenKeys.add(file.absolutePath)) {
                 items.add(
                     LocalGalleryItem(
                         id = file.absolutePath,
-                        uri = Uri.fromFile(file),
+                        uri = file.toUri(),
                         isVideo = isVideo,
                         durationSec = dur,
                         addedAtMs = file.lastModified(),
@@ -280,11 +285,9 @@ object CameraRecentMediaStore {
         val maxDim = 256
         val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
             val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
-            Bitmap.createScaledBitmap(
-                bmp,
+            bmp.scale(
                 (bmp.width * ratio).toInt().coerceAtLeast(1),
-                (bmp.height * ratio).toInt().coerceAtLeast(1),
-                true
+                (bmp.height * ratio).toInt().coerceAtLeast(1)
             ).also { if (it !== bmp) bmp.recycle() }
         } else {
             bmp
@@ -432,8 +435,11 @@ fun CameraCollapsedGalleryStrip(
     onExpand: () -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragStopped: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
+    val tileSize = if (compact) 48.dp else 60.dp
+    val rowHeight = if (compact) 50.dp else 62.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -448,7 +454,7 @@ fun CameraCollapsedGalleryStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onExpand)
-                .padding(top = 6.dp, bottom = 6.dp)
+                .padding(top = if (compact) 3.dp else 5.dp, bottom = if (compact) 3.dp else 5.dp)
                 .testTag("camera_gallery_drag_handle"),
             contentAlignment = Alignment.Center
         ) {
@@ -460,29 +466,31 @@ fun CameraCollapsedGalleryStrip(
                         .clip(RoundedCornerShape(2.dp))
                         .background(Color.White.copy(alpha = 0.72f))
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Galeriyi aç",
-                    tint = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(16.dp)
-                )
+                if (!compact) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Galeriyi aç",
+                        tint = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 
         // Compact horizontal thumbnail strip (no large preview)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(rowHeight)
         ) {
             item(key = "open_device_gallery_tile") {
                 Box(
                     modifier = Modifier
-                        .size(62.dp)
+                        .size(tileSize)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
@@ -495,15 +503,16 @@ fun CameraCollapsedGalleryStrip(
                             imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = "Cihaz Galerisi",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (compact) 18.dp else 22.dp)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = "Galeri",
                             color = Color.White,
-                            fontSize = 10.sp,
+                            fontSize = if (compact) 9.sp else 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -515,7 +524,7 @@ fun CameraCollapsedGalleryStrip(
                     item = media,
                     selectionOrder = idx,
                     onClick = { onToggleSelect(media) },
-                    modifier = Modifier.size(62.dp)
+                    modifier = Modifier.size(tileSize)
                 )
             }
         }
@@ -651,6 +660,7 @@ fun CameraExpandedGalleryPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

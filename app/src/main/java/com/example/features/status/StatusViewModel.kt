@@ -1,6 +1,7 @@
 package com.example.features.status
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
@@ -203,7 +204,7 @@ class StatusViewModel(
         val activeIds = stories.map { it.id }.toSet()
         val prunedLocal = cachedLocal.filter { it in activeIds }.toSet()
         if (prunedLocal.size != cachedLocal.size) {
-            prefs.edit().putStringSet("seen_ids", prunedLocal).apply()
+            prefs.edit { putStringSet("seen_ids", prunedLocal) }
         }
         if (prunedLocal.isNotEmpty()) {
             _viewedStatusIds.update { it + prunedLocal }
@@ -222,7 +223,7 @@ class StatusViewModel(
             if (remoteViewed.isNotEmpty()) {
                 _viewedStatusIds.update { current ->
                     val merged = current + remoteViewed
-                    prefs.edit().putStringSet("seen_ids", merged.filter { it in activeIds }.toSet()).apply()
+                    prefs.edit { putStringSet("seen_ids", merged.filter { it in activeIds }.toSet()) }
                     merged
                 }
             }
@@ -235,7 +236,7 @@ class StatusViewModel(
             if (context != null) {
                 val prefs = context.applicationContext.getSharedPreferences(seenPrefsName(), Context.MODE_PRIVATE)
                 val existing = prefs.getStringSet("seen_ids", emptySet()).orEmpty()
-                prefs.edit().putStringSet("seen_ids", existing + story.id).apply()
+                prefs.edit { putStringSet("seen_ids", existing + story.id) }
             }
             updated
         }

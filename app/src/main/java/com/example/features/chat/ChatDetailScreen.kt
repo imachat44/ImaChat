@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.core.graphics.toColorInt
+import androidx.core.net.toUri
 import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -50,6 +52,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -111,6 +114,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -218,6 +222,7 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
 import com.example.core.util.GroupInviteUtils
 import com.example.core.util.LocalAppearanceState
+import com.example.core.util.MediaAlbumMeta
 import com.example.core.util.MediaUtils
 import com.example.core.util.MentionAndPresenceUtils
 import com.example.core.util.ThemePreferences
@@ -225,16 +230,23 @@ import com.example.core.util.VoicePlayerHelper
 import com.example.core.util.VoiceRecorderHelper
 import com.example.features.calls.formatCallDuration
 import com.example.features.status.StatusAuthorGroup
+import com.example.ui.components.ConfigureFullscreenDialogWindow
+import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.PhotoAlbumCollageGrid
+import com.example.ui.components.PhotoAlbumFullscreenViewerDialog
+import com.example.ui.components.PhotoAlbumSelectionBar
+import com.example.ui.components.PhotoAlbumUploadBubble
+import com.example.ui.components.PhotoAlbumViewerItem
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareDialogProperties
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
@@ -323,6 +335,8 @@ fun ChatDetailScreen(
         )
     val isPrivateDirectNotice = isDirectChat && otherProfile?.privateAccount == true
     val isGroupMessagingBlocked = isGroupChat && room.onlyAdminsCanMessage && !isGroupAdmin
+    val onlyAdminsCanPin = isGroupChat && com.example.core.util.ChatPinUtils.parseOnlyAdminsCanPin(room.groupDescription)
+    val canPinMessages = room != null && !isLeftGroupMember && (!onlyAdminsCanPin || isGroupAdmin)
     val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked && !isLeftGroupMember
 
     val scope = rememberCoroutineScope()
@@ -358,10 +372,17 @@ fun ChatDetailScreen(
     var showLeaveGroupConfirm by remember { mutableStateOf(false) }
     var previewImageState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
     var previewVideoState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
+    var viewerAlbumState by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var selectedPhotoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var addCameraPhotoToAlbum by remember { mutableStateOf(false) }
     var isDownloadingMedia by remember { mutableStateOf(false) }
     var pendingGalleryDownload by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     var showInAppCamera by remember { mutableStateOf(false) }
     var capturedCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val pendingAlbumUploadsAll by chatViewModel.pendingAlbumUploads.collectAsStateWithLifecycle()
+    val chatPendingUploads = remember(pendingAlbumUploadsAll, chatId) {
+        pendingAlbumUploadsAll.filter { it.targetId == chatId }
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     val currentRoomState by rememberUpdatedState(room)
     val currentProfileState by rememberUpdatedState(myProfile)
@@ -376,6 +397,60 @@ fun ChatDetailScreen(
 
     val listState = rememberLazyListState()
     val allMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    val pinnedMessages = remember(allMessages) {
+        com.example.core.util.ChatPinUtils.extractPinnedMessages(allMessages)
+    }
+    var activePinnedIndex by remember(chatId) { mutableStateOf(0) }
+    val latestPinnedId = pinnedMessages.firstOrNull()?.id
+    LaunchedEffect(latestPinnedId, pinnedMessages.size) {
+        if (pinnedMessages.isEmpty()) {
+            activePinnedIndex = 0
+        } else if (activePinnedIndex >= pinnedMessages.size) {
+            activePinnedIndex = 0
+        }
+    }
+    LaunchedEffect(latestPinnedId) {
+        activePinnedIndex = 0
+    }
+    val filteredMessages = remember(allMessages, messageSearchQuery, selectedSearchDateMillis) {
+        ChatMessageSearchHelper.filterMessages(
+            messages = allMessages,
+            query = messageSearchQuery,
+            selectedUtcDateMillis = selectedSearchDateMillis
+        )
+    }
+    val groupedMessages = remember(filteredMessages) {
+        MediaAlbumMeta.groupItems(
+            items = filteredMessages,
+            idProvider = { it.id },
+            mediaNameProvider = { it.mediaName },
+            isEligibleForAlbum = { msg ->
+                !msg.deletedForEveryone &&
+                    msg.messageType == MessageType.IMAGE.name &&
+                    msg.mediaUrl.isNotBlank() &&
+                    MediaAlbumMeta.isAlbum(msg.mediaName)
+            },
+            groupOwnerProvider = { it.senderId },
+            captionProvider = { it.text },
+            timestampProvider = { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+        )
+    }
+    val allGroupedMessages = remember(allMessages) {
+        MediaAlbumMeta.groupItems(
+            items = allMessages,
+            idProvider = { it.id },
+            mediaNameProvider = { it.mediaName },
+            isEligibleForAlbum = { msg ->
+                !msg.deletedForEveryone &&
+                    msg.messageType == MessageType.IMAGE.name &&
+                    msg.mediaUrl.isNotBlank() &&
+                    MediaAlbumMeta.isAlbum(msg.mediaName)
+            },
+            groupOwnerProvider = { it.senderId },
+            captionProvider = { it.text },
+            timestampProvider = { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+        )
+    }
     val starredMessages = remember(allMessages, uid) {
         allMessages.filter { uid in it.starredByUids && !it.deletedForEveryone }
     }
@@ -412,36 +487,29 @@ fun ChatDetailScreen(
     }
 
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val dataUrl = withContext(Dispatchers.IO) {
-                    MediaUtils.compressImageUriToDataUrl(context, uri)
-                }
-                if (dataUrl == null) {
-                    Toast.makeText(context, "Fotoğraf yüklenemedi.", Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-                var targetRoom = currentRoomState
-                var sender = currentProfileState
-                if (targetRoom == null || sender == null) {
-                    delay(350L)
-                    targetRoom = currentRoomState
-                    sender = currentProfileState
-                }
-                if (targetRoom != null && sender != null) {
-                    chatViewModel.sendMediaOrFileMessage(
-                        chatRoom = targetRoom,
-                        sender = sender,
-                        type = MessageType.IMAGE,
-                        caption = "",
-                        mediaUrl = dataUrl,
-                        mediaName = "Fotoğraf"
-                    )
-                } else {
-                    Toast.makeText(context, "Sohbet hazır değil, lütfen tekrar deneyin.", Toast.LENGTH_SHORT).show()
-                }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MediaAlbumMeta.MAX_ALBUM_PHOTOS)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val remaining = (MediaAlbumMeta.MAX_ALBUM_PHOTOS - selectedPhotoUris.size).coerceAtLeast(0)
+            if (remaining <= 0) {
+                Toast.makeText(
+                    context,
+                    "En fazla ${MediaAlbumMeta.MAX_ALBUM_PHOTOS} fotoğraf seçebilirsiniz.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@rememberLauncherForActivityResult
+            }
+            val existingSet = selectedPhotoUris.toSet()
+            val fresh = uris.filterNot { it in existingSet }
+            if (fresh.size > remaining) {
+                Toast.makeText(
+                    context,
+                    "En fazla ${MediaAlbumMeta.MAX_ALBUM_PHOTOS} fotoğraf eklenebilir. İlk $remaining fotoğraf eklendi.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            if (fresh.isNotEmpty()) {
+                selectedPhotoUris = selectedPhotoUris + fresh.take(remaining)
             }
         }
     }
@@ -455,7 +523,7 @@ fun ChatDetailScreen(
                     val media = MediaUtils.copyMediaToAppCache(context, uri, "video")
                     val dur = MediaUtils.extractVideoDurationSec(context, uri)
                     if (media != null) {
-                        val filePath = Uri.parse(media.first).path
+                        val filePath = media.first.toUri().path
                         val smallDataUrl = filePath?.let { path ->
                             MediaUtils.encodeVideoFileToDataUrlIfSmall(File(path))
                         }
@@ -492,7 +560,7 @@ fun ChatDetailScreen(
                     val copied = MediaUtils.copyMediaToAppCache(context, uri, "doc")
                         ?: return@withContext null
                     val (fileUriStr, name) = copied
-                    val path = Uri.parse(fileUriStr).path
+                    val path = fileUriStr.toUri().path
                     val file = path?.let { java.io.File(it) }
                     if (file == null || !file.exists()) return@withContext null
                     val mime = context.contentResolver.getType(uri)
@@ -540,7 +608,7 @@ fun ChatDetailScreen(
                 val media = MediaUtils.copyMediaToAppCache(context, uri, "video")
                 val dur = MediaUtils.extractVideoDurationSec(context, uri)
                 if (media != null) {
-                    val filePath = Uri.parse(media.first).path
+                    val filePath = media.first.toUri().path
                     val smallDataUrl = filePath?.let { path ->
                         MediaUtils.encodeVideoFileToDataUrlIfSmall(File(path))
                     }
@@ -714,13 +782,14 @@ fun ChatDetailScreen(
         chatViewModel.markRead(currentRoom, msgs, settings.readReceiptsEnabled)
     }
 
-    LaunchedEffect(allMessages.size, allMessages.lastOrNull()?.id) {
-        if (allMessages.isNotEmpty() &&
+    LaunchedEffect(groupedMessages.size, chatPendingUploads.size, allMessages.lastOrNull()?.id) {
+        val totalFeedItems = groupedMessages.size + chatPendingUploads.size
+        if (totalFeedItems > 0 &&
             messageSearchQuery.isBlank() &&
             selectedSearchDateMillis == null &&
             highlightedMessageId == null
         ) {
-            listState.animateScrollToItem(allMessages.size - 1)
+            listState.animateScrollToItem(totalFeedItems - 1)
         }
     }
 
@@ -1442,6 +1511,41 @@ fun ChatDetailScreen(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
 
+            if (pinnedMessages.isNotEmpty() && room != null) {
+                PinnedMessagesBanner(
+                    pinnedMessages = pinnedMessages,
+                    activeIndex = activePinnedIndex,
+                    canPin = canPinMessages,
+                    onBannerClick = { targetMsg ->
+                        val hadFilter = messageSearchQuery.isNotBlank() || selectedSearchDateMillis != null
+                        if (hadFilter) {
+                            messageSearchQuery = ""
+                            selectedSearchDateMillis = null
+                            showSearchBar = false
+                        }
+                        val targetGrouped = if (hadFilter) allGroupedMessages else groupedMessages
+                        val targetIdx = targetGrouped.indexOfFirst { entry ->
+                            when (entry) {
+                                is MediaAlbumMeta.GroupedMediaItem.Single -> entry.item.id == targetMsg.id
+                                is MediaAlbumMeta.GroupedMediaItem.Album -> entry.items.any { it.id == targetMsg.id }
+                            }
+                        }
+                        if (targetIdx >= 0) {
+                            highlightedMessageId = targetMsg.id
+                            scope.launch {
+                                listState.animateScrollToItem(targetIdx)
+                            }
+                        }
+                        if (pinnedMessages.size > 1) {
+                            activePinnedIndex = (activePinnedIndex + 1) % pinnedMessages.size
+                        }
+                    },
+                    onUnpinClick = { targetMsg ->
+                        chatViewModel.togglePinMessage(room, targetMsg, allMessages)
+                    }
+                )
+            }
+
             Box(modifier = Modifier.weight(1f)) {
                 when (val state = messagesState) {
                     is UiState.Loading -> SkeletonListPlaceholder(count = 5)
@@ -1453,13 +1557,8 @@ fun ChatDetailScreen(
                         )
                     }
                     is UiState.Success -> {
-                        val filtered = ChatMessageSearchHelper.filterMessages(
-                            messages = state.data,
-                            query = messageSearchQuery,
-                            selectedUtcDateMillis = selectedSearchDateMillis
-                        )
                         val hasSearchFilter = messageSearchQuery.isNotBlank() || selectedSearchDateMillis != null
-                        if (filtered.isEmpty()) {
+                        if (groupedMessages.isEmpty() && chatPendingUploads.isEmpty()) {
                             EmptyStateView(
                                 icon = if (hasSearchFilter) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.Send,
                                 title = if (hasSearchFilter) "Sonuç bulunamadı" else "Henüz mesaj yok",
@@ -1479,8 +1578,29 @@ fun ChatDetailScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                itemsIndexed(filtered, key = { _, msg -> msg.id }) { idx, msg ->
-                                    val prevDate = if (idx > 0) DateFormatUtils.formatDateSeparator(filtered[idx - 1].createdAt) else null
+                                itemsIndexed(groupedMessages, key = { _, entry -> entry.stableKey }) { idx, entry ->
+                                    val msg = when (entry) {
+                                        is MediaAlbumMeta.GroupedMediaItem.Single -> entry.item
+                                        is MediaAlbumMeta.GroupedMediaItem.Album -> entry.items.first()
+                                    }
+                                    val albumMessages = when (entry) {
+                                        is MediaAlbumMeta.GroupedMediaItem.Single -> listOf(entry.item)
+                                        is MediaAlbumMeta.GroupedMediaItem.Album -> entry.items
+                                    }
+                                    val albumCaption = when (entry) {
+                                        is MediaAlbumMeta.GroupedMediaItem.Single -> entry.item.text
+                                        is MediaAlbumMeta.GroupedMediaItem.Album -> entry.caption
+                                    }
+                                    val albumIdSet = remember(albumMessages) {
+                                        albumMessages.map { it.id }.toSet()
+                                    }
+                                    val prevPrimaryMsg = if (idx > 0) {
+                                        when (val prevEntry = groupedMessages[idx - 1]) {
+                                            is MediaAlbumMeta.GroupedMediaItem.Single -> prevEntry.item
+                                            is MediaAlbumMeta.GroupedMediaItem.Album -> prevEntry.items.first()
+                                        }
+                                    } else null
+                                    val prevDate = if (prevPrimaryMsg != null) DateFormatUtils.formatDateSeparator(prevPrimaryMsg.createdAt) else null
                                     val currDate = DateFormatUtils.formatDateSeparator(msg.createdAt)
                                     if (prevDate != currDate) {
                                         Box(
@@ -1522,9 +1642,9 @@ fun ChatDetailScreen(
                                         ?: (summary?.get("username") as? String)
                                     val senderOnline = !isMine && isDirectChat && (senderProfile?.onlineNow == true)
 
-                                    val isSelected = msg.id in selectedMessageIds
-                                    val isStarred = uid in msg.starredByUids
-                                    val isHighlighted = highlightedMessageId == msg.id
+                                    val isSelected = albumMessages.any { it.id in selectedMessageIds }
+                                    val isStarred = albumMessages.any { uid in it.starredByUids }
+                                    val isHighlighted = albumMessages.any { highlightedMessageId == it.id }
                                     val rowBgColor by animateColorAsState(
                                         targetValue = when {
                                             isSelected -> PrimaryBlue.copy(alpha = 0.14f)
@@ -1543,9 +1663,9 @@ fun ChatDetailScreen(
                                                 if (isSelectionMode) {
                                                     Modifier.clickable {
                                                         selectedMessageIds = if (isSelected) {
-                                                            selectedMessageIds - msg.id
+                                                            selectedMessageIds - albumIdSet
                                                         } else {
-                                                            selectedMessageIds + msg.id
+                                                            selectedMessageIds + albumIdSet
                                                         }
                                                     }
                                                 } else Modifier
@@ -1580,6 +1700,8 @@ fun ChatDetailScreen(
                                                 Box(modifier = Modifier.weight(1f)) {
                                                     MessageBubble(
                                                         message = msg,
+                                                        albumMessages = albumMessages,
+                                                        albumCaption = albumCaption,
                                                         currentUid = uid,
                                                         isMine = isMine,
                                                         isGroup = room?.chatType == ChatType.GROUP.name,
@@ -1611,20 +1733,35 @@ fun ChatDetailScreen(
                                                         onOpenImage = { url ->
                                                             if (isSelectionMode) {
                                                                 selectedMessageIds = if (isSelected) {
-                                                                    selectedMessageIds - msg.id
+                                                                    selectedMessageIds - albumIdSet
                                                                 } else {
-                                                                    selectedMessageIds + msg.id
+                                                                    selectedMessageIds + albumIdSet
                                                                 }
                                                             } else {
                                                                 previewImageState = Triple(url, msg.mediaName, msg)
                                                             }
                                                         },
+                                                        onOpenAlbumPhoto = { photoIdx ->
+                                                            if (isSelectionMode) {
+                                                                selectedMessageIds = if (isSelected) {
+                                                                    selectedMessageIds - albumIdSet
+                                                                } else {
+                                                                    selectedMessageIds + albumIdSet
+                                                                }
+                                                            } else {
+                                                                val viewerKey = when (entry) {
+                                                                    is MediaAlbumMeta.GroupedMediaItem.Album -> "album:${entry.albumId}"
+                                                                    is MediaAlbumMeta.GroupedMediaItem.Single -> "single:${msg.id}"
+                                                                }
+                                                                viewerAlbumState = viewerKey to photoIdx
+                                                            }
+                                                        },
                                                         onOpenVideo = { url, title ->
                                                             if (isSelectionMode) {
                                                                 selectedMessageIds = if (isSelected) {
-                                                                    selectedMessageIds - msg.id
+                                                                    selectedMessageIds - albumIdSet
                                                                 } else {
-                                                                    selectedMessageIds + msg.id
+                                                                    selectedMessageIds + albumIdSet
                                                                 }
                                                             } else {
                                                                 previewVideoState = Triple(url, title, msg)
@@ -1632,19 +1769,19 @@ fun ChatDetailScreen(
                                                         },
                                                         onOpenMedia = { url ->
                                                             try {
-                                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                                val intent = Intent(Intent.ACTION_VIEW, url.toUri())
                                                                 context.startActivity(intent)
                                                             } catch (_: Exception) {
                                                             }
                                                         },
                                                         onOpenMap = { lat, lng, label ->
-                                                            val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})")
+                                                            val geoUri = "geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})".toUri()
                                                             val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
                                                             try {
                                                                 context.startActivity(mapIntent)
                                                             } catch (_: Exception) {
                                                                 try {
-                                                                    val webUri = Uri.parse("https://maps.google.com/?q=$lat,$lng")
+                                                                    val webUri = "https://maps.google.com/?q=$lat,$lng".toUri()
                                                                     context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
                                                                 } catch (_: Exception) {
                                                                 }
@@ -1708,9 +1845,9 @@ fun ChatDetailScreen(
                                                         onTap = {
                                                             if (isSelectionMode) {
                                                                 selectedMessageIds = if (isSelected) {
-                                                                    selectedMessageIds - msg.id
+                                                                    selectedMessageIds - albumIdSet
                                                                 } else {
-                                                                    selectedMessageIds + msg.id
+                                                                    selectedMessageIds + albumIdSet
                                                                 }
                                                             } else {
                                                                 selectedMessageForMenu = msg
@@ -1719,9 +1856,9 @@ fun ChatDetailScreen(
                                                         onLongPress = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             selectedMessageIds = if (isSelected) {
-                                                                selectedMessageIds - msg.id
+                                                                selectedMessageIds - albumIdSet
                                                             } else {
-                                                                selectedMessageIds + msg.id
+                                                                selectedMessageIds + albumIdSet
                                                             }
                                                         }
                                                     )
@@ -1729,6 +1866,26 @@ fun ChatDetailScreen(
                                             }
                                         }
                                     }
+                                }
+
+                                items(
+                                    items = chatPendingUploads,
+                                    key = { "pending_${it.albumId}" }
+                                ) { upload ->
+                                    PhotoAlbumUploadBubble(
+                                        upload = upload,
+                                        alignEnd = true,
+                                        onRetryFailed = {
+                                            val r = currentRoomState
+                                            val me = currentProfileState
+                                            if (r != null && me != null) {
+                                                chatViewModel.retryFailedAlbumUpload(upload.albumId, r, me, context)
+                                            }
+                                        },
+                                        onDismiss = {
+                                            chatViewModel.dismissPendingAlbumUpload(upload.albumId)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -1816,6 +1973,28 @@ fun ChatDetailScreen(
                             }
                         }
                     }
+                }
+
+                // Pre-send multi-photo selection tray
+                AnimatedVisibility(visible = selectedPhotoUris.isNotEmpty()) {
+                    PhotoAlbumSelectionBar(
+                        selectedUris = selectedPhotoUris,
+                        onRemoveAt = { idx ->
+                            if (idx in selectedPhotoUris.indices) {
+                                selectedPhotoUris = selectedPhotoUris.toMutableList().apply { removeAt(idx) }
+                            }
+                        },
+                        onAddMore = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onOpenCamera = {
+                            addCameraPhotoToAlbum = true
+                            openCameraWithPermission()
+                        },
+                        onClearAll = { selectedPhotoUris = emptyList() }
+                    )
                 }
 
                 // Input bar
@@ -2067,7 +2246,11 @@ fun ChatDetailScreen(
                                 ) {
                                     if (inputText.isEmpty()) {
                                         Text(
-                                            text = if (isRecordingAudio) strings.recordingVoice else strings.writeMessage,
+                                            text = when {
+                                                isRecordingAudio -> strings.recordingVoice
+                                                selectedPhotoUris.isNotEmpty() -> "Açıklama ekle..."
+                                                else -> strings.writeMessage
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -2094,16 +2277,31 @@ fun ChatDetailScreen(
                                             onSend = {
                                                 val r = room ?: return@KeyboardActions
                                                 val me = myProfile ?: return@KeyboardActions
-                                                if (inputText.isNotBlank()) {
-                                                    val editing = editingMessage
-                                                    if (editing != null) {
+                                                val editing = editingMessage
+                                                when {
+                                                    editing != null && inputText.isNotBlank() -> {
                                                         chatViewModel.editMessage(r.id, editing.id, inputText)
                                                         editingMessage = null
-                                                    } else {
-                                                        chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
+                                                        inputText = ""
+                                                    }
+                                                    selectedPhotoUris.isNotEmpty() -> {
+                                                        chatViewModel.sendPhotoAlbum(
+                                                            chatRoom = r,
+                                                            sender = me,
+                                                            uris = selectedPhotoUris,
+                                                            caption = inputText,
+                                                            context = context,
+                                                            replyTo = replyTarget
+                                                        )
+                                                        selectedPhotoUris = emptyList()
+                                                        inputText = ""
                                                         replyTarget = null
                                                     }
-                                                    inputText = ""
+                                                    inputText.isNotBlank() -> {
+                                                        chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
+                                                        replyTarget = null
+                                                        inputText = ""
+                                                    }
                                                 }
                                             }
                                         ),
@@ -2121,7 +2319,7 @@ fun ChatDetailScreen(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        if (inputText.isBlank()) {
+                        if (inputText.isBlank() && selectedPhotoUris.isEmpty()) {
                             Surface(
                                 onClick = {
                                     val r = room ?: return@Surface
@@ -2183,14 +2381,31 @@ fun ChatDetailScreen(
                                     val r = room ?: return@Surface
                                     val me = myProfile ?: return@Surface
                                     val editing = editingMessage
-                                    if (editing != null) {
-                                        chatViewModel.editMessage(r.id, editing.id, inputText)
-                                        editingMessage = null
-                                    } else {
-                                        chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
-                                        replyTarget = null
+                                    when {
+                                        editing != null -> {
+                                            chatViewModel.editMessage(r.id, editing.id, inputText)
+                                            editingMessage = null
+                                            inputText = ""
+                                        }
+                                        selectedPhotoUris.isNotEmpty() -> {
+                                            chatViewModel.sendPhotoAlbum(
+                                                chatRoom = r,
+                                                sender = me,
+                                                uris = selectedPhotoUris,
+                                                caption = inputText,
+                                                context = context,
+                                                replyTo = replyTarget
+                                            )
+                                            selectedPhotoUris = emptyList()
+                                            inputText = ""
+                                            replyTarget = null
+                                        }
+                                        else -> {
+                                            chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
+                                            replyTarget = null
+                                            inputText = ""
+                                        }
                                     }
-                                    inputText = ""
                                 },
                                 shape = CircleShape,
                                 color = Color.Transparent,
@@ -2276,8 +2491,10 @@ fun ChatDetailScreen(
     if (showAttachmentSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachmentSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            properties = nonDismissingModalSheetProperties()
         ) {
+            ModalSheetImeBackHandler(onDismiss = { showAttachmentSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2561,6 +2778,13 @@ fun ChatDetailScreen(
                 chatViewModel.toggleStarMessage(chatId, msg)
                 selectedMessageForMenu = null
             },
+            canPin = canPinMessages,
+            onTogglePin = if (room != null) {
+                {
+                    chatViewModel.togglePinMessage(room, msg, allMessages)
+                    selectedMessageForMenu = null
+                }
+            } else null,
             onSelectMessages = {
                 selectedMessageIds = setOf(msg.id)
                 selectedMessageForMenu = null
@@ -2677,7 +2901,9 @@ fun ChatDetailScreen(
         val nonMembers = directoryProfiles.filter { it.uid !in room.memberUids }
         var isEditingInfo by remember(room.id) { mutableStateOf(false) }
         var editName by remember(room.groupName) { mutableStateOf(room.groupName) }
-        var editDescription by remember(room.groupDescription) { mutableStateOf(room.groupDescription) }
+        var editDescription by remember(room.groupDescription) {
+            mutableStateOf(com.example.core.util.ChatPinUtils.cleanGroupDescription(room.groupDescription))
+        }
         var editPhotoUrl by remember(room.groupPhotoUrl) { mutableStateOf(room.groupPhotoUrl) }
         val groupPhotoPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia()
@@ -2725,10 +2951,10 @@ fun ChatDetailScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showGroupMembersSheet = false },
-            properties = imeAwareModalSheetProperties(),
+            properties = nonDismissingModalSheetProperties(),
             containerColor = MaterialTheme.colorScheme.background
         ) {
-            ImeDismissOnBackEffect()
+            ModalSheetImeBackHandler(onDismiss = { showGroupMembersSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2859,9 +3085,10 @@ fun ChatDetailScreen(
                                     }
                                 }
                             }
-                            if (room.groupDescription.isNotBlank()) {
+                            val visibleGroupDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(room.groupDescription)
+                            if (visibleGroupDesc.isNotBlank()) {
                                 Text(
-                                    text = room.groupDescription,
+                                    text = visibleGroupDesc,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -3162,6 +3389,96 @@ fun ChatDetailScreen(
                                         "Yalnızca yöneticiler arama başlatabilir"
                                     } else {
                                         "Herkes grup araması başlatabilir"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                        )
+
+                        val roomOnlyAdminsCanPin = com.example.core.util.ChatPinUtils.parseOnlyAdminsCanPin(room.groupDescription)
+                        if (isAdmin) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        chatViewModel.setOnlyAdminsCanPin(room, !roomOnlyAdminsCanPin)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(PrimaryBlue.copy(alpha = 0.13f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Herkes mesaj sabitleyebilir",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Kapatılırsa yalnızca yöneticiler sabitler",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = !roomOnlyAdminsCanPin,
+                                    onCheckedChange = { everyoneCanPin ->
+                                        chatViewModel.setOnlyAdminsCanPin(room, !everyoneCanPin)
+                                    },
+                                    modifier = Modifier.testTag("group_only_admins_pin_switch")
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background((if (roomOnlyAdminsCanPin) ErrorRed else Turquoise).copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = null,
+                                        tint = if (roomOnlyAdminsCanPin) ErrorRed else Turquoise,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = if (roomOnlyAdminsCanPin) {
+                                        "Yalnızca yöneticiler mesaj sabitleyebilir"
+                                    } else {
+                                        "Herkes mesaj sabitleyebilir"
                                     },
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -3762,11 +4079,11 @@ fun ChatDetailScreen(
         var reason by remember { mutableStateOf("Uygunsuz içerik") }
         AlertDialog(
             onDismissRequest = { reportTargetId = null },
-            properties = imeAwareDialogProperties(),
+            properties = nonDismissingDialogProperties(),
             title = { Text("Raporla") },
             text = {
                 Column {
-                    ImeDismissOnBackEffect()
+                    DialogImeBackHandler(onDismiss = { reportTargetId = null })
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
@@ -3796,8 +4113,16 @@ fun ChatDetailScreen(
         var panOffset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
         Dialog(
             onDismissRequest = { previewImageState = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = nonDismissingDialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
+            ConfigureFullscreenDialogWindow(
+                lightStatusBars = false,
+                lightNavigationBars = false
+            )
+            DialogImeBackHandler(onDismiss = { previewImageState = null })
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -3918,6 +4243,71 @@ fun ChatDetailScreen(
         }
     }
 
+    viewerAlbumState?.let { (viewerKey, initialIndex) ->
+        val liveEntry = when {
+            viewerKey.startsWith("album:") -> {
+                val targetAlbumId = viewerKey.removePrefix("album:")
+                allGroupedMessages.firstOrNull {
+                    it is MediaAlbumMeta.GroupedMediaItem.Album && it.albumId == targetAlbumId
+                } as? MediaAlbumMeta.GroupedMediaItem.Album
+            }
+            else -> null
+        }
+        val liveAlbumMessages: List<ChatMessage> = when {
+            liveEntry != null -> liveEntry.items
+            viewerKey.startsWith("single:") -> {
+                val targetId = viewerKey.removePrefix("single:")
+                allMessages.firstOrNull { it.id == targetId && !it.deletedForEveryone && it.mediaUrl.isNotBlank() }
+                    ?.let { listOf(it) }
+                    .orEmpty()
+            }
+            else -> emptyList()
+        }
+        val liveAlbumCaption = liveEntry?.caption.orEmpty()
+        if (liveAlbumMessages.isEmpty()) {
+            viewerAlbumState = null
+        } else {
+            val viewerItems = remember(liveAlbumMessages, uid) {
+                liveAlbumMessages.map { itemMsg ->
+                    PhotoAlbumViewerItem(
+                        id = itemMsg.id,
+                        mediaUrl = itemMsg.mediaUrl,
+                        mediaName = MediaAlbumMeta.displayLabel(itemMsg.mediaName, "Fotoğraf"),
+                        caption = itemMsg.text,
+                        aspectRatio = MediaAlbumMeta.parse(itemMsg.mediaName)?.aspectRatio ?: 1f,
+                        canDelete = itemMsg.senderId == uid && !itemMsg.deletedForEveryone
+                    )
+                }
+            }
+            PhotoAlbumFullscreenViewerDialog(
+                photos = viewerItems,
+                initialIndex = initialIndex,
+                albumCaption = liveAlbumCaption,
+                isDownloading = isDownloadingMedia,
+                onDismiss = { viewerAlbumState = null },
+                onDeletePhoto = { viewerItem ->
+                    val targetMsg = liveAlbumMessages.firstOrNull { it.id == viewerItem.id }
+                    if (targetMsg != null) {
+                        chatViewModel.deleteAlbumPhoto(chatId, targetMsg, liveAlbumMessages)
+                        if (liveAlbumMessages.size <= 1) {
+                            viewerAlbumState = null
+                        }
+                    }
+                },
+                onDownloadPhoto = { viewerItem ->
+                    triggerGalleryDownload(viewerItem.mediaUrl, false, viewerItem.mediaName)
+                },
+                onForwardPhoto = { viewerItem ->
+                    val targetMsg = liveAlbumMessages.firstOrNull { it.id == viewerItem.id }
+                    if (targetMsg != null && !targetMsg.deletedForEveryone) {
+                        viewerAlbumState = null
+                        forwardMessageTargets = listOf(targetMsg)
+                    }
+                }
+            )
+        }
+    }
+
     previewVideoState?.let { (videoUrl, videoTitle, sourceMessage) ->
         InAppVideoPlayerDialog(
             videoUrl = videoUrl,
@@ -3938,27 +4328,62 @@ fun ChatDetailScreen(
         ChatInAppCameraDialog(
             onPhotoCaptured = { uri ->
                 showInAppCamera = false
-                capturedCameraUri = uri
+                if (addCameraPhotoToAlbum) {
+                    addCameraPhotoToAlbum = false
+                    if (selectedPhotoUris.size >= MediaAlbumMeta.MAX_ALBUM_PHOTOS) {
+                        Toast.makeText(
+                            context,
+                            "En fazla ${MediaAlbumMeta.MAX_ALBUM_PHOTOS} fotoğraf seçebilirsiniz.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (uri !in selectedPhotoUris) {
+                        selectedPhotoUris = selectedPhotoUris + uri
+                    }
+                } else {
+                    capturedCameraUri = uri
+                }
             },
             onVideoCaptured = { uri ->
                 showInAppCamera = false
+                addCameraPhotoToAlbum = false
                 sendVideoUriToChat(uri, "")
             },
             onSendGalleryItems = { items, caption ->
                 showInAppCamera = false
-                scope.launch {
-                    items.forEachIndexed { index, item ->
-                        val itemCaption = if (index == 0) caption else ""
-                        if (item.isVideo) {
+                addCameraPhotoToAlbum = false
+                val photoUris = items.filter { !it.isVideo }.map { it.uri }
+                val videoItems = items.filter { it.isVideo }
+                val targetRoom = currentRoomState
+                val sender = currentProfileState
+                if (photoUris.isNotEmpty() && targetRoom != null && sender != null) {
+                    chatViewModel.sendPhotoAlbum(
+                        chatRoom = targetRoom,
+                        sender = sender,
+                        uris = photoUris,
+                        caption = caption,
+                        context = context,
+                        replyTo = replyTarget
+                    )
+                    replyTarget = null
+                } else if (photoUris.isNotEmpty()) {
+                    scope.launch {
+                        photoUris.forEachIndexed { idx, uri ->
+                            sendImageUriToChat(uri, if (idx == 0) caption else "")
+                        }
+                    }
+                }
+                if (videoItems.isNotEmpty()) {
+                    scope.launch {
+                        videoItems.forEachIndexed { index, item ->
+                            val itemCaption = if (photoUris.isEmpty() && index == 0) caption else ""
                             sendVideoUriToChat(item.uri, itemCaption)
-                        } else {
-                            sendImageUriToChat(item.uri, itemCaption)
                         }
                     }
                 }
             },
             onDismiss = {
                 showInAppCamera = false
+                addCameraPhotoToAlbum = false
             }
         )
     }
@@ -4131,6 +4556,8 @@ private fun SwipeToReplyMessageContainer(
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
+    albumMessages: List<ChatMessage> = listOf(message),
+    albumCaption: String = message.text,
     currentUid: String,
     isMine: Boolean,
     isGroup: Boolean,
@@ -4144,6 +4571,7 @@ private fun MessageBubble(
     onPlayToggle: () -> Unit,
     onVotePoll: (Int) -> Unit,
     onOpenImage: (String) -> Unit,
+    onOpenAlbumPhoto: (Int) -> Unit = { onOpenImage(message.mediaUrl) },
     onOpenVideo: (String, String) -> Unit,
     onOpenMedia: (String) -> Unit,
     onOpenMap: (Double, Double, String) -> Unit,
@@ -4344,28 +4772,49 @@ private fun MessageBubble(
                         } else {
                             when (message.messageType) {
                                 MessageType.IMAGE.name -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(215.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(contentColor.copy(alpha = 0.08f))
-                                            .combinedClickable(
-                                                onClick = { onOpenImage(message.mediaUrl) },
-                                                onLongClick = onLongPress
-                                            )
-                                    ) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(LocalContext.current)
-                                                .data(message.mediaUrl)
-                                                .crossfade(true)
-                                                .build(),
-                                            contentDescription = "Fotoğraf mesajı",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                    if (albumMessages.size > 1 || MediaAlbumMeta.isAlbum(message.mediaName)) {
+                                        val viewerItems = remember(albumMessages, currentUid) {
+                                            albumMessages.map { item ->
+                                                PhotoAlbumViewerItem(
+                                                    id = item.id,
+                                                    mediaUrl = item.mediaUrl,
+                                                    mediaName = MediaAlbumMeta.displayLabel(item.mediaName, "Fotoğraf"),
+                                                    caption = item.text,
+                                                    aspectRatio = MediaAlbumMeta.parse(item.mediaName)?.aspectRatio ?: 1f,
+                                                    canDelete = item.senderId == currentUid && !item.deletedForEveryone
+                                                )
+                                            }
+                                        }
+                                        PhotoAlbumCollageGrid(
+                                            photos = viewerItems,
+                                            onOpenPhoto = onOpenAlbumPhoto,
+                                            onLongClick = onLongPress,
+                                            cornerRadius = 14.dp
                                         )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(215.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(contentColor.copy(alpha = 0.08f))
+                                                .combinedClickable(
+                                                    onClick = { onOpenAlbumPhoto(0) },
+                                                    onLongClick = onLongPress
+                                                )
+                                        ) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(LocalContext.current)
+                                                    .data(message.mediaUrl)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = "Fotoğraf mesajı",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
-                                    if (message.text.isNotBlank()) {
+                                    if (albumCaption.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                     }
                                 }
@@ -4573,7 +5022,12 @@ private fun MessageBubble(
                                 }
                             }
 
-                            if (message.text.isNotBlank() &&
+                            val displayMessageText = if (message.messageType == MessageType.IMAGE.name) {
+                                albumCaption
+                            } else {
+                                message.text
+                            }
+                            if (displayMessageText.isNotBlank() &&
                                 message.messageType != MessageType.POLL.name &&
                                 message.messageType != MessageType.LOCATION.name &&
                                 message.messageType != MessageType.CALL.name
@@ -4594,9 +5048,9 @@ private fun MessageBubble(
                                     contentColor.luminance() > 0.5f -> Color(0xFFFBBF24)
                                     else -> PurpleAccent
                                 }
-                                val linkedText = remember(message.text, linkColor, mentionColor, everyoneMentionColor) {
+                                val linkedText = remember(displayMessageText, linkColor, mentionColor, everyoneMentionColor) {
                                     ChatLinkUtils.buildLinkedMessageText(
-                                        text = message.text,
+                                        text = displayMessageText,
                                         linkColor = linkColor,
                                         clickable = true,
                                         onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bubbleContext, url) },
@@ -4610,8 +5064,8 @@ private fun MessageBubble(
                                     style = messageTextStyle,
                                     color = contentColor
                                 )
-                                val inviteLinks = remember(message.text) {
-                                    GroupInviteUtils.extractInviteLinksFromText(message.text)
+                                val inviteLinks = remember(displayMessageText) {
+                                    GroupInviteUtils.extractInviteLinksFromText(displayMessageText)
                                 }
                                 inviteLinks.firstOrNull()?.let { (_, inviteCode) ->
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -4661,6 +5115,15 @@ private fun MessageBubble(
                             horizontalArrangement = Arrangement.End,
                             modifier = Modifier.align(Alignment.End)
                         ) {
+                            if (com.example.core.util.ChatPinUtils.isMessagePinned(message)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Sabitlendi",
+                                    tint = if (isMine) Color.White.copy(alpha = 0.9f) else PrimaryBlue,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
                             if (isStarred && !message.deletedForEveryone) {
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
@@ -4702,10 +5165,13 @@ private fun MessageBubble(
                 }
             }
 
-            if (message.reactions.isNotEmpty()) {
-                val emojiGroups = remember(message.reactions) {
+            val visibleReactions = remember(message.reactions) {
+                com.example.core.util.ChatPinUtils.visibleReactions(message.reactions)
+            }
+            if (visibleReactions.isNotEmpty()) {
+                val emojiGroups = remember(visibleReactions) {
                     val map = linkedMapOf<String, MutableList<String>>()
-                    message.reactions.forEach { (reactorUid, raw) ->
+                    visibleReactions.forEach { (reactorUid, raw) ->
                         parseUserReactionEmojis(raw).forEach { emoji ->
                             map.getOrPut(emoji) { mutableListOf() }.add(reactorUid)
                         }
@@ -4891,7 +5357,7 @@ private fun MessageReactionsSheet(
     var selectedFilter by rememberSaveable(message.id) { mutableStateOf("ALL") }
 
     val userReactions = remember(message.reactions) {
-        message.reactions.entries
+        com.example.core.util.ChatPinUtils.visibleReactions(message.reactions).entries
             .map { (uid, raw) -> uid to parseUserReactionEmojis(raw) }
             .filter { it.second.isNotEmpty() }
             .sortedByDescending { it.first == currentUid }
@@ -4910,7 +5376,11 @@ private fun MessageReactionsSheet(
         else userReactions.filter { (_, emojis) -> selectedFilter in emojis }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5090,14 +5560,14 @@ private fun StatusPreviewMessageCard(
     val isReply = message.messageType == MessageType.STATUS_REPLY.name
     val bgColor = remember(message.sharedStatusBgHex) {
         try {
-            Color(android.graphics.Color.parseColor(message.sharedStatusBgHex.ifBlank { "#2878F0" }))
+            Color(message.sharedStatusBgHex.ifBlank { "#2878F0" }.toColorInt())
         } catch (_: Exception) {
             PrimaryBlue
         }
     }
     val statusTextColor = remember(message.sharedStatusTextColorHex) {
         try {
-            Color(android.graphics.Color.parseColor(message.sharedStatusTextColorHex.ifBlank { "#FFFFFF" }))
+            Color(message.sharedStatusTextColorHex.ifBlank { "#FFFFFF" }.toColorInt())
         } catch (_: Exception) {
             Color.White
         }
@@ -5683,9 +6153,9 @@ private fun ForwardMessageSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

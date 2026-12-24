@@ -57,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -240,7 +241,12 @@ fun ImaChatRoot(
     pendingOpenPostId: String? = null,
     onConsumePendingOpenPostId: () -> Unit = {},
     pendingAuthActionPayload: AuthActionPayload? = null,
-    onConsumePendingAuthActionPayload: () -> Unit = {}
+    onConsumePendingAuthActionPayload: () -> Unit = {},
+    pendingOpenCallId: String? = null,
+    pendingOpenGroupCallId: String? = null,
+    pendingCallIsVideo: Boolean = false,
+    pendingAutoAcceptCall: Boolean = false,
+    onConsumePendingCall: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
@@ -340,6 +346,11 @@ fun ImaChatRoot(
                 onConsumePendingGroupInviteCode = onConsumePendingGroupInviteCode,
                 pendingOpenPostId = pendingOpenPostId,
                 onConsumePendingOpenPostId = onConsumePendingOpenPostId,
+                pendingOpenCallId = pendingOpenCallId,
+                pendingOpenGroupCallId = pendingOpenGroupCallId,
+                pendingCallIsVideo = pendingCallIsVideo,
+                pendingAutoAcceptCall = pendingAutoAcceptCall,
+                onConsumePendingCall = onConsumePendingCall,
                 onAccountExpiredDeleted = {
                     pendingPostSignOutNotice =
                         "30 günlük yeniden aktifleştirme süresi dolduğu için kapatılan hesabınız kalıcı olarak silindi."
@@ -407,6 +418,11 @@ private fun AuthenticatedImaChatShell(
     onConsumePendingGroupInviteCode: () -> Unit = {},
     pendingOpenPostId: String? = null,
     onConsumePendingOpenPostId: () -> Unit = {},
+    pendingOpenCallId: String? = null,
+    pendingOpenGroupCallId: String? = null,
+    pendingCallIsVideo: Boolean = false,
+    pendingAutoAcceptCall: Boolean = false,
+    onConsumePendingCall: () -> Unit = {},
     onAccountExpiredDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -774,6 +790,31 @@ private fun AuthenticatedImaChatShell(
         selectedSettingsCategoryName = null
         showNotifications = true
         onConsumePendingOpenNotifications()
+    }
+
+    LaunchedEffect(pendingOpenCallId, pendingOpenGroupCallId, pendingAutoAcceptCall) {
+        val targetCallId = pendingOpenCallId?.takeIf { it.isNotBlank() }
+        val targetGroupCallId = pendingOpenGroupCallId?.takeIf { it.isNotBlank() }
+        if (targetCallId == null && targetGroupCallId == null) return@LaunchedEffect
+        val autoAccept = pendingAutoAcceptCall
+        val isVideo = pendingCallIsVideo
+        val handleOpenCall = {
+            if (targetGroupCallId != null) {
+                groupCallsViewModel.openOrAcceptIncomingGroupCallById(targetGroupCallId, autoAccept)
+            } else if (targetCallId != null) {
+                callsViewModel.openOrAcceptIncomingCallById(targetCallId, autoAccept)
+            }
+        }
+        if (autoAccept) {
+            if (isVideo) {
+                runWithAvPermission(handleOpenCall)
+            } else {
+                runWithMicrophonePermission(handleOpenCall)
+            }
+        } else {
+            handleOpenCall()
+        }
+        onConsumePendingCall()
     }
 
     LaunchedEffect(openChatId, showNotifications, isAppInForeground) {
@@ -1209,6 +1250,8 @@ private fun AuthenticatedImaChatShell(
         showAdminPanel ||
         selectedSettingsCategory != null
 
+    var channelsSectionTab by rememberSaveable { mutableIntStateOf(0) }
+
     val visibleTabs = remember(settings.hideChannelsTab) {
         if (settings.hideChannelsTab) {
             MainTab.entries.filter { it != MainTab.CHANNELS }
@@ -1253,7 +1296,13 @@ private fun AuthenticatedImaChatShell(
                                 val label = tab.title(strings)
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { currentTab = tab },
+                                    onClick = {
+                                        if (tab == MainTab.CHANNELS && currentTab == MainTab.CHANNELS && channelsSectionTab == 1) {
+                                            profileViewModel.refreshPublicPostsFeed()
+                                        } else {
+                                            currentTab = tab
+                                        }
+                                    },
                                     modifier = Modifier.testTag(tab.testTag),
                                     icon = {
                                         val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
@@ -1809,7 +1858,21 @@ private fun AuthenticatedImaChatShell(
                                     ChannelsScreen(
                                         channelViewModel = channelViewModel,
                                         isOfficialImaChat = isOfficialImaChat,
-                                        onOpenChannel = { chId -> openChannelId = chId }
+                                        onOpenChannel = { chId -> openChannelId = chId },
+                                        profileViewModel = profileViewModel,
+                                        autoPlayPostVideos = appearanceState.autoPlayPostVideos,
+                                        availableChats = allChats,
+                                        directoryProfiles = directoryProfiles,
+                                        selectedSectionTabOverride = channelsSectionTab,
+                                        onSelectSectionTab = { channelsSectionTab = it },
+                                        onSharePostToChat = sharePostToChatAction,
+                                        onSharePostToUser = sharePostToUserAction,
+                                        onAddPostToStory = addPostToStoryAction,
+                                        onInspectUserProfile = { targetUid ->
+                                            if (targetUid.isNotBlank() && targetUid != uid) {
+                                                inspectedUserUid = targetUid
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -1846,7 +1909,8 @@ private fun AuthenticatedImaChatShell(
                                 onOpenAccountSwitcher = {
                                     switchAuthViewModel.clearMessages()
                                     showAccountSwitcherSheet = true
-                                }
+                                },
+                                autoPlayPostVideos = appearanceState.autoPlayPostVideos
                             )
                         }
                     }
@@ -2049,8 +2113,8 @@ private fun AuthenticatedImaChatShell(
             onMinimize = { callsViewModel.setMinimized(true) },
             onToggleCamera = { callsViewModel.toggleCamera() },
             onSwitchCamera = { callsViewModel.switchCamera() },
-            onAttachLocalRenderer = { r -> callsViewModel.attachLocalVideoRenderer(r) },
-            onAttachRemoteRenderer = { r -> callsViewModel.attachRemoteVideoRenderer(r) },
+            onAttachLocalRenderer = { r, isPip -> callsViewModel.attachLocalVideoRenderer(r, isPip) },
+            onAttachRemoteRenderer = { r, isPip -> callsViewModel.attachRemoteVideoRenderer(r, isPip) },
             onDetachLocalRenderer = { r -> callsViewModel.detachLocalVideoRenderer(r) },
             onDetachRemoteRenderer = { r -> callsViewModel.detachRemoteVideoRenderer(r) },
             addParticipantCandidates = unblockedDirectory.filter { it.uid != uid },
@@ -2112,7 +2176,7 @@ private fun AuthenticatedImaChatShell(
             },
             onAttachLocalRenderer = { r, isPip -> groupCallsViewModel.attachLocalVideoRenderer(r, isPip) },
             onDetachLocalRenderer = { r -> groupCallsViewModel.detachLocalVideoRenderer(r) },
-            onAttachRemoteRenderer = { remoteUid, r -> groupCallsViewModel.attachRemoteVideoRenderer(remoteUid, r) },
+            onAttachRemoteRenderer = { remoteUid, r, isPip -> groupCallsViewModel.attachRemoteVideoRenderer(remoteUid, r, isPip) },
             onDetachRemoteRenderer = { remoteUid, r -> groupCallsViewModel.detachRemoteVideoRenderer(remoteUid, r) }
         )
     }

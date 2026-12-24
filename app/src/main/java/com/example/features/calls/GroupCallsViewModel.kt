@@ -93,6 +93,7 @@ class GroupCallsViewModel(
     private val appliedAnswersFromUids = mutableSetOf<String>()
     private val processedCandidateIds = mutableSetOf<String>()
     private val ignoredIncomingCallIds = mutableSetOf<String>()
+    private val peerReconnectJobs = mutableMapOf<String, Job>()
 
     private val engine: GroupWebRtcAudioEngine
 
@@ -153,6 +154,8 @@ class GroupCallsViewModel(
         when (iceState) {
             PeerConnection.IceConnectionState.CONNECTED,
             PeerConnection.IceConnectionState.COMPLETED -> {
+                peerReconnectJobs.remove(remoteUid)?.cancel()
+                engine.setPeerVideoConstrained(remoteUid, false)
                 engine.stopRingFeedback()
                 _state.update { st ->
                     st.copy(
@@ -163,9 +166,26 @@ class GroupCallsViewModel(
                 }
                 startTimerIfNeeded()
             }
-            PeerConnection.IceConnectionState.DISCONNECTED,
-            PeerConnection.IceConnectionState.FAILED,
+            PeerConnection.IceConnectionState.DISCONNECTED -> {
+                engine.setPeerVideoConstrained(remoteUid, true)
+                if (peerReconnectJobs[remoteUid]?.isActive != true) {
+                    peerReconnectJobs[remoteUid] = viewModelScope.launch {
+                        delay(2_500L)
+                        if (engine.hasPeerConnection(remoteUid)) {
+                            engine.restartIce(remoteUid)
+                        }
+                    }
+                }
+            }
+            PeerConnection.IceConnectionState.FAILED -> {
+                engine.setPeerVideoConstrained(remoteUid, true)
+                engine.restartIce(remoteUid)
+                _state.update { st ->
+                    st.copy(connectedPeerUids = st.connectedPeerUids - remoteUid)
+                }
+            }
             PeerConnection.IceConnectionState.CLOSED -> {
+                peerReconnectJobs.remove(remoteUid)?.cancel()
                 _state.update { st ->
                     st.copy(connectedPeerUids = st.connectedPeerUids - remoteUid)
                 }
@@ -182,7 +202,7 @@ class GroupCallsViewModel(
             if (currentUserId in call.joinedUids || currentUserId in call.declinedUids) return@firstOrNull false
             if (call.starterUid in blockedUids) return@firstOrNull false
             val updatedMs = call.updatedAt?.toDate()?.time ?: call.createdAt?.toDate()?.time ?: nowMs
-            (nowMs - updatedMs) in -10_000L..120_000L
+            (nowMs - updatedMs) in -120_000L..180_000L
         } ?: return
 
         val cur = _state.value
@@ -383,6 +403,28 @@ class GroupCallsViewModel(
         }
     }
 
+    fun openOrAcceptIncomingGroupCallById(callId: String, autoAccept: Boolean) {
+        if (callId.isBlank()) return
+        val cur = _state.value
+        val existingCall = cur.call
+        if (existingCall != null && existingCall.id == callId) {
+            if (autoAccept && cur.phase == GroupCallPhase.INCOMING_RINGING) {
+                joinGroupCall(existingCall)
+            }
+            _state.update { it.copy(isMinimized = false) }
+            return
+        }
+        val match = activeGroupCalls.value.firstOrNull { it.id == callId }
+        if (match != null) {
+            if (autoAccept) {
+                joinGroupCall(match)
+            } else {
+                ignoredIncomingCallIds.remove(match.id)
+                inspectIncomingGroupCalls(listOf(match))
+            }
+        }
+    }
+
     fun addParticipants(inviter: PublicProfile, newProfiles: List<PublicProfile>) {
         val currentCall = _state.value.call ?: return
         val filtered = newProfiles.filter { it.uid.isNotBlank() && it.uid != currentUserId && it.uid !in currentCall.participantUids }
@@ -482,8 +524,8 @@ class GroupCallsViewModel(
         engine.detachLocalRenderer(renderer)
     }
 
-    fun attachRemoteVideoRenderer(remoteUid: String, renderer: SurfaceViewRenderer) {
-        engine.attachRemoteRenderer(remoteUid, renderer)
+    fun attachRemoteVideoRenderer(remoteUid: String, renderer: SurfaceViewRenderer, isPip: Boolean = false) {
+        engine.attachRemoteRenderer(remoteUid, renderer, isPip)
     }
 
     fun detachRemoteVideoRenderer(remoteUid: String, renderer: SurfaceViewRenderer? = null) {
@@ -686,6 +728,8 @@ class GroupCallsViewModel(
         peerSignalsJob?.cancel()
         candidatesJob?.cancel()
         timerJob?.cancel()
+        peerReconnectJobs.values.forEach { it.cancel() }
+        peerReconnectJobs.clear()
         callDocJob = null
         peerSignalsJob = null
         candidatesJob = null

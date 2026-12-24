@@ -14,12 +14,17 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.graphics.createBitmap
 import com.example.MainActivity
 import com.example.R
+import com.example.core.notifications.CallNotificationActionReceiver
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
 import com.example.core.model.NotificationItem
@@ -44,6 +49,10 @@ data class IncomingUserNotificationCandidate(
 object ImaChatNotificationHelper {
     const val EXTRA_OPEN_CHAT_ID = "open_chat_id"
     const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
+    const val EXTRA_OPEN_CALL_ID = "open_call_id"
+    const val EXTRA_OPEN_GROUP_CALL_ID = "open_group_call_id"
+    const val EXTRA_CALL_IS_VIDEO = "call_is_video"
+    const val EXTRA_AUTO_ACCEPT_CALL = "auto_accept_call"
     const val SYNC_NOTIFICATION_ID = 41001
 
     private const val CHANNEL_ID = "imachat_system_announcements"
@@ -58,9 +67,13 @@ object ImaChatNotificationHelper {
     private const val UPDATE_CHANNEL_ID = "imachat_app_updates"
     private const val UPDATE_CHANNEL_NAME = "Uygulama Güncellemeleri"
     private const val UPDATE_CHANNEL_DESC = "İmaChat yeni sürüm ve güncelleme bildirimleri"
-    private const val CALL_CHANNEL_ID = "imachat_voice_calls"
+    private const val LEGACY_CALL_CHANNEL_ID = "imachat_voice_calls"
+    private const val CALL_CHANNEL_ID = "imachat_voice_calls_v2"
     private const val CALL_CHANNEL_NAME = "Sesli Aramalar"
-    private const val CALL_CHANNEL_DESC = "Gelen sesli arama ve cevapsız arama bildirimleri"
+    private const val CALL_CHANNEL_DESC = "Gelen sesli arama bildirimleri ve zil sesi"
+    private const val VIDEO_CALL_CHANNEL_ID = "imachat_video_calls_v2"
+    private const val VIDEO_CALL_CHANNEL_NAME = "Görüntülü Aramalar"
+    private const val VIDEO_CALL_CHANNEL_DESC = "Gelen görüntülü arama bildirimleri ve zil sesi"
     private const val LEGACY_SYNC_CHANNEL_ID = "imachat_background_sync"
     private const val PREFS_NAME = "imachat_system_notif_prefs"
     private const val CHAT_PREFS_NAME = "imachat_chat_notif_prefs"
@@ -136,6 +149,15 @@ object ImaChatNotificationHelper {
                 }
                 manager.createNotificationChannel(updateChannel)
             }
+            val ringtoneUri = runCatching {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            }.getOrNull()
+            val ringAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val callVibratePattern = longArrayOf(0L, 600L, 400L, 600L, 400L)
+
             if (manager.getNotificationChannel(CALL_CHANNEL_ID) == null) {
                 val callChannel = NotificationChannel(
                     CALL_CHANNEL_ID,
@@ -144,9 +166,34 @@ object ImaChatNotificationHelper {
                 ).apply {
                     description = CALL_CHANNEL_DESC
                     enableVibration(true)
+                    vibrationPattern = callVibratePattern
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    if (ringtoneUri != null) {
+                        setSound(ringtoneUri, ringAudioAttrs)
+                    }
+                    setBypassDnd(false)
                 }
                 manager.createNotificationChannel(callChannel)
+            }
+            if (manager.getNotificationChannel(VIDEO_CALL_CHANNEL_ID) == null) {
+                val videoCallChannel = NotificationChannel(
+                    VIDEO_CALL_CHANNEL_ID,
+                    VIDEO_CALL_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = VIDEO_CALL_CHANNEL_DESC
+                    enableVibration(true)
+                    vibrationPattern = callVibratePattern
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    if (ringtoneUri != null) {
+                        setSound(ringtoneUri, ringAudioAttrs)
+                    }
+                    setBypassDnd(false)
+                }
+                manager.createNotificationChannel(videoCallChannel)
+            }
+            if (manager.getNotificationChannel(LEGACY_CALL_CHANNEL_ID) != null) {
+                manager.deleteNotificationChannel(LEGACY_CALL_CHANNEL_ID)
             }
             if (manager.getNotificationChannel(LEGACY_SYNC_CHANNEL_ID) != null) {
                 manager.deleteNotificationChannel(LEGACY_SYNC_CHANNEL_ID)
@@ -226,7 +273,7 @@ object ImaChatNotificationHelper {
             val prefs = context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
             val key = "shown_$callId"
             if (prefs.getBoolean(key, false)) return false
-            prefs.edit().putBoolean(key, true).apply()
+            prefs.edit { putBoolean(key, true) }
         }
 
         val displayTitle = callerName.trim()
@@ -240,27 +287,79 @@ object ImaChatNotificationHelper {
         }
         val notifId = callNotificationId(callId)
 
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val rawCallId = if (isGroup) callId.removePrefix("grp_") else callId
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (isGroup) {
+                putExtra(EXTRA_OPEN_GROUP_CALL_ID, rawCallId)
+            } else {
+                putExtra(EXTRA_OPEN_CALL_ID, rawCallId)
+            }
+            putExtra(EXTRA_CALL_IS_VIDEO, isVideo)
             if (!chatId.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_CHAT_ID, chatId)
-            } else {
-                putExtra(EXTRA_OPEN_NOTIFICATIONS, true)
             }
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
             notifId,
-            intent,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val acceptIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (isGroup) {
+                putExtra(EXTRA_OPEN_GROUP_CALL_ID, rawCallId)
+            } else {
+                putExtra(EXTRA_OPEN_CALL_ID, rawCallId)
+            }
+            putExtra(EXTRA_CALL_IS_VIDEO, isVideo)
+            putExtra(EXTRA_AUTO_ACCEPT_CALL, true)
+            if (!chatId.isNullOrBlank()) {
+                putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            }
+        }
+        val acceptPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId + 101,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(context, CallNotificationActionReceiver::class.java).apply {
+            action = CallNotificationActionReceiver.ACTION_DECLINE_CALL
+            putExtra(CallNotificationActionReceiver.EXTRA_CALL_ID, rawCallId)
+            putExtra(CallNotificationActionReceiver.EXTRA_NOTIFICATION_CALL_ID, callId)
+            putExtra(CallNotificationActionReceiver.EXTRA_IS_GROUP_CALL, isGroup)
+        }
+        val declinePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notifId + 202,
+            declineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val largeIcon = runCatching { buildNotificationLogoBitmap(context) }.getOrNull()
+        val channelId = if (isVideo) VIDEO_CALL_CHANNEL_ID else CALL_CHANNEL_ID
+        val ringtoneUri = if (soundEnabled) {
+            runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }.getOrNull()
+        } else {
+            null
+        }
         var defaults = NotificationCompat.DEFAULT_LIGHTS
-        if (soundEnabled) defaults = defaults or NotificationCompat.DEFAULT_SOUND
-        if (vibrateEnabled) defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
+        if (soundEnabled && ringtoneUri == null) {
+            defaults = defaults or NotificationCompat.DEFAULT_SOUND
+        }
+        if (vibrateEnabled) {
+            defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
+        }
 
-        val builder = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_imachat)
             .setContentTitle(displayTitle)
             .setContentText(body)
@@ -269,16 +368,39 @@ object ImaChatNotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOngoing(true)
+            .setOnlyAlertOnce(false)
             .setDefaults(defaults)
-            .setTimeoutAfter(45_000L)
+            .setTimeoutAfter(60_000L)
             .setContentIntent(pendingIntent)
+            .setFullScreenIntent(pendingIntent, true)
+            .addAction(
+                R.drawable.ic_stat_imachat,
+                "Reddet",
+                declinePendingIntent
+            )
+            .addAction(
+                R.drawable.ic_stat_imachat,
+                if (isVideo) "Görüntülü Cevapla" else "Cevapla",
+                acceptPendingIntent
+            )
 
+        if (ringtoneUri != null) {
+            builder.setSound(ringtoneUri)
+        }
+        if (vibrateEnabled) {
+            builder.setVibrate(longArrayOf(0L, 600L, 400L, 600L, 400L))
+        }
         if (largeIcon != null) {
             builder.setLargeIcon(largeIcon)
         }
 
         return try {
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            val notification = builder.build().apply {
+                if (soundEnabled) {
+                    flags = flags or android.app.Notification.FLAG_INSISTENT
+                }
+            }
+            NotificationManagerCompat.from(context).notify(notifId, notification)
             true
         } catch (_: SecurityException) {
             false
@@ -290,9 +412,9 @@ object ImaChatNotificationHelper {
 
     fun setMentionEveryoneEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_MENTION_EVERYONE_ENABLED, enabled)
-            .apply()
+            .edit {
+                putBoolean(KEY_MENTION_EVERYONE_ENABLED, enabled)
+            }
     }
 
     fun isMentionEveryoneEnabled(context: Context): Boolean {
@@ -304,9 +426,9 @@ object ImaChatNotificationHelper {
         if (uid.isBlank()) return
         val clean = username.trim().removePrefix("@")
         context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString("$KEY_CACHED_USERNAME_PREFIX$uid", clean)
-            .apply()
+            .edit {
+                putString("$KEY_CACHED_USERNAME_PREFIX$uid", clean)
+            }
     }
 
     fun getCachedUsername(context: Context, uid: String): String {
@@ -537,7 +659,7 @@ object ImaChatNotificationHelper {
             prefs.getLong(anchorKey, nowMs - INITIAL_SYNC_GRACE_MS)
         } else {
             val initialAnchor = nowMs - INITIAL_SYNC_GRACE_MS
-            prefs.edit().putLong(anchorKey, initialAnchor).apply()
+            prefs.edit { putLong(anchorKey, initialAnchor) }
             initialAnchor
         }
 
@@ -609,7 +731,7 @@ object ImaChatNotificationHelper {
                 .sortedBy { it.value }
                 .takeLast(MAX_STORED_ENTRIES)
                 .joinToString("\n") { "${it.value}|${it.key}" }
-            prefs.edit().putString(deliveredKey, retained).apply()
+            prefs.edit { putString(deliveredKey, retained) }
         }
     }
 
@@ -685,7 +807,7 @@ object ImaChatNotificationHelper {
             else -> nowMs
         }
 
-        prefs.edit().putLong(KEY_INSTALL_ANCHOR_MS, anchorMs).apply()
+        prefs.edit { putLong(KEY_INSTALL_ANCHOR_MS, anchorMs) }
         return anchorMs
     }
 
@@ -770,11 +892,11 @@ object ImaChatNotificationHelper {
             }
 
             val serialized = retainedEntries.joinToString("\n") { "${it.value}|${it.key}" }
-            prefs.edit()
-                .putString(KEY_DELIVERED_LOG, serialized)
-                .putLong(KEY_EVICTION_CUTOFF_MS, evictionCutoffMs)
-                .remove(KEY_DELIVERED_IDS)
-                .apply()
+            prefs.edit {
+                putString(KEY_DELIVERED_LOG, serialized)
+                putLong(KEY_EVICTION_CUTOFF_MS, evictionCutoffMs)
+                remove(KEY_DELIVERED_IDS)
+            }
         }
     }
 
@@ -845,7 +967,7 @@ object ImaChatNotificationHelper {
         val rawFg = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_owl_fg)
             ?: return BitmapFactory.decodeResource(context.resources, R.drawable.imachat_logo)
         val size = 192
-        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(size, size)
         val canvas = Canvas(output)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(

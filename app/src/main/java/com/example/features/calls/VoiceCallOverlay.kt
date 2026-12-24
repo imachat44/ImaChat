@@ -82,14 +82,24 @@ import org.webrtc.SurfaceViewRenderer
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.VideocamOff
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.core.model.AudioRouteOption
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.Turquoise
+import kotlinx.coroutines.delay
 
 @Composable
 fun ActiveCallMiniBanner(
@@ -182,8 +192,8 @@ fun VoiceCallOverlay(
     onMinimize: () -> Unit,
     onToggleCamera: () -> Unit = {},
     onSwitchCamera: () -> Unit = {},
-    onAttachLocalRenderer: (SurfaceViewRenderer) -> Unit = {},
-    onAttachRemoteRenderer: (SurfaceViewRenderer) -> Unit = {},
+    onAttachLocalRenderer: (SurfaceViewRenderer, Boolean) -> Unit = { _, _ -> },
+    onAttachRemoteRenderer: (SurfaceViewRenderer, Boolean) -> Unit = { _, _ -> },
     onDetachLocalRenderer: (SurfaceViewRenderer) -> Unit = {},
     onDetachRemoteRenderer: (SurfaceViewRenderer) -> Unit = {},
     addParticipantCandidates: List<com.example.core.model.PublicProfile> = emptyList(),
@@ -193,8 +203,24 @@ fun VoiceCallOverlay(
 
     var showAudioRouteSheet by remember { mutableStateOf(false) }
     var showAddParticipantsSheet by remember { mutableStateOf(false) }
+    var isLocalMain by remember(state.call?.id) { mutableStateOf(false) }
+    var showPipControls by remember { mutableStateOf(false) }
+    var pipInteractionTick by remember { mutableIntStateOf(0) }
     val isVideo = state.isVideo
-    val showRemoteVideoFeed = isVideo && state.phase == CallPhase.CONNECTED && state.hasRemoteVideo
+    val canShowLocal = isVideo && state.isCameraOn && state.phase != CallPhase.INCOMING_RINGING && state.phase != CallPhase.ENDED
+    val canShowRemote = isVideo && (state.phase == CallPhase.CONNECTED || state.phase == CallPhase.CONNECTING) && state.hasRemoteVideo
+    val showRemoteInMain = !isLocalMain && canShowRemote
+    val showLocalInMain = isLocalMain && canShowLocal
+    val showMainVideoFeed = showRemoteInMain || showLocalInMain
+    val showRemoteVideoFeed = canShowRemote
+    val showPip = isVideo && state.phase != CallPhase.INCOMING_RINGING && state.phase != CallPhase.ENDED
+
+    LaunchedEffect(showPipControls, pipInteractionTick) {
+        if (showPipControls) {
+            delay(4000L)
+            showPipControls = false
+        }
+    }
 
     val pulseTransition = rememberInfiniteTransition(label = "call_pulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -278,24 +304,35 @@ fun VoiceCallOverlay(
                 )
         ) {
             if (isVideo) {
-                // Remote video (full screen) — keep hidden while inactive so SurfaceView doesn't punch a black hole
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceViewRenderer(ctx).also { renderer ->
-                            renderer.visibility = if (showRemoteVideoFeed) View.VISIBLE else View.INVISIBLE
-                            onAttachRemoteRenderer(renderer)
-                        }
-                    },
-                    update = { renderer ->
-                        renderer.visibility = if (showRemoteVideoFeed) View.VISIBLE else View.INVISIBLE
-                    },
-                    onRelease = { renderer ->
-                        onDetachRemoteRenderer(renderer)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-                // Opaque backdrop whenever remote video isn't actively displaying
-                if (!showRemoteVideoFeed) {
+                // Full-screen main video slot — swaps cleanly between remote and local via key() so Z-order is exact
+                val mainSlotKey = if (isLocalMain) "main_local" else "main_remote"
+                key(mainSlotKey) {
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).also { renderer ->
+                                renderer.visibility = if (showMainVideoFeed) View.VISIBLE else View.INVISIBLE
+                                if (isLocalMain) {
+                                    onAttachLocalRenderer(renderer, false)
+                                } else {
+                                    onAttachRemoteRenderer(renderer, false)
+                                }
+                            }
+                        },
+                        update = { renderer ->
+                            renderer.visibility = if (showMainVideoFeed) View.VISIBLE else View.INVISIBLE
+                        },
+                        onRelease = { renderer ->
+                            if (isLocalMain) {
+                                onDetachLocalRenderer(renderer)
+                            } else {
+                                onDetachRemoteRenderer(renderer)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                // Opaque backdrop whenever main video isn't actively displaying
+                if (!showMainVideoFeed) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -423,41 +460,48 @@ fun VoiceCallOverlay(
                     }
                 }
 
-                // Center Avatar + Caller Identity (hidden when live remote video is active so feed stays unobstructed)
-                if (showRemoteVideoFeed) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.42f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                        modifier = Modifier.padding(bottom = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Center area (avatar/name OR live video spacer) + anchored enlarged PiP preview
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (showMainVideoFeed) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp)
                         ) {
-                            Text(
-                                text = state.peerDisplayName.ifBlank { "@${state.peerUsername}" },
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "• ${formatCallDuration(state.durationSec)}",
-                                color = Turquoise,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isLocalMain) "Sen" else state.peerDisplayName.ifBlank { "@${state.peerUsername}" },
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "• ${formatCallDuration(state.durationSec)}",
+                                    color = Turquoise,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
-                    }
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.size(196.dp)
@@ -523,6 +567,169 @@ fun VoiceCallOverlay(
                                 fontSize = if (state.phase == CallPhase.CONNECTED) 22.sp else 17.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+                    }
+
+                    if (showPip) {
+                        val pipShowsLocal = !isLocalMain
+                        val pipVideoVisible = if (pipShowsLocal) state.isCameraOn else showRemoteVideoFeed
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF0F172A),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.36f)),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = 16.dp)
+                                .size(width = 128.dp, height = 176.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    showPipControls = !showPipControls
+                                    pipInteractionTick++
+                                }
+                                .testTag("local_video_pip")
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                val pipSlotKey = if (pipShowsLocal) "pip_local" else "pip_remote"
+                                key(pipSlotKey) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            SurfaceViewRenderer(ctx).also { renderer ->
+                                                renderer.visibility = if (pipVideoVisible) View.VISIBLE else View.INVISIBLE
+                                                if (pipShowsLocal) {
+                                                    onAttachLocalRenderer(renderer, true)
+                                                } else {
+                                                    onAttachRemoteRenderer(renderer, true)
+                                                }
+                                            }
+                                        },
+                                        update = { renderer ->
+                                            renderer.visibility = if (pipVideoVisible) View.VISIBLE else View.INVISIBLE
+                                        },
+                                        onRelease = { renderer ->
+                                            if (pipShowsLocal) {
+                                                onDetachLocalRenderer(renderer)
+                                            } else {
+                                                onDetachRemoteRenderer(renderer)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
+                                if (!pipVideoVisible) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color(0xFF1E293B)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (pipShowsLocal) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.VideocamOff,
+                                                contentDescription = "Kamera kapalı",
+                                                tint = Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        } else {
+                                            UserAvatar(
+                                                photoUrl = state.peerPhotoUrl,
+                                                displayName = state.peerDisplayName.ifBlank { state.peerUsername },
+                                                size = 54.dp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Subtle bottom name pill
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                            )
+                                        )
+                                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (pipShowsLocal) "Sen" else state.peerDisplayName.ifBlank { "@${state.peerUsername}" },
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Tap-to-reveal inline controls: Flip Camera & Swap Views
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showPipControls,
+                                    enter = fadeIn(),
+                                    exit = fadeOut(),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.56f))
+                                            .clickable {
+                                                showPipControls = false
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    pipInteractionTick++
+                                                    onSwitchCamera()
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("pip_flip_camera_button")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Cameraswitch,
+                                                        contentDescription = "Kamerayı çevir",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = {
+                                                    isLocalMain = !isLocalMain
+                                                    showPipControls = false
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("pip_swap_view_button")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SwapHoriz,
+                                                        contentDescription = "Ekranı değiştir",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -644,63 +851,15 @@ fun VoiceCallOverlay(
                     }
                 }
             }
-
-            // Local video PiP anchored at bottom-right above call controls
-            if (isVideo && state.phase != CallPhase.INCOMING_RINGING && state.phase != CallPhase.ENDED) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF0F172A),
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.32f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .windowInsetsPadding(
-                            WindowInsets.navigationBars
-                                .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                        )
-                        .padding(end = 16.dp, bottom = 248.dp)
-                        .size(width = 104.dp, height = 148.dp)
-                        .testTag("local_video_pip")
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        AndroidView(
-                            factory = { ctx ->
-                                SurfaceViewRenderer(ctx).also { renderer ->
-                                    renderer.visibility = if (state.isCameraOn) View.VISIBLE else View.INVISIBLE
-                                    onAttachLocalRenderer(renderer)
-                                }
-                            },
-                            update = { renderer ->
-                                renderer.visibility = if (state.isCameraOn) View.VISIBLE else View.INVISIBLE
-                            },
-                            onRelease = { renderer ->
-                                onDetachLocalRenderer(renderer)
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (!state.isCameraOn) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0xFF1E293B)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.VideocamOff,
-                                    contentDescription = "Kamera kapalı",
-                                    tint = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
     if (showAudioRouteSheet) {
-        ModalBottomSheet(onDismissRequest = { showAudioRouteSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showAudioRouteSheet = false },
+            properties = nonDismissingModalSheetProperties()
+        ) {
+            ModalSheetImeBackHandler(onDismiss = { showAudioRouteSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -815,7 +974,10 @@ private fun CallActionCircle(
             text = label,
             color = Color.White.copy(alpha = 0.9f),
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

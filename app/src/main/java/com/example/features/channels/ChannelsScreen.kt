@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
@@ -54,15 +55,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,20 +87,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.Channel
 import com.example.core.model.ChannelSenderMode
+import com.example.core.model.ChatRoom
+import com.example.core.model.ProfilePost
+import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
 import com.example.core.model.isModerationRestricted
 import com.example.core.model.isOfficialImaChatChannel
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
+import com.example.features.profile.PostComposerSheet
+import com.example.features.profile.ProfileViewModel
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -111,7 +120,18 @@ import kotlinx.coroutines.withContext
 fun ChannelsScreen(
     channelViewModel: ChannelViewModel,
     isOfficialImaChat: Boolean = false,
-    onOpenChannel: (String) -> Unit
+    onOpenChannel: (String) -> Unit,
+    profileViewModel: ProfileViewModel? = null,
+    autoPlayPostVideos: Boolean = true,
+    availableChats: List<ChatRoom> = emptyList(),
+    directoryProfiles: List<PublicProfile> = emptyList(),
+    selectedSectionTabOverride: Int? = null,
+    onSelectSectionTab: ((Int) -> Unit)? = null,
+    onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
+    onInspectUserProfile: (String) -> Unit = {},
+    onModeratePost: ((ProfilePost) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val uid = channelViewModel.currentUserId
@@ -123,8 +143,15 @@ fun ChannelsScreen(
         subscriptions.map { it.channelId }.toSet()
     }
 
+    var localSelectedSectionTab by rememberSaveable { mutableIntStateOf(0) }
+    val selectedSectionTab = selectedSectionTabOverride ?: localSelectedSectionTab
+    val setSelectedSectionTab: (Int) -> Unit = { newTab ->
+        localSelectedSectionTab = newTab
+        onSelectSectionTab?.invoke(newTab)
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
+    var showPostComposer by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteChannel by remember { mutableStateOf<Channel?>(null) }
 
     val listState = rememberLazyListState()
@@ -173,13 +200,15 @@ fun ChannelsScreen(
                     }
                 },
                 actions = {
-                    TonalActionIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = strings.createChannel,
-                        onClick = { showCreateSheet = true },
-                        modifier = Modifier.testTag("create_channel_top_button")
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    if (selectedSectionTab == 0) {
+                        TonalActionIconButton(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = strings.createChannel,
+                            onClick = { showCreateSheet = true },
+                            modifier = Modifier.testTag("create_channel_top_button")
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -187,14 +216,26 @@ fun ChannelsScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateSheet = true },
-                containerColor = PrimaryBlue,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.testTag("create_channel_fab")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = strings.createChannel)
+            if (selectedSectionTab == 0) {
+                FloatingActionButton(
+                    onClick = { showCreateSheet = true },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("create_channel_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = strings.createChannel)
+                }
+            } else if (selectedSectionTab == 1 && profileViewModel != null) {
+                FloatingActionButton(
+                    onClick = { showPostComposer = true },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("create_post_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Gönderi ekle")
+                }
             }
         }
     ) { padding ->
@@ -203,10 +244,64 @@ fun ChannelsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedSectionTab,
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = PrimaryBlue,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("channels_section_tabs")
+            ) {
+                Tab(
+                    selected = selectedSectionTab == 0,
+                    onClick = { setSelectedSectionTab(0) },
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Kanallar",
+                                fontWeight = if (selectedSectionTab == 0) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("channels_tab_channels")
+                )
+                Tab(
+                    selected = selectedSectionTab == 1,
+                    onClick = { setSelectedSectionTab(1) },
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DynamicFeed,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Gönderiler",
+                                fontWeight = if (selectedSectionTab == 1) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("channels_tab_posts")
+                )
+            }
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text(strings.search) },
+                placeholder = {
+                    Text(if (selectedSectionTab == 1) "Gönderi veya kullanıcı ara..." else strings.search)
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
@@ -222,7 +317,22 @@ fun ChannelsScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             )
 
-            when (val state = myChannelsState) {
+            if (selectedSectionTab == 1 && profileViewModel != null) {
+                PublicPostsFeedTab(
+                    profileViewModel = profileViewModel,
+                    searchQuery = searchQuery,
+                    autoPlayVideos = autoPlayPostVideos,
+                    availableChats = availableChats,
+                    directoryProfiles = directoryProfiles,
+                    onSharePostToChat = onSharePostToChat,
+                    onSharePostToUser = onSharePostToUser,
+                    onAddPostToStory = onAddPostToStory,
+                    onInspectUserProfile = onInspectUserProfile,
+                    isOfficialImaChat = isOfficialImaChat,
+                    onModeratePost = onModeratePost,
+                    modifier = Modifier.weight(1f)
+                )
+            } else when (val state = myChannelsState) {
                 is UiState.Loading -> {
                     SkeletonListPlaceholder(count = 5)
                 }
@@ -396,6 +506,31 @@ fun ChannelsScreen(
                 ) { createdId ->
                     showCreateSheet = false
                     onOpenChannel(createdId)
+                }
+            }
+        )
+    }
+
+    if (showPostComposer && profileViewModel != null) {
+        PostComposerSheet(
+            initialImages = emptyList(),
+            editingPost = null,
+            candidateProfiles = directoryProfiles.filter {
+                it.uid != profileViewModel.currentUserId && !it.accountFrozen
+            },
+            onDismiss = { showPostComposer = false },
+            onSave = { title, description, images, hideLikes, hideComments, hideShares, allowComments, allowShare ->
+                profileViewModel.createPost(
+                    title = title,
+                    description = description,
+                    imageUrls = images,
+                    hideLikeCount = hideLikes,
+                    hideCommentCount = hideComments,
+                    hideShareCount = hideShares,
+                    allowComments = allowComments,
+                    allowShare = allowShare
+                ) {
+                    showPostComposer = false
                 }
             }
         )
@@ -722,9 +857,9 @@ fun CreateChannelSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

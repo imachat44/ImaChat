@@ -1,10 +1,12 @@
 package com.example.features.auth
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.annotation.Keep
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -264,7 +266,7 @@ class MultiAccountManager(context: Context) {
     @Synchronized
     fun clearCredential(uid: String) {
         if (uid.isBlank()) return
-        prefs.edit().remove(credKey(uid)).apply()
+        prefs.edit { remove(credKey(uid)) }
         val current = MultiAccountCodec.decodeAccounts(prefs.getString(KEY_ACCOUNTS, null)).toMutableList()
         val idx = current.indexOfFirst { it.uid == uid }
         if (idx >= 0) {
@@ -285,10 +287,10 @@ class MultiAccountManager(context: Context) {
         if (uid.isBlank()) return
         val current = MultiAccountCodec.decodeAccounts(prefs.getString(KEY_ACCOUNTS, null))
             .filterNot { it.uid == uid }
-        prefs.edit()
-            .remove(credKey(uid))
-            .putString(KEY_ACCOUNTS, MultiAccountCodec.encodeAccounts(current))
-            .apply()
+        prefs.edit {
+            remove(credKey(uid))
+            putString(KEY_ACCOUNTS, MultiAccountCodec.encodeAccounts(current))
+        }
         sharedAccountsFlow.value = MultiAccountCodec.decodeAccounts(MultiAccountCodec.encodeAccounts(current))
     }
 
@@ -306,10 +308,11 @@ class MultiAccountManager(context: Context) {
 
     private fun persistList(list: List<SavedAccountEntry>) {
         val sorted = MultiAccountCodec.decodeAccounts(MultiAccountCodec.encodeAccounts(list))
-        prefs.edit().putString(KEY_ACCOUNTS, MultiAccountCodec.encodeAccounts(sorted)).apply()
+        prefs.edit { putString(KEY_ACCOUNTS, MultiAccountCodec.encodeAccounts(sorted)) }
         sharedAccountsFlow.value = sorted
     }
 
+    @SuppressLint("UseKtx")
     private fun saveCredentialInternal(uid: String, password: String): Boolean {
         val encrypted = encryptSecret(password) ?: return false
         return prefs.edit().putString(credKey(uid), encrypted).commit()

@@ -1,6 +1,7 @@
 package com.example.features.chat
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
@@ -14,9 +15,15 @@ import com.example.core.model.StatusStory
 import com.example.core.model.UiState
 import com.example.core.model.safeEnum
 import com.example.core.util.LocationHelper
+import com.example.core.util.MediaAlbumMeta
+import com.example.core.util.MediaUtils
+import com.example.core.util.PendingAlbumPhoto
+import com.example.core.util.PendingPhotoAlbumUpload
+import com.example.core.util.PendingPhotoUploadStatus
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 
 fun resolveForwardedFromLabel(original: ChatMessage): String =
@@ -60,6 +69,9 @@ class ChatViewModel(
 
     private val _activeMessages = MutableStateFlow<UiState<List<ChatMessage>>>(UiState.Loading)
     val activeMessages: StateFlow<UiState<List<ChatMessage>>> = _activeMessages.asStateFlow()
+
+    private val _pendingAlbumUploads = MutableStateFlow<List<PendingPhotoAlbumUpload>>(emptyList())
+    val pendingAlbumUploads: StateFlow<List<PendingPhotoAlbumUpload>> = _pendingAlbumUploads.asStateFlow()
 
     private val _activeChatRoom = MutableStateFlow<ChatRoom?>(null)
     val activeChatRoom: StateFlow<ChatRoom?> = _activeChatRoom.asStateFlow()
@@ -242,6 +254,171 @@ class ChatViewModel(
                 mediaDurationSec = durationSec
             )
             result.onFailure { _actionFeedback.value = "Medya gönderilemedi." }
+        }
+    }
+
+    fun sendPhotoAlbum(
+        chatRoom: ChatRoom,
+        sender: PublicProfile,
+        uris: List<Uri>,
+        caption: String,
+        context: Context,
+        replyTo: ChatMessage? = null
+    ) {
+        val cleanUris = uris.take(MediaAlbumMeta.MAX_ALBUM_PHOTOS)
+        if (cleanUris.isEmpty()) return
+        val appContext = context.applicationContext
+        val albumId = MediaAlbumMeta.newAlbumId()
+        val initial = PendingPhotoAlbumUpload(
+            albumId = albumId,
+            targetId = chatRoom.id,
+            caption = caption.trim(),
+            photos = cleanUris.mapIndexed { idx, uri ->
+                PendingAlbumPhoto(localUri = uri, index = idx)
+            }
+        )
+        _pendingAlbumUploads.update { it + initial }
+        viewModelScope.launch {
+            executeAlbumUpload(albumId, chatRoom, sender, appContext, replyTo)
+        }
+    }
+
+    fun retryFailedAlbumUpload(
+        albumId: String,
+        chatRoom: ChatRoom,
+        sender: PublicProfile,
+        context: Context
+    ) {
+        val existing = _pendingAlbumUploads.value.firstOrNull { it.albumId == albumId } ?: return
+        if (existing.isUploading) return
+        val appContext = context.applicationContext
+        _pendingAlbumUploads.update { list ->
+            list.map { up ->
+                if (up.albumId != albumId) up
+                else up.copy(
+                    isRetrying = true,
+                    photos = up.photos.map { p ->
+                        if (p.status == PendingPhotoUploadStatus.FAILED) {
+                            p.copy(status = PendingPhotoUploadStatus.PENDING, errorMessage = null)
+                        } else p
+                    }
+                )
+            }
+        }
+        viewModelScope.launch {
+            executeAlbumUpload(albumId, chatRoom, sender, appContext, null)
+        }
+    }
+
+    fun dismissPendingAlbumUpload(albumId: String) {
+        _pendingAlbumUploads.update { list -> list.filterNot { it.albumId == albumId } }
+    }
+
+    fun deleteAlbumPhoto(
+        chatId: String,
+        targetMessage: ChatMessage,
+        albumMessages: List<ChatMessage>
+    ) {
+        viewModelScope.launch {
+            chatRepository.deleteAlbumPhoto(chatId, targetMessage, albumMessages)
+                .onSuccess { _actionFeedback.value = "Fotoğraf silindi." }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, it.message ?: "Fotoğraf silinemedi.") }
+        }
+    }
+
+    private suspend fun executeAlbumUpload(
+        albumId: String,
+        chatRoom: ChatRoom,
+        sender: PublicProfile,
+        appContext: Context,
+        replyTo: ChatMessage?
+    ) {
+        val snapshot = _pendingAlbumUploads.value.firstOrNull { it.albumId == albumId } ?: return
+        val total = snapshot.totalCount
+        val previewLabel = MediaAlbumMeta.albumPreviewLabel(total)
+
+        for (photo in snapshot.photos) {
+            if (photo.status == PendingPhotoUploadStatus.UPLOADED) continue
+            updateAlbumPhoto(albumId, photo.index) {
+                it.copy(status = PendingPhotoUploadStatus.UPLOADING, errorMessage = null)
+            }
+
+            val compressed = if (photo.cachedDataUrl != null) {
+                Triple(photo.cachedDataUrl, photo.width, photo.height)
+            } else {
+                withContext(Dispatchers.IO) {
+                    MediaUtils.compressImageUriWithDimensions(appContext, photo.localUri, maxDimension = 1080)
+                }
+            }
+
+            if (compressed == null) {
+                updateAlbumPhoto(albumId, photo.index) {
+                    it.copy(status = PendingPhotoUploadStatus.FAILED, errorMessage = "Fotoğraf işlenemedi.")
+                }
+                continue
+            }
+
+            val (dataUrl, w, h) = compressed
+            val mediaName = MediaAlbumMeta.encode(albumId, photo.index, w, h)
+            val photoCaption = if (photo.index == 0) snapshot.caption else ""
+
+            val result = chatRepository.sendMessage(
+                chatRoom = chatRoom,
+                senderProfile = sender,
+                text = photoCaption,
+                messageType = MessageType.IMAGE,
+                mediaUrl = dataUrl,
+                mediaName = mediaName,
+                replyTo = if (photo.index == 0) replyTo else null,
+                customPreview = previewLabel
+            )
+
+            if (result.isSuccess) {
+                updateAlbumPhoto(albumId, photo.index) {
+                    it.copy(
+                        status = PendingPhotoUploadStatus.UPLOADED,
+                        cachedDataUrl = dataUrl,
+                        width = w,
+                        height = h,
+                        errorMessage = null
+                    )
+                }
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Yüklenemedi."
+                updateAlbumPhoto(albumId, photo.index) {
+                    it.copy(
+                        status = PendingPhotoUploadStatus.FAILED,
+                        cachedDataUrl = dataUrl,
+                        width = w,
+                        height = h,
+                        errorMessage = err
+                    )
+                }
+            }
+        }
+
+        val finished = _pendingAlbumUploads.value.firstOrNull { it.albumId == albumId }
+        if (finished != null && finished.isComplete) {
+            _pendingAlbumUploads.update { list -> list.filterNot { it.albumId == albumId } }
+        } else if (finished != null && finished.failedCount > 0) {
+            _actionFeedback.value = "${finished.failedCount}/${finished.totalCount} fotoğraf yüklenemedi."
+        }
+    }
+
+    private fun updateAlbumPhoto(
+        albumId: String,
+        index: Int,
+        transform: (PendingAlbumPhoto) -> PendingAlbumPhoto
+    ) {
+        _pendingAlbumUploads.update { list ->
+            list.map { up ->
+                if (up.albumId != albumId) up
+                else up.copy(
+                    photos = up.photos.map { p ->
+                        if (p.index == index) transform(p) else p
+                    }
+                )
+            }
         }
     }
 
@@ -956,6 +1133,34 @@ class ChatViewModel(
                     }
                 }
                 .onFailure { _actionFeedback.value = it.message ?: "Grup arama ayarı güncellenemedi." }
+        }
+    }
+
+    fun setOnlyAdminsCanPin(chatRoom: ChatRoom, onlyAdmins: Boolean) {
+        viewModelScope.launch {
+            chatRepository.setOnlyAdminsCanPin(chatRoom, onlyAdmins)
+                .onSuccess {
+                    _actionFeedback.value = if (onlyAdmins) {
+                        "Yalnızca yöneticiler mesaj sabitleyebilir."
+                    } else {
+                        "Herkes mesaj sabitleyebilir."
+                    }
+                }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Sabitleme ayarı güncellenemedi.") }
+        }
+    }
+
+    fun togglePinMessage(chatRoom: ChatRoom, message: ChatMessage, allMessages: List<ChatMessage>) {
+        viewModelScope.launch {
+            chatRepository.togglePinMessage(chatRoom, message, allMessages)
+                .onSuccess { pinned ->
+                    _actionFeedback.value = if (pinned) {
+                        "Mesaj sabitlendi."
+                    } else {
+                        "Mesaj sabitlemesi kaldırıldı."
+                    }
+                }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Mesaj sabitlenemedi.") }
         }
     }
 

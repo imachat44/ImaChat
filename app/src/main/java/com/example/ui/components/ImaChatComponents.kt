@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -141,6 +145,7 @@ fun ImaChatHeaderLogo(
     ) {
         com.example.core.util.SpecialDayResolver.todayHeaderBadge()
     }
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ringColors = if (celebrationBadge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
         listOf(
             com.example.ui.theme.SnowIcePrimaryLight,
@@ -148,8 +153,85 @@ fun ImaChatHeaderLogo(
             com.example.ui.theme.SnowFrostCyanLight
         )
     } else {
-        listOf(Turquoise, PrimaryBlue, PurpleAccent)
+        listOf(
+            Color(0xFF00E5FF),
+            PrimaryBlue,
+            Color(0xFFA855F7),
+            Color(0xFFEC4899)
+        )
     }
+
+    val shimmerTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "imachat_logo_shimmer")
+    val shimmerOffset by shimmerTransition.animateFloat(
+        initialValue = -160f,
+        targetValue = 520f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 3200,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "imachat_shimmer_x"
+    )
+    val sparklePulse by shimmerTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1.0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 1500,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "imachat_sparkle_pulse"
+    )
+
+    val gradientColors = if (celebrationBadge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
+        if (isDarkTheme) {
+            listOf(
+                Color(0xFF7DD3FC),
+                Color(0xFFFFFFFF),
+                Color(0xFFFDE68A),
+                Color(0xFF67E8F9),
+                Color(0xFF7DD3FC)
+            )
+        } else {
+            listOf(
+                Color(0xFF0284C7),
+                Color(0xFF2563EB),
+                Color(0xFFD97706),
+                Color(0xFF0891B2),
+                Color(0xFF0284C7)
+            )
+        }
+    } else if (isDarkTheme) {
+        listOf(
+            Color(0xFF38BDF8),
+            Color(0xFF2DD4BF),
+            Color(0xFFFFFFFF),
+            Color(0xFFA78BFA),
+            Color(0xFFF472B6),
+            Color(0xFF38BDF8)
+        )
+    } else {
+        listOf(
+            Color(0xFF0077FF),
+            Color(0xFF00C2D1),
+            Color(0xFFE0F2FE),
+            Color(0xFF7C3AED),
+            Color(0xFFDB2777),
+            Color(0xFF0077FF)
+        )
+    }
+
+    val shimmeringTitleBrush = Brush.linearGradient(
+        colors = gradientColors,
+        start = androidx.compose.ui.geometry.Offset(shimmerOffset - 180f, 0f),
+        end = androidx.compose.ui.geometry.Offset(shimmerOffset + 240f, 90f),
+        tileMode = androidx.compose.ui.graphics.TileMode.Mirror
+    )
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
@@ -159,7 +241,7 @@ fun ImaChatHeaderLogo(
                 .size(34.dp)
                 .clip(CircleShape)
                 .border(
-                    width = if (celebrationBadge != null) 2.dp else 1.5.dp,
+                    width = if (celebrationBadge != null) 2.dp else 1.75.dp,
                     brush = Brush.linearGradient(ringColors),
                     shape = CircleShape
                 )
@@ -181,25 +263,52 @@ fun ImaChatHeaderLogo(
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "İmaChat",
-            style = MaterialTheme.typography.headlineSmall.merge(
-                TextStyle(
-                    brush = Brush.linearGradient(
-                        if (celebrationBadge != null) {
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary,
-                                MaterialTheme.colorScheme.tertiary
-                            )
-                        } else {
-                            listOf(PrimaryBlue, Turquoise, PurpleAccent)
-                        }
+        Box(contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = "İmaChat",
+                style = MaterialTheme.typography.headlineSmall.merge(
+                    TextStyle(
+                        brush = shimmeringTitleBrush,
+                        letterSpacing = (-0.4).sp,
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = (if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF6366F1))
+                                .copy(alpha = if (isDarkTheme) 0.42f else 0.18f),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 2f),
+                            blurRadius = 10f
+                        )
                     )
-                )
-            ),
-            fontWeight = FontWeight.ExtraBold
-        )
+                ),
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .size(13.dp)
+                .offset(y = (-7).dp)
+        ) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = (size.minDimension / 2f) * (0.78f + 0.22f * sparklePulse)
+            val inner = r * 0.24f
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(cx, cy - r)
+                quadraticTo(cx + inner, cy - inner, cx + r, cy)
+                quadraticTo(cx + inner, cy + inner, cx, cy + r)
+                quadraticTo(cx - inner, cy + inner, cx - r, cy)
+                quadraticTo(cx - inner, cy - inner, cx, cy - r)
+                close()
+            }
+            drawPath(
+                path = path,
+                color = if (celebrationBadge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
+                    Color(0xFFFBBF24).copy(alpha = 0.72f + 0.28f * sparklePulse)
+                } else {
+                    (if (isDarkTheme) Color(0xFF67E8F9) else Color(0xFF8B5CF6))
+                        .copy(alpha = 0.70f + 0.30f * sparklePulse)
+                }
+            )
+        }
         if (celebrationBadge != null) {
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
@@ -505,7 +614,11 @@ fun LanguagePickerSheet(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -524,7 +637,7 @@ fun LanguagePickerSheet(
             }
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
-                modifier = Modifier.height(360.dp),
+                modifier = Modifier.heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(AppLanguage.entries) { lang ->

@@ -40,7 +40,9 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RendererCommon
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -80,10 +82,14 @@ class GroupWebRtcAudioEngine(
     private var localRenderer: SurfaceViewRenderer? = null
 
     private val peerConnections = ConcurrentHashMap<String, PeerConnection>()
+    private val videoSenders = ConcurrentHashMap<String, RtpSender>()
     private val remoteDescSet = ConcurrentHashMap<String, Boolean>()
     private val pendingCandidates = ConcurrentHashMap<String, MutableList<IceCandidate>>()
     private val remoteVideoTracks = ConcurrentHashMap<String, VideoTrack>()
     private val remoteRenderers = ConcurrentHashMap<String, SurfaceViewRenderer>()
+    private val attachedRemoteTracks = ConcurrentHashMap<String, VideoTrack>()
+    private var attachedLocalTrack: VideoTrack? = null
+    private var cameraFreezeRecoveryScheduled: Boolean = false
     private val initializedRenderers: MutableSet<SurfaceViewRenderer> =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
     private val eglLock = Any()
@@ -106,7 +112,8 @@ class GroupWebRtcAudioEngine(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer()
+        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
     )
 
     companion object {
@@ -222,11 +229,23 @@ class GroupWebRtcAudioEngine(
                 Log.w(TAG, "Group camera disconnected")
             }
 
+            override fun onCameraOpening(cameraName: String?) {}
             override fun onCameraFreezed(errorDescription: String?) {
                 Log.w(TAG, "Group camera frozen: $errorDescription")
+                if (isReleasing || !isCameraEnabled || cameraFreezeRecoveryScheduled) return
+                cameraFreezeRecoveryScheduled = true
+                mainHandler.postDelayed({
+                    cameraFreezeRecoveryScheduled = false
+                    if (isReleasing || !isCameraEnabled) return@postDelayed
+                    val capturer = videoCapturer ?: return@postDelayed
+                    runCatching {
+                        capturer.stopCapture()
+                        capturer.startCapture(480, 360, 20)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Group camera freeze recovery failed: ${err.message}")
+                    }
+                }, 800L)
             }
-
-            override fun onCameraOpening(cameraName: String?) {}
             override fun onFirstFrameAvailable() {}
             override fun onCameraClosed() {}
         }
@@ -277,7 +296,11 @@ class GroupWebRtcAudioEngine(
             val builder = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(adm)
             if (effectiveVideo) {
-                val enc = runCatching { DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, false) }.getOrNull()
+                val enc = runCatching {
+                    DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, true)
+                }.recoverCatching {
+                    DefaultVideoEncoderFactory(activeEgl.eglBaseContext, true, false)
+                }.getOrNull()
                 val dec = runCatching { DefaultVideoDecoderFactory(activeEgl.eglBaseContext) }.getOrNull()
                 if (enc != null && dec != null) {
                     builder.setVideoEncoderFactory(enc)
@@ -340,7 +363,7 @@ class GroupWebRtcAudioEngine(
         val best = formats.minByOrNull { fmt ->
             kotlin.math.abs(fmt.width - targetW) + kotlin.math.abs(fmt.height - targetH)
         } ?: return Triple(targetW, targetH, 24)
-        val maxFps = (best.framerate.max / 1000).coerceIn(15, 30)
+        val maxFps = (best.framerate.max / 1000).coerceIn(15, 20)
         return Triple(best.width, best.height, maxFps)
     }
 
@@ -359,9 +382,10 @@ class GroupWebRtcAudioEngine(
     private fun startLocalVideoCapture(createdFactory: PeerConnectionFactory) {
         val egl = getOrCreateEglBase() ?: throw IllegalStateException("EGL context oluşturulamadı.")
         val attempts = listOf(
-            Triple(true, 640, 480),
             Triple(true, 480, 360),
-            Triple(false, 640, 480),
+            Triple(true, 320, 240),
+            Triple(true, 640, 480),
+            Triple(false, 480, 360),
             Triple(false, 320, 240)
         )
         var lastError: Throwable? = null
@@ -409,24 +433,30 @@ class GroupWebRtcAudioEngine(
         mainHandler.post {
             if (isReleasing || localVideoTrack !== vTrack) return@post
             val renderer = localRenderer
-            if (renderer != null && renderer in initializedRenderers) {
-                runCatching { vTrack.removeSink(renderer) }
+            if (renderer != null && renderer in initializedRenderers && attachedLocalTrack !== vTrack) {
+                runCatching { attachedLocalTrack?.removeSink(renderer) }
                 runCatching { vTrack.addSink(renderer) }
+                attachedLocalTrack = vTrack
             }
         }
     }
 
-    private fun applyRoundedCorners(view: View, cornerRadiusDp: Float) {
+    private fun applyRoundedCorners(view: View, cornerRadiusDp: Float, enabled: Boolean) {
         runCatching {
-            val radiusPx = cornerRadiusDp * view.resources.displayMetrics.density
-            view.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(target: View, outline: Outline) {
-                    if (target.width > 0 && target.height > 0) {
-                        outline.setRoundRect(0, 0, target.width, target.height, radiusPx)
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val radiusPx = cornerRadiusDp * view.resources.displayMetrics.density
+                view.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(target: View, outline: Outline) {
+                        if (target.width > 0 && target.height > 0) {
+                            outline.setRoundRect(0, 0, target.width, target.height, radiusPx)
+                        }
                     }
                 }
+                view.clipToOutline = true
+            } else {
+                view.clipToOutline = false
+                view.outlineProvider = ViewOutlineProvider.BACKGROUND
             }
-            view.clipToOutline = true
         }
     }
 
@@ -437,12 +467,13 @@ class GroupWebRtcAudioEngine(
         mainHandler.post {
             if (isReleasing || remoteVideoTracks[remoteUid] !== videoTrack) return@post
             val renderer = remoteRenderers[remoteUid]
-            if (renderer != null && renderer in initializedRenderers) {
-                runCatching { videoTrack.removeSink(renderer) }
+            if (renderer != null && renderer in initializedRenderers && attachedRemoteTracks[remoteUid] !== videoTrack) {
+                runCatching { attachedRemoteTracks[remoteUid]?.removeSink(renderer) }
                 runCatching { videoTrack.addSink(renderer) }
+                attachedRemoteTracks[remoteUid] = videoTrack
             }
+            onRemoteVideoTrackChanged(remoteUid, true)
         }
-        onRemoteVideoTrackChanged(remoteUid, true)
     }
 
     private fun attachRemoteTrackIfPresent(remoteUid: String, pc: PeerConnection) {
@@ -460,17 +491,23 @@ class GroupWebRtcAudioEngine(
 
     fun attachLocalRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = false) {
         if (localRenderer === renderer && renderer in initializedRenderers) {
-            if (!isReleasing) {
-                localVideoTrack?.let { track ->
-                    runCatching { track.removeSink(renderer) }
-                    runCatching { track.addSink(renderer) }
-                }
+            runCatching { renderer.setMirror(isCameraFront) }
+            applyRoundedCorners(renderer, 18f, isPip)
+            val track = localVideoTrack
+            if (track != null && !isReleasing && attachedLocalTrack !== track) {
+                runCatching { attachedLocalTrack?.removeSink(renderer) }
+                runCatching { track.addSink(renderer) }
+                attachedLocalTrack = track
             }
             return
         }
         if (!isReleasing) {
-            localRenderer?.let { runCatching { localVideoTrack?.removeSink(it) } }
+            localRenderer?.let {
+                runCatching { localVideoTrack?.removeSink(it) }
+                runCatching { attachedLocalTrack?.removeSink(it) }
+            }
         }
+        attachedLocalTrack = null
         localRenderer = renderer
         try {
             val egl = getOrCreateEglBase() ?: return
@@ -482,13 +519,11 @@ class GroupWebRtcAudioEngine(
             runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
             runCatching { renderer.setMirror(isCameraFront) }
             runCatching { renderer.setEnableHardwareScaler(true) }
-            if (isPip) {
-                applyRoundedCorners(renderer, 16f)
-            }
+            applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
                 localVideoTrack?.let { track ->
-                    runCatching { track.removeSink(renderer) }
                     runCatching { track.addSink(renderer) }
+                    attachedLocalTrack = track
                 }
             }
         } catch (e: Throwable) {
@@ -510,40 +545,48 @@ class GroupWebRtcAudioEngine(
         val target = renderer ?: localRenderer ?: return
         if (!isReleasing) {
             runCatching { localVideoTrack?.removeSink(target) }
+            runCatching { attachedLocalTrack?.removeSink(target) }
         }
         safeReleaseRenderer(target)
-        if (localRenderer === target) localRenderer = null
+        if (localRenderer === target) {
+            localRenderer = null
+            attachedLocalTrack = null
+        }
     }
 
-    fun attachRemoteRenderer(remoteUid: String, renderer: SurfaceViewRenderer) {
+    fun attachRemoteRenderer(remoteUid: String, renderer: SurfaceViewRenderer, isPip: Boolean = false) {
         val existing = remoteRenderers[remoteUid]
         if (existing === renderer && renderer in initializedRenderers) {
-            if (!isReleasing) {
-                remoteVideoTracks[remoteUid]?.let { track ->
-                    runCatching { track.removeSink(renderer) }
-                    runCatching { track.addSink(renderer) }
-                }
+            applyRoundedCorners(renderer, 18f, isPip)
+            val track = remoteVideoTracks[remoteUid]
+            if (track != null && !isReleasing && attachedRemoteTracks[remoteUid] !== track) {
+                runCatching { attachedRemoteTracks[remoteUid]?.removeSink(renderer) }
+                runCatching { track.addSink(renderer) }
+                attachedRemoteTracks[remoteUid] = track
             }
             return
         }
         if (existing != null && !isReleasing) {
             runCatching { remoteVideoTracks[remoteUid]?.removeSink(existing) }
+            runCatching { attachedRemoteTracks[remoteUid]?.removeSink(existing) }
         }
+        attachedRemoteTracks.remove(remoteUid)
         remoteRenderers[remoteUid] = renderer
         try {
             val egl = getOrCreateEglBase() ?: return
             if (renderer !in initializedRenderers) {
-                runCatching { renderer.setZOrderMediaOverlay(false) }
+                runCatching { renderer.setZOrderMediaOverlay(isPip) }
                 renderer.init(egl.eglBaseContext, null)
                 initializedRenderers.add(renderer)
             }
             runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
             runCatching { renderer.setMirror(false) }
             runCatching { renderer.setEnableHardwareScaler(true) }
+            applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
                 remoteVideoTracks[remoteUid]?.let { track ->
-                    runCatching { track.removeSink(renderer) }
                     runCatching { track.addSink(renderer) }
+                    attachedRemoteTracks[remoteUid] = track
                 }
             }
         } catch (e: Throwable) {
@@ -555,10 +598,12 @@ class GroupWebRtcAudioEngine(
         val target = renderer ?: remoteRenderers[remoteUid] ?: return
         if (!isReleasing) {
             runCatching { remoteVideoTracks[remoteUid]?.removeSink(target) }
+            runCatching { attachedRemoteTracks[remoteUid]?.removeSink(target) }
         }
         safeReleaseRenderer(target)
         if (remoteRenderers[remoteUid] === target) {
             remoteRenderers.remove(remoteUid)
+            attachedRemoteTracks.remove(remoteUid)
         }
     }
 
@@ -595,6 +640,10 @@ class GroupWebRtcAudioEngine(
         val f = factory ?: return null
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
+            iceCandidatePoolSize = 4
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
         val pc = f.createPeerConnection(
@@ -627,10 +676,49 @@ class GroupWebRtcAudioEngine(
 
         localAudioTrack?.let { pc.addTrack(it, listOf("IMACHAT_GRP_STREAM_0")) }
         if (isVideoEnabled) {
-            localVideoTrack?.let { pc.addTrack(it, listOf("IMACHAT_GRP_STREAM_0")) }
+            val lv = localVideoTrack
+            if (lv != null) {
+                val sender = pc.addTrack(lv, listOf("IMACHAT_GRP_STREAM_0"))
+                if (sender != null) {
+                    videoSenders[remoteUid] = sender
+                    setPeerVideoConstrained(remoteUid, false)
+                }
+            } else {
+                runCatching {
+                    pc.addTransceiver(
+                        org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                        org.webrtc.RtpTransceiver.RtpTransceiverInit(
+                            org.webrtc.RtpTransceiver.RtpTransceiverDirection.RECV_ONLY
+                        )
+                    )
+                }
+            }
         }
         peerConnections[remoteUid] = pc
         return pc
+    }
+
+    fun setPeerVideoConstrained(remoteUid: String, constrained: Boolean) {
+        val sender = videoSenders[remoteUid] ?: return
+        runCatching {
+            val params = sender.parameters ?: return@runCatching
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            val maxBitrate = if (constrained) 220_000 else 450_000
+            val minBitrate = if (constrained) 60_000 else 80_000
+            val maxFps = if (constrained) 12 else 20
+            params.encodings?.forEach { enc ->
+                enc.maxBitrateBps = maxBitrate
+                enc.minBitrateBps = minBitrate
+                enc.maxFramerate = maxFps
+            }
+            sender.parameters = params
+        }
+    }
+
+    fun restartIce(remoteUid: String) {
+        runCatching {
+            peerConnections[remoteUid]?.restartIce()
+        }
     }
 
     fun hasPeerConnection(remoteUid: String): Boolean = peerConnections.containsKey(remoteUid)
@@ -728,6 +816,8 @@ class GroupWebRtcAudioEngine(
     fun removePeer(remoteUid: String) {
         remoteDescSet.remove(remoteUid)
         pendingCandidates.remove(remoteUid)
+        videoSenders.remove(remoteUid)
+        attachedRemoteTracks.remove(remoteUid)
         val renderer = remoteRenderers[remoteUid]
         val track = remoteVideoTracks.remove(remoteUid)
         if (renderer != null && track != null) {
@@ -883,6 +973,10 @@ class GroupWebRtcAudioEngine(
             remoteVideoTracks[uid]?.let { t -> runCatching { t.removeSink(r) } }
         }
         remoteVideoTracks.clear()
+        attachedRemoteTracks.clear()
+        attachedLocalTrack = null
+        cameraFreezeRecoveryScheduled = false
+        videoSenders.clear()
         remoteDescSet.clear()
         pendingCandidates.clear()
 

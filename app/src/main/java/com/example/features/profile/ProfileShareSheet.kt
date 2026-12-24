@@ -53,10 +53,10 @@ import com.example.core.model.ChatType
 import com.example.core.model.PublicProfile
 import com.example.features.chat.copyTextToClipboard
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -126,10 +126,10 @@ fun ProfileShareSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
