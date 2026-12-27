@@ -555,10 +555,17 @@ service cloud.firestore {
 
     function isValidMaintenanceConfig(data) {
       return data.keys().hasAll(['enabled', 'title', 'message', 'updatedByUid', 'updatedByUsername', 'updatedAt']) &&
-             data.keys().hasOnly(['enabled', 'title', 'message', 'updatedByUid', 'updatedByUsername', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'enabled', 'title', 'message', 'startsAt', 'endsAt', 'durationMinutes',
+               'updatedByUid', 'updatedByUsername', 'updatedAt'
+             ]) &&
              data.enabled is bool &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+             (!('startsAt' in data) || data.startsAt == null || data.startsAt is timestamp) &&
+             (!('endsAt' in data) || data.endsAt == null || data.endsAt is timestamp) &&
+             (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 525600)) &&
+             (!('startsAt' in data) || data.startsAt == null || !('endsAt' in data) || data.endsAt == null || data.endsAt > data.startsAt) &&
              isValidId(data.updatedByUid) &&
              data.updatedByUsername is string && data.updatedByUsername.size() >= 1 && data.updatedByUsername.size() <= 40 &&
              isValidTimestamp(data.updatedAt);
@@ -688,15 +695,20 @@ service cloud.firestore {
              (!('moderatedUntil' in data) || data.moderatedUntil == null || data.moderatedUntil is timestamp) &&
              (!('moderatedByUid' in data) || data.moderatedByUid == null || data.moderatedByUid == '' || isValidId(data.moderatedByUid)) &&
              (!('moderatedAt' in data) || data.moderatedAt == null || isValidTimestamp(data.moderatedAt)) &&
-             (!('moderationStatus' in data) || data.moderationStatus != 'RESTRICTED' || (
-               (data.get('moderationDurationLabel', '') == 'Sınırsız' && (!('moderatedUntil' in data) || data.moderatedUntil == null)) ||
-               ('moderatedUntil' in data &&
-                data.moderatedUntil is timestamp &&
-                data.moderatedUntil > request.time &&
-                data.get('moderationDurationLabel', '') in ['1 Gün', '3 Gün', '7 Gün', '1 Ay'])
-             )) &&
+             (!('moderationStatus' in data) || data.moderationStatus != 'RESTRICTED' ||
+              data.get('moderationDurationLabel', '') in ['Sınırsız', '1 Gün', '3 Gün', '7 Gün', '1 Ay']) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPostModerationUpdate(data) {
+      return data.get('moderationStatus', 'ACTIVE') != 'RESTRICTED' ||
+             (data.get('moderationDurationLabel', '') == 'Sınırsız' &&
+              (!('moderatedUntil' in data) || data.moderatedUntil == null)) ||
+             ('moderatedUntil' in data &&
+              data.moderatedUntil is timestamp &&
+              data.moderatedUntil > request.time &&
+              data.get('moderationDurationLabel', '') in ['1 Gün', '3 Gün', '7 Gün', '1 Ay']);
     }
 
     function isPostUnrestricted(postData) {
@@ -1380,6 +1392,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          (isOfficialImaChat() &&
+                          isValidPostModerationUpdate(incoming()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'moderationStatus', 'moderationReason', 'moderationDurationLabel',
                             'moderatedUntil', 'moderatedByUid', 'moderatedAt', 'updatedAt'

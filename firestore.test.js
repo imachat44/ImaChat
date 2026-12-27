@@ -1039,12 +1039,43 @@ test("Only @imachat can manage maintenance mode and outside-app system notificat
     unauthDb.collection("app_config").doc("maintenance").get()
   );
 
-  // Official @imachat CAN enable/update maintenance mode; non-maintenance doc ids stay denied
+  // Official @imachat CAN enable/update maintenance mode with scheduling fields
+  const startDt = new Date(Date.now() + 60 * 1000);
+  const endDt = new Date(Date.now() + 61 * 60 * 1000);
   await assertSucceeds(
     imachatDb.collection("app_config").doc("maintenance").set({
       enabled: true,
       title: "Planlı Bakım",
       message: "Sistem şu anda bakımda. Sadece giriş yapılabilir.",
+      startsAt: startDt,
+      endsAt: endDt,
+      durationMinutes: 60,
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+  // Invalid: endsAt <= startsAt must fail
+  await assertFails(
+    imachatDb.collection("app_config").doc("maintenance").set({
+      enabled: true,
+      title: "Hatalı Bakım",
+      message: "Bitiş başlangıçtan önce",
+      startsAt: endDt,
+      endsAt: startDt,
+      durationMinutes: 60,
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+  // Invalid: negative durationMinutes must fail
+  await assertFails(
+    imachatDb.collection("app_config").doc("maintenance").set({
+      enabled: true,
+      title: "Hatalı Süre",
+      message: "Negatif süre",
+      durationMinutes: -5,
       updatedByUid: IMACHAT_UID,
       updatedByUsername: "imachat",
       updatedAt: now,
@@ -4219,6 +4250,358 @@ test("Video calls, group_calls, onlyAdminsCanCall, and adding participants enfor
     })
   );
 });
+
+test("@imachat can warn, restrict, clear, and delete posts while enforcing security and interaction rules", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const now = pastDate(5000);
+  const expiredTs = pastDate(60_000);
+  const futureTs = futureDate(86_400_000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminSeedDb = ctx.firestore();
+    await adminSeedDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat",
+      photoUrl: "",
+      bio: "Official",
+      privateAccount: false,
+      followersCount: 0,
+      followingCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminSeedDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice",
+      usernameLower: "alice",
+      displayName: "Alice",
+      photoUrl: "",
+      bio: "",
+      privateAccount: false,
+      followersCount: 0,
+      followingCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminSeedDb.collection("posts").doc("post_private_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice",
+      authorDisplayName: "Alice",
+      title: "Özel Gönderi",
+      description: "Açıklama",
+      imageUrls: ["https://example.com/1.jpg"],
+      visibilityPublic: false,
+      audienceUids: [ALICE_UID],
+      likesCount: 1,
+      commentsCount: 1,
+      sharesCount: 0,
+      allowComments: true,
+      allowShare: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminSeedDb.collection("posts").doc("post_private_1").collection("likes").doc(BOB_UID).set({
+      likerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      visibilityPublic: false,
+      likerUsername: "bob",
+      createdAt: now,
+    });
+    await adminSeedDb.collection("posts").doc("post_private_1").collection("comments").doc("c_1").set({
+      postId: "post_private_1",
+      authorUid: ALICE_UID,
+      commenterUid: BOB_UID,
+      visibilityPublic: false,
+      commenterUsername: "bob",
+      text: "Yorum",
+      createdAt: now,
+    });
+    await adminSeedDb.collection("posts").doc("post_expired_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice",
+      authorDisplayName: "Alice",
+      title: "Süresi Dolmuş Engel",
+      description: "Test",
+      imageUrls: ["https://example.com/2.jpg"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      allowComments: true,
+      allowShare: true,
+      moderationStatus: "RESTRICTED",
+      moderationReason: "Eski engel",
+      moderationDurationLabel: "1 Gün",
+      moderatedUntil: expiredTs,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Author CANNOT create a post with pre-set moderationStatus=WARNED/RESTRICTED
+  await assertFails(
+    aliceDb.collection("posts").doc("post_spoofed").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice",
+      authorDisplayName: "Alice",
+      title: "Spoof",
+      description: "",
+      imageUrls: ["https://example.com/s.jpg"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      moderationStatus: "RESTRICTED",
+      moderationDurationLabel: "Sınırsız",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat CAN read private posts and list all posts
+  await assertSucceeds(imachatDb.collection("posts").doc("post_private_1").get());
+  await assertSucceeds(imachatDb.collection("posts").get());
+
+  // Non-admin Bob and author Alice CANNOT change moderation fields or delete each other's post
+  await assertFails(
+    bobDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "WARNED",
+      moderationReason: "Yetkisiz",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "ACTIVE",
+      moderationReason: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection("posts").doc("post_private_1").delete());
+
+  // @imachat CANNOT set RESTRICTED with a past timestamp or invalid duration label
+  await assertFails(
+    imachatDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "RESTRICTED",
+      moderationReason: "Geçersiz tarih",
+      moderationDurationLabel: "1 Gün",
+      moderatedUntil: expiredTs,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    imachatDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "RESTRICTED",
+      moderationReason: "Geçersiz süre",
+      moderationDurationLabel: "5 Dakika",
+      moderatedUntil: futureTs,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat CAN warn post_private_1
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "WARNED",
+      moderationReason: "Topluluk kuralı uyarısı",
+      moderationDurationLabel: "",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat CAN apply timed RESTRICTED (1 Gün) and unlimited RESTRICTED (Sınırsız)
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_private_1").update({
+      moderationStatus: "RESTRICTED",
+      moderationReason: "Erişim kısıtlandı",
+      moderationDurationLabel: "1 Gün",
+      moderatedUntil: futureTs,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Create a public restricted post to verify likes/comments are blocked while restricted
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_pub_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice",
+      authorDisplayName: "Alice",
+      title: "Herkese Açık",
+      description: "",
+      imageUrls: ["https://example.com/p.jpg"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      allowComments: true,
+      allowShare: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_pub_1").update({
+      moderationStatus: "RESTRICTED",
+      moderationReason: "İncelemede",
+      moderationDurationLabel: "Sınırsız",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc("post_pub_1").collection("likes").doc(BOB_UID).set({
+      likerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      visibilityPublic: true,
+      likerUsername: "bob",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc("post_pub_1").collection("comments").doc("c_blocked").set({
+      postId: "post_pub_1",
+      authorUid: ALICE_UID,
+      commenterUid: BOB_UID,
+      visibilityPublic: true,
+      commenterUsername: "bob",
+      text: "Engelli gönderiye yorum",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc("post_pub_1").update({
+      likesCount: 1,
+    })
+  );
+
+  // Expired timed restriction allows regular user like & counter update AND author edit!
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_expired_1").collection("likes").doc(BOB_UID).set({
+      likerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      visibilityPublic: true,
+      likerUsername: "bob",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_expired_1").update({
+      likesCount: 1,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_expired_1").update({
+      title: "Güncellenmiş Başlık",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // @imachat CAN clear moderation back to ACTIVE
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_pub_1").update({
+      moderationStatus: "ACTIVE",
+      moderationReason: "",
+      moderationDurationLabel: "",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat CAN delete subcollection likes/comments and delete the post
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_private_1").collection("likes").doc(BOB_UID).delete()
+  );
+  await assertSucceeds(
+    imachatDb.collection("posts").doc("post_private_1").collection("comments").doc("c_1").delete()
+  );
+  await assertSucceeds(imachatDb.collection("posts").doc("post_private_1").delete());
+
+  // @imachat CAN create a DM chat and send moderation notification message to Alice
+  const sortedIds = [ALICE_UID, IMACHAT_UID].sort();
+  const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
+  await assertSucceeds(
+    imachatDb.collection("chats").doc(chatId).set({
+      chatType: "DIRECT",
+      createdBy: IMACHAT_UID,
+      groupName: "",
+      groupDescription: "",
+      groupPhotoUrl: "",
+      inviteCode: "",
+      onlyAdminsCanMessage: false,
+      memberUids: sortedIds,
+      leftMemberUids: [],
+      adminUids: sortedIds,
+      memberSummaries: {
+        [IMACHAT_UID]: { uid: IMACHAT_UID, username: "imachat", displayName: "İmaChat", photoUrl: "" },
+        [ALICE_UID]: { uid: ALICE_UID, username: "alice", displayName: "Alice", photoUrl: "" },
+      },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      unreadCounts: { [IMACHAT_UID]: 0, [ALICE_UID]: 0 },
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  const batch = imachatDb.batch();
+  batch.set(imachatDb.collection("chats").doc(chatId).collection("messages").doc("mod_msg_1"), {
+    chatId,
+    senderId: IMACHAT_UID,
+    senderName: "İmaChat",
+    memberUids: sortedIds,
+    text: "Gönderiniz uyarıldı.",
+    messageType: "TEXT",
+    reactions: {},
+    deliveredToUids: [IMACHAT_UID],
+    deliveredAtBy: {},
+    readByUids: [IMACHAT_UID],
+    readAtBy: {},
+    starredByUids: [],
+    deletedForUids: [],
+    deletedForEveryone: false,
+    edited: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(imachatDb.collection("chats").doc(chatId), {
+    lastMessageText: "Gönderiniz uyarıldı.",
+    perUserLastMessageText: {},
+    lastMessageType: "TEXT",
+    lastMessageSenderId: IMACHAT_UID,
+    lastMessageAt: now,
+    unreadCounts: { [IMACHAT_UID]: 0, [ALICE_UID]: 1 },
+    hiddenByUids: [],
+    updatedAt: now,
+  });
+  await assertSucceeds(batch.commit());
+});
+
 
 
 
