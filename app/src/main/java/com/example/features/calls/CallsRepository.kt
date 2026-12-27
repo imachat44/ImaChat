@@ -434,4 +434,31 @@ class CallsRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun hideCallsFromHistory(callIds: List<String>): Result<Unit> {
+        val distinctIds = callIds.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return Result.success(Unit)
+        val uid = requireUid()
+        return try {
+            distinctIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { callId ->
+                    batch.update(
+                        db.document("calls/$callId"),
+                        mapOf(
+                            "hiddenForUids" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "calls/batch_hide")
+            Result.failure(e)
+        }
+    }
 }

@@ -50,11 +50,14 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PersonSearch
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -114,6 +118,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.i18n.LocalAppStrings
@@ -153,11 +158,12 @@ import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.rememberIsBirthdayToday
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
 
 private enum class ProfileSubScreen {
-    MAIN, EDIT, FOLLOW_LISTS
+    MAIN, EDIT, FOLLOW_LISTS, DEVICES
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -178,6 +184,8 @@ fun ProfileScreen(
     onOpenAccountSwitcher: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     autoPlayPostVideos: Boolean = true,
+    isOfficialImaChat: Boolean = false,
+    onModeratePost: ((ProfilePost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -266,7 +274,9 @@ fun ProfileScreen(
                             onStartChatWithUser(target)
                         },
                         onCallClick = onCallUser?.let { cb -> { cb(target) } },
-                        autoPlayPostVideos = autoPlayPostVideos
+                        autoPlayPostVideos = autoPlayPostVideos,
+                        isOfficialImaChat = isOfficialImaChat,
+                        onModeratePost = onModeratePost
                     )
                 } else {
                     UserNotFoundProfileScreen(onBack = { inspectedUserUid = null })
@@ -314,6 +324,12 @@ fun ProfileScreen(
             )
             return
         }
+        ProfileSubScreen.DEVICES -> {
+            LinkedDevicesScreen(
+                onBack = { subScreen = ProfileSubScreen.MAIN }
+            )
+            return
+        }
         ProfileSubScreen.MAIN -> Unit
     }
 
@@ -334,371 +350,344 @@ fun ProfileScreen(
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            contentWindowInsets = WindowInsets.statusBars,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("own_profile_back_button")) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
-                        }
-                    }
-                },
-                title = { Text(strings.profileTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(
-                        onClick = { showOwnerRequestsSheet = true },
-                        modifier = Modifier.testTag("profile_owner_requests_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (incomingRequests.isNotEmpty()) {
-                                    Badge(containerColor = PurpleAccent) {
-                                        Text(incomingRequests.size.coerceAtMost(99).toString())
-                                    }
-                                }
-                            }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PersonAdd,
-                                    contentDescription = strings.requests,
-                                    tint = if (incomingRequests.isNotEmpty()) PrimaryBlue else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (onOpenAccountSwitcher != null) {
-                        TonalActionIconButton(
-                            icon = Icons.Rounded.SwapHoriz,
-                            contentDescription = "Hesap Değiştir",
-                            onClick = onOpenAccountSwitcher,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.testTag("profile_account_switcher_button")
+            contentWindowInsets = WindowInsets(0),
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = {
+                        postGalleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                    }
-                    TonalActionIconButton(
-                        icon = Icons.Rounded.SettingsSuggest,
-                        contentDescription = strings.settingsTitle,
-                        onClick = onOpenSettings,
-                        tint = PrimaryBlue,
-                        modifier = Modifier.testTag("profile_settings_button")
-                    )
-                }
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    postGalleryLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                containerColor = PrimaryBlue,
-                contentColor = Color.White,
-                shape = CircleShape,
-                modifier = Modifier.testTag("profile_add_post_fab")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AddPhotoAlternate,
-                    contentDescription = strings.sharePost
-                )
-            }
-        }
-    ) { innerPadding ->
-        when (val state = accountState) {
-            is UiState.Loading -> SkeletonListPlaceholder(count = 4, modifier = Modifier.padding(innerPadding))
-            is UiState.Error -> EmptyStateView(
-                icon = Icons.Rounded.PersonSearch,
-                title = strings.profileTitle,
-                subtitle = state.message,
-                modifier = Modifier.padding(innerPadding)
-            )
-            is UiState.Success -> {
-                val account = state.data
-                if (account == null) {
-                    SkeletonListPlaceholder(count = 3, modifier = Modifier.padding(innerPadding))
-                    return@Scaffold
-                }
-                val scrollState = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .verticalScrollbar(scrollState)
-                        .verticalScroll(scrollState)
+                    },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("profile_add_post_fab")
                 ) {
-                    // Cover + Overlapping Instagram-style Ring Avatar
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(155.dp)
-                                .background(
-                                    Brush.linearGradient(listOf(PrimaryBlue, Turquoise, PurpleAccent))
-                                )
-                        ) {
-                            if (account.coverUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = account.coverUrl,
-                                    contentDescription = "Kapak fotoğrafı",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-
-                        BirthdayCelebrationAvatarFrame(
-                            birthday = myBirthday,
-                            avatarSize = 98.dp,
-                            isActive = isMyBirthdayToday,
-                            modifier = Modifier
-                                .padding(
-                                    start = if (isMyBirthdayToday) 10.dp else 20.dp,
-                                    top = if (isMyBirthdayToday) 117.dp else 127.dp
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(98.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.background)
-                                    .then(
-                                        if (!isMyBirthdayToday) {
-                                            Modifier.border(
-                                                width = 2.5.dp,
-                                                brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
-                                                shape = CircleShape
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
+                    Icon(
+                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = strings.sharePost
+                    )
+                }
+            }
+        ) { innerPadding ->
+            when (val state = accountState) {
+                is UiState.Loading -> SkeletonListPlaceholder(count = 4, modifier = Modifier.padding(innerPadding))
+                is UiState.Error -> EmptyStateView(
+                    icon = Icons.Rounded.PersonSearch,
+                    title = strings.profileTitle,
+                    subtitle = state.message,
+                    modifier = Modifier.padding(innerPadding)
+                )
+                is UiState.Success -> {
+                    val account = state.data
+                    if (account == null) {
+                        SkeletonListPlaceholder(count = 3, modifier = Modifier.padding(innerPadding))
+                        return@Scaffold
+                    }
+                    val scrollState = rememberScrollState()
+                    val ownPhotosCount = remember(account.photoUrl, account.photoUrls) {
+                        ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).size
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .verticalScrollbar(scrollState)
+                            .verticalScroll(scrollState)
+                    ) {
+                        ProfileHeroBanner(
+                            coverUrl = account.coverUrl,
+                            coverContentDescription = "Kapak fotoğrafı",
+                            bannerHeight = 204.dp,
+                            leadingOverlay = {
+                                if (onBack != null) {
+                                    ProfileOverlayIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = strings.back,
+                                        onClick = onBack,
+                                        modifier = Modifier.testTag("own_profile_back_button")
                                     )
-                                    .clickable { showOwnEnlargedPhoto = true }
-                                    .padding(4.dp)
-                                    .testTag("own_profile_avatar_zoom_button")
-                            ) {
-                                UserAvatar(
-                                    photoUrl = account.photoUrl,
-                                    displayName = account.displayName,
-                                    size = 90.dp
+                                } else {
+                                    ProfileOverlayHandlePill(text = strings.profileTitle)
+                                }
+                            },
+                            trailingOverlay = {
+                                ProfileOverlayIconButton(
+                                    icon = Icons.Rounded.PersonAdd,
+                                    contentDescription = strings.requests,
+                                    badgeCount = incomingRequests.size,
+                                    onClick = { showOwnerRequestsSheet = true },
+                                    modifier = Modifier.testTag("profile_owner_requests_button")
                                 )
-                                val ownPhotosCount = ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).size
-                                if (ownPhotosCount > 1) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = PrimaryBlue,
-                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
+                                if (onOpenAccountSwitcher != null) {
+                                    ProfileOverlayIconButton(
+                                        icon = Icons.Rounded.SwapHoriz,
+                                        contentDescription = "Hesap Değiştir",
+                                        onClick = onOpenAccountSwitcher,
+                                        modifier = Modifier.testTag("profile_account_switcher_button")
+                                    )
+                                }
+                                ProfileOverlayIconButton(
+                                    icon = Icons.Rounded.SettingsSuggest,
+                                    contentDescription = strings.settingsTitle,
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier.testTag("profile_settings_button")
+                                )
+                            },
+                            avatarContent = {
+                                BirthdayCelebrationAvatarFrame(
+                                    birthday = myBirthday,
+                                    avatarSize = 102.dp,
+                                    isActive = isMyBirthdayToday,
+                                    modifier = Modifier.padding(
+                                        start = if (isMyBirthdayToday) 10.dp else 18.dp
+                                    )
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(24.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = ownPhotosCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold
+                                            .size(102.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.background)
+                                            .then(
+                                                if (!isMyBirthdayToday) {
+                                                    Modifier.border(
+                                                        width = 3.dp,
+                                                        brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
+                                                        shape = CircleShape
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
+                                            .clickable { showOwnEnlargedPhoto = true }
+                                            .padding(4.dp)
+                                            .testTag("own_profile_avatar_zoom_button")
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = account.photoUrl,
+                                            displayName = account.displayName,
+                                            size = 94.dp
+                                        )
+                                        if (ownPhotosCount > 1) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = PrimaryBlue,
+                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.background),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .size(25.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = ownPhotosCount.toString(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-
-                    if (showOwnEnlargedPhoto) {
-                        ProfilePhotoViewerDialog(
-                            photoUrl = account.photoUrl,
-                            displayName = account.displayName,
-                            username = account.username,
-                            photoUrls = account.photoUrls,
-                            onDismiss = { showOwnEnlargedPhoto = false }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = account.displayName,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                            VerifiedAccountBadge(
-                                username = account.username,
-                                iconSize = 22.dp,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (account.privateAccount) PurpleAccent.copy(alpha = 0.14f) else Turquoise.copy(alpha = 0.16f),
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            },
+                            seamTrailingContent = {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (account.privateAccount) PurpleAccent.copy(alpha = 0.14f) else Turquoise.copy(alpha = 0.15f),
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        if (account.privateAccount) PurpleAccent.copy(alpha = 0.34f) else Turquoise.copy(alpha = 0.36f)
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 20.dp, bottom = 10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (account.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
-                                        contentDescription = null,
-                                        tint = if (account.privateAccount) PurpleAccent else Turquoise,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (account.privateAccount) strings.privateLabel else strings.publicLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (account.privateAccount) PurpleAccent else Turquoise
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (account.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
+                                            contentDescription = null,
+                                            tint = if (account.privateAccount) PurpleAccent else Turquoise,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (account.privateAccount) strings.privateLabel else strings.publicLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (account.privateAccount) PurpleAccent else Turquoise
+                                        )
+                                    }
                                 }
                             }
+                        )
+
+                        if (showOwnEnlargedPhoto) {
+                            ProfilePhotoViewerDialog(
+                                photoUrl = account.photoUrl,
+                                displayName = account.displayName,
+                                username = account.username,
+                                photoUrls = account.photoUrls,
+                                onDismiss = { showOwnEnlargedPhoto = false }
+                            )
                         }
-                        if (onOpenAccountSwitcher != null) {
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onOpenAccountSwitcher() }
-                                    .padding(vertical = 2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "@${account.username}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = PrimaryBlue
+                                    text = account.displayName,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        letterSpacing = (-0.4).sp
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Hesap Değiştir",
-                                    tint = PrimaryBlue,
-                                    modifier = Modifier.size(18.dp)
+                                VerifiedAccountBadge(
+                                    username = account.username,
+                                    iconSize = 22.dp
                                 )
                             }
-                        } else {
-                            Text(
-                                text = "@${account.username}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PrimaryBlue
-                            )
-                        }
-                        if (account.bio.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            val bioContext = LocalContext.current
-                            val linkedBio = ChatLinkUtils.buildLinkedMessageText(
-                                text = account.bio,
-                                linkColor = PrimaryBlue,
-                                clickable = true,
-                                onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
-                            )
-                            Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
-                        }
 
-                        if (myBirthday != null && myBirthday.showOnProfile) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            BirthdayDateChip(
-                                birthday = myBirthday,
-                                isBirthdayToday = isMyBirthdayToday
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            ProfileUsernameChip(
+                                username = account.username,
+                                showSwitcherChevron = onOpenAccountSwitcher != null,
+                                onClick = onOpenAccountSwitcher
                             )
-                        }
 
-                        if (isMyBirthdayToday && myBirthday != null) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            BirthdayCelebrationBanner(
-                                displayName = account.displayName,
-                                birthday = myBirthday,
-                                isOwnProfile = true
+                            if (account.bio.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                val bioContext = LocalContext.current
+                                val linkedBio = ChatLinkUtils.buildLinkedMessageText(
+                                    text = account.bio,
+                                    linkColor = PrimaryBlue,
+                                    clickable = true,
+                                    onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = linkedBio,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+
+                            if (myBirthday != null && myBirthday.showOnProfile) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                BirthdayDateChip(
+                                    birthday = myBirthday,
+                                    isBirthdayToday = isMyBirthdayToday
+                                )
+                            }
+
+                            if (isMyBirthdayToday && myBirthday != null) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                BirthdayCelebrationBanner(
+                                    displayName = account.displayName,
+                                    birthday = myBirthday,
+                                    isOwnProfile = true
+                                )
+                            }
+
+                            if (account.website.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                ProfileLinksSection(rawWebsite = account.website)
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            ProfileStatsStrip(
+                                items = listOf(
+                                    ProfileStatItem(
+                                        count = myPosts.size,
+                                        label = strings.postsTitle,
+                                        accentColor = PurpleAccent,
+                                        onClick = {}
+                                    ),
+                                    ProfileStatItem(
+                                        count = maxOf(account.followersCount.toInt(), followers.size),
+                                        label = strings.followers,
+                                        accentColor = PrimaryBlue,
+                                        onClick = { followListInitialTab = 0; subScreen = ProfileSubScreen.FOLLOW_LISTS }
+                                    ),
+                                    ProfileStatItem(
+                                        count = maxOf(account.followingCount.toInt(), following.size),
+                                        label = strings.following,
+                                        accentColor = Turquoise,
+                                        onClick = { followListInitialTab = 1; subScreen = ProfileSubScreen.FOLLOW_LISTS }
+                                    )
+                                )
                             )
-                        }
 
-                        if (account.website.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            ProfileLinksSection(rawWebsite = account.website)
-                        }
+                            Spacer(modifier = Modifier.height(16.dp))
 
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                StatColumn(
-                                    count = maxOf(account.followersCount.toInt(), followers.size),
-                                    label = strings.followers,
-                                    onClick = { followListInitialTab = 0; subScreen = ProfileSubScreen.FOLLOW_LISTS }
+                                ProfilePrimaryGradientButton(
+                                    text = strings.editProfile,
+                                    icon = Icons.Rounded.Edit,
+                                    onClick = { subScreen = ProfileSubScreen.EDIT },
+                                    gradientColors = listOf(PrimaryBlue, Color(0xFF199ED6)),
+                                    modifier = Modifier.weight(1.1f)
                                 )
-                                StatColumn(
-                                    count = maxOf(account.followingCount.toInt(), following.size),
-                                    label = strings.following,
-                                    onClick = { followListInitialTab = 1; subScreen = ProfileSubScreen.FOLLOW_LISTS }
+                                ProfileSecondaryTonalButton(
+                                    text = "Paylaş",
+                                    icon = Icons.Rounded.Share,
+                                    onClick = {
+                                        ownProfileShareError = null
+                                        showOwnProfileShareSheet = true
+                                    },
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .testTag("profile_share_button")
+                                )
+                                ProfileIconSquircleButton(
+                                    icon = Icons.Rounded.AddPhotoAlternate,
+                                    contentDescription = strings.sharePost,
+                                    tint = PurpleAccent,
+                                    containerColor = PurpleAccent.copy(alpha = 0.13f),
+                                    borderColor = PurpleAccent.copy(alpha = 0.38f),
+                                    onClick = {
+                                        editingPost = null
+                                        draftPostImages = emptyList()
+                                        showPostComposer = true
+                                    },
+                                    modifier = Modifier.testTag("profile_quick_post_button")
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = { subScreen = ProfileSubScreen.EDIT },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.editProfile, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    ownProfileShareError = null
-                                    showOwnProfileShareSheet = true
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("profile_share_button")
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Paylaş", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        if (onOpenAdminPanel != null && isOfficialVerifiedUsername(account.username)) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Card(
-                                onClick = onOpenAdminPanel,
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = PrimaryBlue.copy(alpha = 0.11f)
-                                ),
-                                border = androidx.compose.foundation.BorderStroke(
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Surface(
+                                onClick = { subScreen = ProfileSubScreen.DEVICES },
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
                                     1.dp,
-                                    PrimaryBlue.copy(alpha = 0.35f)
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("profile_imachat_admin_card")
+                                    .testTag("profile_devices_card")
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -706,62 +695,169 @@ fun ProfileScreen(
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AdminPanelSettings,
-                                        contentDescription = null,
-                                        tint = PrimaryBlue,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        Turquoise.copy(alpha = 0.22f),
+                                                        PrimaryBlue.copy(alpha = 0.16f)
+                                                    )
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Devices,
+                                            contentDescription = "Cihazlar",
+                                            tint = Turquoise,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Cihazlar",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "Yakında",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFD97706),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = "@imachat Yönetim Merkezi",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = PrimaryBlue
-                                        )
-                                        Text(
-                                            text = "Bakım modu ve uygulama dışı bildirim gönderimi",
+                                            text = "İmaChat Web & QR kod ile bağlan • Çok yakında yayında",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    VerifiedAccountBadge(username = account.username, iconSize = 16.dp)
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                        }
-                        Spacer(modifier = Modifier.height(22.dp))
-                    }
 
-                    ProfilePostsSection(
-                        posts = myPosts,
-                        isOwner = true,
-                        isPrivateLocked = false,
-                        profileViewModel = profileViewModel,
-                        availableChats = availableChats,
-                        directoryProfiles = directory,
-                        onSharePostToChat = onSharePostToChat,
-                        onSharePostToUser = onSharePostToUser,
-                        onAddPostToStory = onAddPostToStory,
-                        onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
-                        onAddPostClick = {
-                            editingPost = null
-                            draftPostImages = emptyList()
-                            showPostComposer = true
-                        },
-                        onEditPost = { post ->
-                            editingPost = post
-                            draftPostImages = post.imageUrls
-                            showPostComposer = true
-                        },
-                        onDeletePost = { post ->
-                            profileViewModel.deletePost(post.id)
-                        },
-                        autoPlayVideos = autoPlayPostVideos
-                    )
+                            if (onOpenAdminPanel != null && isOfficialVerifiedUsername(account.username)) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Surface(
+                                    onClick = onOpenAdminPanel,
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.38f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    PrimaryBlue.copy(alpha = 0.15f),
+                                                    Turquoise.copy(alpha = 0.10f)
+                                                )
+                                            )
+                                        )
+                                        .testTag("profile_imachat_admin_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(RoundedCornerShape(13.dp))
+                                                .background(PrimaryBlue.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                                contentDescription = null,
+                                                tint = PrimaryBlue,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "@imachat Yönetim Merkezi",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = PrimaryBlue
+                                                )
+                                                VerifiedAccountBadge(username = account.username, iconSize = 15.dp)
+                                            }
+                                            Text(
+                                                text = "Bakım modu ve uygulama dışı bildirim gönderimi",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(22.dp))
+                        }
+
+                        ProfilePostsSection(
+                            posts = myPosts,
+                            isOwner = true,
+                            isPrivateLocked = false,
+                            profileViewModel = profileViewModel,
+                            availableChats = availableChats,
+                            directoryProfiles = directory,
+                            onSharePostToChat = onSharePostToChat,
+                            onSharePostToUser = onSharePostToUser,
+                            onAddPostToStory = onAddPostToStory,
+                            onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
+                            onAddPostClick = {
+                                editingPost = null
+                                draftPostImages = emptyList()
+                                showPostComposer = true
+                            },
+                            onEditPost = { post ->
+                                editingPost = post
+                                draftPostImages = post.imageUrls
+                                showPostComposer = true
+                            },
+                            onDeletePost = { post ->
+                                profileViewModel.deletePost(post.id)
+                            },
+                            autoPlayVideos = autoPlayPostVideos,
+                            isOfficialImaChat = isOfficialImaChat,
+                            onModeratePost = null
+                        )
+                        Spacer(modifier = Modifier.height(92.dp))
+                    }
                 }
             }
-        }
         }
         BirthdayConfettiRainOverlay(
             isActive = isMyBirthdayToday,
@@ -1679,7 +1775,9 @@ fun OtherUserProfileScreen(
     onBack: () -> Unit,
     onMessageClick: () -> Unit,
     onCallClick: (() -> Unit)? = null,
-    autoPlayPostVideos: Boolean = true
+    autoPlayPostVideos: Boolean = true,
+    isOfficialImaChat: Boolean = false,
+    onModeratePost: ((ProfilePost) -> Unit)? = null
 ) {
     if (target.accountFrozen) {
         UserNotFoundProfileScreen(onBack = onBack)
@@ -1726,6 +1824,7 @@ fun OtherUserProfileScreen(
     val mutualFollowersCount = visibleTargetFollowers.count { it.followerUid in myFollowingUids }
 
     var showReportDialog by remember { mutableStateOf(false) }
+    var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showFollowListSheet by remember { mutableStateOf(false) }
     var followListSheetTab by remember { mutableIntStateOf(0) }
     var showOtherEnlargedPhoto by rememberSaveable { mutableStateOf(false) }
@@ -1754,461 +1853,595 @@ fun OtherUserProfileScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            contentWindowInsets = WindowInsets.statusBars,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("other_profile_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
-                    }
-                },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("@${target.username}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        VerifiedAccountBadge(username = target.username, iconSize = 18.dp)
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            otherProfileShareError = null
-                            showOtherProfileShareSheet = true
-                        },
-                        modifier = Modifier.testTag("other_profile_share_button")
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Profili Paylaş")
-                    }
-                    IconButton(onClick = { profileViewModel.blockUser(target); onBack() }) {
-                        Icon(Icons.Rounded.Block, contentDescription = strings.block)
-                    }
-                    IconButton(onClick = { showReportDialog = true }) {
-                        Icon(Icons.Rounded.Flag, contentDescription = strings.report)
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScrollbar(scrollState)
-                .verticalScroll(scrollState)
-        ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise, PurpleAccent)))
-                ) {
-                    if (target.coverUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = target.coverUrl,
-                            contentDescription = "Kapak",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+            contentWindowInsets = WindowInsets(0)
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScrollbar(scrollState)
+                    .verticalScroll(scrollState)
+            ) {
                 val hasTargetStoryRing = authorStatusGroup != null
                 val otherRingPadding = 3.dp
-                Box(
-                    modifier = Modifier
-                        .padding(
-                            start = if (isTargetBirthdayToday) 10.dp else 20.dp,
-                            top = if (isTargetBirthdayToday) 106.dp else 116.dp
+
+                ProfileHeroBanner(
+                    coverUrl = target.coverUrl,
+                    coverContentDescription = "Kapak",
+                    bannerHeight = 196.dp,
+                    leadingOverlay = {
+                        ProfileOverlayIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = strings.back,
+                            onClick = onBack,
+                            modifier = Modifier.testTag("other_profile_back_button")
                         )
-                ) {
-                    BirthdayCelebrationAvatarFrame(
-                        birthday = targetBirthday,
-                        avatarSize = 78.dp + otherRingPadding * 2 + if (hasTargetStoryRing) 6.dp else 0.dp,
-                        isActive = isTargetBirthdayToday
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.background)
-                                .padding(otherRingPadding)
-                        ) {
-                            UserAvatar(
-                                photoUrl = target.photoUrl,
-                                displayName = target.displayName,
-                                size = 78.dp,
-                                isOnline = target.onlineNow,
-                                hasUnseenStory = authorStatusGroup?.hasUnseen == true,
-                                hasSeenStory = authorStatusGroup != null && !authorStatusGroup.hasUnseen,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                                            showOtherAvatarMenu = true
-                                        } else {
-                                            showOtherEnlargedPhoto = true
-                                        }
-                                    }
-                                    .testTag("other_profile_avatar_status_ring")
-                            )
-                        }
-                    }
-                    if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                        DropdownMenu(
-                            expanded = showOtherAvatarMenu,
-                            onDismissRequest = { showOtherAvatarMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Profil Fotoğrafını Büyüt") },
-                                onClick = {
-                                    showOtherAvatarMenu = false
-                                    showOtherEnlargedPhoto = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Durumları Görüntüle (${authorStatusGroup.stories.size})") },
-                                onClick = {
-                                    showOtherAvatarMenu = false
-                                    onOpenStatusGroup(authorStatusGroup)
-                                }
-                            )
-                        }
-                    }
-                }
-                if (authorStatusGroup != null && onOpenStatusGroup != null) {
-                    Surface(
-                        onClick = { onOpenStatusGroup(authorStatusGroup) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            1.dp,
-                            if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.45f)
-                            else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(
-                                start = if (isTargetBirthdayToday) 124.dp else 116.dp,
-                                end = 20.dp,
-                                bottom = 10.dp
-                            )
-                            .testTag("other_profile_view_status_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = "Durumları görüntüle",
-                                tint = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "${authorStatusGroup.stories.size} aktif durum",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            if (showOtherEnlargedPhoto) {
-                ProfilePhotoViewerDialog(
-                    photoUrl = target.photoUrl,
-                    displayName = target.displayName,
-                    username = target.username,
-                    photoUrls = target.photoUrls,
-                    onDismiss = { showOtherEnlargedPhoto = false }
-                )
-            }
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = target.displayName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    VerifiedAccountBadge(
-                        username = target.username,
-                        iconSize = 22.dp
-                    )
-                }
-                Text("@${target.username}", style = MaterialTheme.typography.bodyMedium, color = PrimaryBlue)
-                if (target.bio.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val bioContext = LocalContext.current
-                    val linkedBio = ChatLinkUtils.buildLinkedMessageText(
-                        text = target.bio,
-                        linkColor = PrimaryBlue,
-                        clickable = true,
-                        onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
-                    )
-                    Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
-                }
-                if (targetBirthday != null && targetBirthday.showOnProfile) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    BirthdayDateChip(
-                        birthday = targetBirthday,
-                        isBirthdayToday = isTargetBirthdayToday
-                    )
-                }
-                if (isTargetBirthdayToday && targetBirthday != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    BirthdayCelebrationBanner(
-                        displayName = target.displayName,
-                        birthday = targetBirthday,
-                        isOwnProfile = false,
-                        onCelebrateClick = onMessageClick
-                    )
-                }
-                if (target.website.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    ProfileLinksSection(rawWebsite = target.website)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isTargetOfficialAccount) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = PrimaryBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Takipçi ve takip edilen sayıları yalnızca @imachat tarafından görülebilir",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            StatColumn(
-                                count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
-                                label = strings.followers,
-                                onClick = { openFollowListsSheet(0) }
-                            )
-                            StatColumn(
-                                count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
-                                label = strings.following,
-                                onClick = { openFollowListsSheet(1) }
-                            )
-                            StatColumn(
-                                count = mutualFollowersCount,
-                                label = "Ortak",
-                                onClick = { openFollowListsSheet(0) }
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                if (pendingIncomingRequest != null) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = PrimaryBlue.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                            .testTag("other_profile_incoming_request_card")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(PrimaryBlue.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PersonAdd,
-                                        contentDescription = null,
-                                        tint = PrimaryBlue,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${target.displayName.ifBlank { "@${target.username}" }} seni takip etmek istiyor",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Takip isteğini onaylayabilir veya reddedebilirsin.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        if (!isRespondingToIncomingRequest) {
-                                            isRespondingToIncomingRequest = true
-                                            profileViewModel.respondToRequest(pendingIncomingRequest, true) { ok ->
-                                                if (!ok) isRespondingToIncomingRequest = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !isRespondingToIncomingRequest,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PrimaryBlue,
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("other_profile_accept_request_button")
-                                ) {
-                                    if (isRespondingToIncomingRequest) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Onayla", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        if (!isRespondingToIncomingRequest) {
-                                            isRespondingToIncomingRequest = true
-                                            profileViewModel.respondToRequest(pendingIncomingRequest, false) { ok ->
-                                                if (!ok) isRespondingToIncomingRequest = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !isRespondingToIncomingRequest,
-                                    border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("other_profile_reject_request_button")
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Reddet", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            if (isFollowing) profileViewModel.unfollow(target.uid)
-                            else profileViewModel.followOrRequest(target)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isFollowing || isRequested) MaterialTheme.colorScheme.surfaceVariant else PrimaryBlue,
-                            contentColor = if (isFollowing || isRequested) MaterialTheme.colorScheme.onSurface else Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            when {
-                                isFollowing -> strings.unfollow
-                                isRequested -> strings.requestedBtn
-                                target.privateAccount -> strings.sendFollowRequest
-                                else -> strings.follow
+                    },
+                    titleOverlay = {
+                        ProfileOverlayHandlePill(
+                            text = "@${target.username}",
+                            trailingContent = {
+                                VerifiedAccountBadge(username = target.username, iconSize = 16.dp)
                             }
                         )
-                    }
-                    OutlinedButton(
-                        onClick = onMessageClick,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.sendMessage)
-                    }
-                    if (onCallClick != null) {
-                        Surface(
-                            onClick = onCallClick,
-                            shape = RoundedCornerShape(14.dp),
-                            color = Turquoise.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("other_profile_call_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = "Sesli Ara",
-                                    tint = Turquoise,
-                                    modifier = Modifier.size(20.dp)
+                    },
+                    trailingOverlay = {
+                        ProfileOverlayIconButton(
+                            icon = Icons.Rounded.Share,
+                            contentDescription = "Profili Paylaş",
+                            onClick = {
+                                otherProfileShareError = null
+                                showOtherProfileShareSheet = true
+                            },
+                            modifier = Modifier.testTag("other_profile_share_button")
+                        )
+                        Box {
+                            ProfileOverlayIconButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = "Diğer seçenekler",
+                                onClick = { showMoreActionsMenu = true },
+                                modifier = Modifier.testTag("other_profile_more_button")
+                            )
+                            DropdownMenu(
+                                expanded = showMoreActionsMenu,
+                                onDismissRequest = { showMoreActionsMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Profili Paylaş") },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                    onClick = {
+                                        showMoreActionsMenu = false
+                                        otherProfileShareError = null
+                                        showOtherProfileShareSheet = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.report) },
+                                    leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null) },
+                                    onClick = {
+                                        showMoreActionsMenu = false
+                                        showReportDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.block, color = ErrorRed) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Block, contentDescription = null, tint = ErrorRed)
+                                    },
+                                    onClick = {
+                                        showMoreActionsMenu = false
+                                        profileViewModel.blockUser(target)
+                                        onBack()
+                                    }
                                 )
                             }
                         }
+                    },
+                    avatarContent = {
+                        Box(
+                            modifier = Modifier.padding(
+                                start = if (isTargetBirthdayToday) 10.dp else 18.dp
+                            )
+                        ) {
+                            BirthdayCelebrationAvatarFrame(
+                                birthday = targetBirthday,
+                                avatarSize = 86.dp + otherRingPadding * 2 + if (hasTargetStoryRing) 6.dp else 0.dp,
+                                isActive = isTargetBirthdayToday
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(otherRingPadding)
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = target.photoUrl,
+                                        displayName = target.displayName,
+                                        size = 86.dp,
+                                        isOnline = target.onlineNow,
+                                        hasUnseenStory = authorStatusGroup?.hasUnseen == true,
+                                        hasSeenStory = authorStatusGroup != null && !authorStatusGroup.hasUnseen,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                                                    showOtherAvatarMenu = true
+                                                } else {
+                                                    showOtherEnlargedPhoto = true
+                                                }
+                                            }
+                                            .testTag("other_profile_avatar_status_ring")
+                                    )
+                                }
+                            }
+                            if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                                DropdownMenu(
+                                    expanded = showOtherAvatarMenu,
+                                    onDismissRequest = { showOtherAvatarMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Profil Fotoğrafını Büyüt") },
+                                        onClick = {
+                                            showOtherAvatarMenu = false
+                                            showOtherEnlargedPhoto = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Durumları Görüntüle (${authorStatusGroup.stories.size})") },
+                                        onClick = {
+                                            showOtherAvatarMenu = false
+                                            onOpenStatusGroup(authorStatusGroup)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    seamTrailingContent = {
+                        if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                            Surface(
+                                onClick = { onOpenStatusGroup(authorStatusGroup) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 20.dp, bottom = 8.dp)
+                                    .testTag("other_profile_view_status_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoStories,
+                                        contentDescription = "Durumları görüntüle",
+                                        tint = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "${authorStatusGroup.stories.size} aktif durum",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (target.privateAccount) PurpleAccent.copy(alpha = 0.14f) else Turquoise.copy(alpha = 0.14f),
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (target.privateAccount) PurpleAccent.copy(alpha = 0.34f) else Turquoise.copy(alpha = 0.36f)
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 20.dp, bottom = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (target.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        tint = if (target.privateAccount) PurpleAccent else Turquoise,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (target.privateAccount) strings.privateLabel else strings.publicLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (target.privateAccount) PurpleAccent else Turquoise
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (showOtherEnlargedPhoto) {
+                    ProfilePhotoViewerDialog(
+                        photoUrl = target.photoUrl,
+                        displayName = target.displayName,
+                        username = target.username,
+                        photoUrls = target.photoUrls,
+                        onDismiss = { showOtherEnlargedPhoto = false }
+                    )
+                }
+
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = target.displayName,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                letterSpacing = (-0.4).sp
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedAccountBadge(
+                            username = target.username,
+                            iconSize = 22.dp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProfileUsernameChip(username = target.username)
+                        if (target.onlineNow) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = OnlineGreen.copy(alpha = 0.14f),
+                                border = BorderStroke(0.8.dp, OnlineGreen.copy(alpha = 0.36f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(OnlineGreen)
+                                    )
+                                    Text(
+                                        text = "Çevrimiçi",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OnlineGreen
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (target.bio.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val bioContext = LocalContext.current
+                        val linkedBio = ChatLinkUtils.buildLinkedMessageText(
+                            text = target.bio,
+                            linkColor = PrimaryBlue,
+                            clickable = true,
+                            onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = linkedBio,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    if (targetBirthday != null && targetBirthday.showOnProfile) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        BirthdayDateChip(
+                            birthday = targetBirthday,
+                            isBirthdayToday = isTargetBirthdayToday
+                        )
+                    }
+
+                    if (isTargetBirthdayToday && targetBirthday != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        BirthdayCelebrationBanner(
+                            displayName = target.displayName,
+                            birthday = targetBirthday,
+                            isOwnProfile = false,
+                            onCelebrateClick = onMessageClick
+                        )
+                    }
+
+                    if (target.website.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ProfileLinksSection(rawWebsite = target.website)
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    if (isTargetOfficialAccount) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = PrimaryBlue.copy(alpha = 0.08f),
+                            border = BorderStroke(0.9.dp, PrimaryBlue.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Takipçi ve takip edilen sayıları yalnızca @imachat tarafından görülebilir",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        val statsItems = buildList {
+                            if (canViewPosts) {
+                                add(
+                                    ProfileStatItem(
+                                        count = targetPosts.size,
+                                        label = strings.postsTitle,
+                                        accentColor = PurpleAccent,
+                                        onClick = {}
+                                    )
+                                )
+                            }
+                            add(
+                                ProfileStatItem(
+                                    count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
+                                    label = strings.followers,
+                                    accentColor = PrimaryBlue,
+                                    onClick = { openFollowListsSheet(0) }
+                                )
+                            )
+                            add(
+                                ProfileStatItem(
+                                    count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
+                                    label = strings.following,
+                                    accentColor = Turquoise,
+                                    onClick = { openFollowListsSheet(1) }
+                                )
+                            )
+                            add(
+                                ProfileStatItem(
+                                    count = mutualFollowersCount,
+                                    label = "Ortak",
+                                    accentColor = MaterialTheme.colorScheme.onSurface,
+                                    onClick = { openFollowListsSheet(0) }
+                                )
+                            )
+                        }
+                        ProfileStatsStrip(items = statsItems)
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (pendingIncomingRequest != null) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = PrimaryBlue.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                                .testTag("other_profile_incoming_request_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(PrimaryBlue.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PersonAdd,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${target.displayName.ifBlank { "@${target.username}" }} seni takip etmek istiyor",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Takip isteğini onaylayabilir veya reddedebilirsin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (!isRespondingToIncomingRequest) {
+                                                isRespondingToIncomingRequest = true
+                                                profileViewModel.respondToRequest(pendingIncomingRequest, true) { ok ->
+                                                    if (!ok) isRespondingToIncomingRequest = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !isRespondingToIncomingRequest,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PrimaryBlue,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("other_profile_accept_request_button")
+                                    ) {
+                                        if (isRespondingToIncomingRequest) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Onayla", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!isRespondingToIncomingRequest) {
+                                                isRespondingToIncomingRequest = true
+                                                profileViewModel.respondToRequest(pendingIncomingRequest, false) { ok ->
+                                                    if (!ok) isRespondingToIncomingRequest = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !isRespondingToIncomingRequest,
+                                        border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("other_profile_reject_request_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Reddet", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val followLabel = when {
+                            isFollowing -> strings.unfollow
+                            isRequested -> strings.requestedBtn
+                            target.privateAccount -> strings.sendFollowRequest
+                            else -> strings.follow
+                        }
+                        if (!isFollowing && !isRequested) {
+                            ProfilePrimaryGradientButton(
+                                text = followLabel,
+                                icon = Icons.Rounded.PersonAdd,
+                                onClick = { profileViewModel.followOrRequest(target) },
+                                gradientColors = listOf(PrimaryBlue, Color(0xFF199ED6)),
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfileSecondaryTonalButton(
+                                text = strings.sendMessage,
+                                icon = Icons.AutoMirrored.Rounded.Chat,
+                                onClick = onMessageClick,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            ProfileSecondaryTonalButton(
+                                text = followLabel,
+                                icon = if (isFollowing) Icons.Rounded.Check else Icons.Rounded.HourglassTop,
+                                onClick = {
+                                    if (isFollowing) profileViewModel.unfollow(target.uid)
+                                    else profileViewModel.followOrRequest(target)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfilePrimaryGradientButton(
+                                text = strings.sendMessage,
+                                icon = Icons.AutoMirrored.Rounded.Chat,
+                                onClick = onMessageClick,
+                                gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (onCallClick != null) {
+                            ProfileIconSquircleButton(
+                                icon = Icons.Rounded.Call,
+                                contentDescription = "Sesli Ara",
+                                onClick = onCallClick,
+                                tint = Turquoise,
+                                containerColor = Turquoise.copy(alpha = 0.14f),
+                                borderColor = Turquoise.copy(alpha = 0.42f),
+                                modifier = Modifier.testTag("other_profile_call_button")
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            ProfilePostsSection(
-                posts = if (canViewPosts) targetPosts else emptyList(),
-                isOwner = false,
-                isPrivateLocked = !canViewPosts,
-                profileViewModel = profileViewModel,
-                availableChats = availableChats,
-                directoryProfiles = directory,
-                onSharePostToChat = onSharePostToChat,
-                onSharePostToUser = onSharePostToUser,
-                onAddPostToStory = onAddPostToStory,
-                onInspectUserProfile = onInspectUserProfile,
-                onAddPostClick = {},
-                onEditPost = {},
-                onDeletePost = {},
-                autoPlayVideos = autoPlayPostVideos
-            )
-        }
+                Spacer(modifier = Modifier.height(10.dp))
+                ProfilePostsSection(
+                    posts = if (canViewPosts) targetPosts else emptyList(),
+                    isOwner = false,
+                    isPrivateLocked = !canViewPosts,
+                    profileViewModel = profileViewModel,
+                    availableChats = availableChats,
+                    directoryProfiles = directory,
+                    onSharePostToChat = onSharePostToChat,
+                    onSharePostToUser = onSharePostToUser,
+                    onAddPostToStory = onAddPostToStory,
+                    onInspectUserProfile = onInspectUserProfile,
+                    onAddPostClick = {},
+                    onEditPost = {},
+                    onDeletePost = {},
+                    autoPlayVideos = autoPlayPostVideos,
+                    isOfficialImaChat = isOfficialImaChat,
+                    onModeratePost = onModeratePost
+                )
+                Spacer(modifier = Modifier.height(36.dp))
+            }
         }
         BirthdayConfettiRainOverlay(
             isActive = isTargetBirthdayToday,

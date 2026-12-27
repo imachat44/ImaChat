@@ -133,6 +133,7 @@ fun ImaChatAdminScreen(
 
     val context = LocalContext.current
     val maintenanceConfig by adminViewModel.maintenanceConfig.collectAsStateWithLifecycle()
+    val nowMillis by adminViewModel.currentTimeMillis.collectAsStateWithLifecycle()
     val errorModeConfig by adminViewModel.errorModeConfig.collectAsStateWithLifecycle()
     val broadcasts by adminViewModel.systemNotifications.collectAsStateWithLifecycle()
     val reports by adminViewModel.allReports.collectAsStateWithLifecycle()
@@ -143,14 +144,27 @@ fun ImaChatAdminScreen(
     var selectedAdminTab by rememberSaveable { mutableIntStateOf(0) }
     val openReportsCount = remember(reports) { reports.count { it.status == "OPEN" } }
 
-    var maintenanceEnabled by remember(maintenanceConfig.enabled) {
+    var maintenanceEnabled by remember(maintenanceConfig.enabled, maintenanceConfig.updatedAt) {
         mutableStateOf(maintenanceConfig.enabled)
     }
-    var maintenanceTitle by remember(maintenanceConfig.title) {
+    var maintenanceTitle by remember(maintenanceConfig.title, maintenanceConfig.updatedAt) {
         mutableStateOf(maintenanceConfig.title)
     }
-    var maintenanceMessage by remember(maintenanceConfig.message) {
+    var maintenanceMessage by remember(maintenanceConfig.message, maintenanceConfig.updatedAt) {
         mutableStateOf(maintenanceConfig.message)
+    }
+    var scheduleCustomStart by remember(maintenanceConfig.startsAt, maintenanceConfig.updatedAt) {
+        val start = maintenanceConfig.startsAtMillis()
+        mutableStateOf(start != null && start > System.currentTimeMillis() + 60_000L)
+    }
+    var maintenanceStartsAtMillis by remember(maintenanceConfig.startsAt, maintenanceConfig.updatedAt) {
+        mutableStateOf(maintenanceConfig.startsAtMillis())
+    }
+    var maintenanceEndsAtMillis by remember(maintenanceConfig.endsAt, maintenanceConfig.updatedAt) {
+        mutableStateOf(maintenanceConfig.endsAtMillis())
+    }
+    var maintenanceDurationMinutes by remember(maintenanceConfig.durationMinutes, maintenanceConfig.updatedAt) {
+        mutableIntStateOf(maintenanceConfig.durationMinutes)
     }
 
     var notifTitle by rememberSaveable { mutableStateOf("") }
@@ -385,13 +399,20 @@ fun ImaChatAdminScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (maintenanceEnabled) {
-                                            "Aktif • Kullanıcılar yalnızca giriş yapabilir"
-                                        } else {
-                                            "Kapalı • Uygulama normal kullanımda"
+                                        text = when {
+                                            maintenanceConfig.isScheduledAt(nowMillis) ->
+                                                "Planlandı • ${MaintenanceScheduleUtils.formatCompactCountdown((maintenanceConfig.startsAtMillis() ?: nowMillis) - nowMillis)} sonra başlayacak"
+                                            maintenanceConfig.isLockedAt(nowMillis) && maintenanceConfig.endsAtMillis() != null ->
+                                                "Aktif • Kalan: ${MaintenanceScheduleUtils.formatCompactCountdown((maintenanceConfig.endsAtMillis() ?: nowMillis) - nowMillis)}"
+                                            maintenanceEnabled ->
+                                                "Aktif • Kullanıcılar yalnızca giriş yapabilir"
+                                            !maintenanceConfig.enabled && maintenanceConfig.endsAtMillis() != null && (maintenanceConfig.endsAtMillis() ?: Long.MAX_VALUE) <= nowMillis ->
+                                                "Süre dolduğu için otomatik kapatıldı"
+                                            else ->
+                                                "Kapalı • Uygulama normal kullanımda"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (maintenanceEnabled) Color(0xFFD97706) else Turquoise
+                                        color = if (maintenanceEnabled || maintenanceConfig.isActiveAt(nowMillis)) Color(0xFFD97706) else Turquoise
                                     )
                                 }
                             }
@@ -399,6 +420,26 @@ fun ImaChatAdminScreen(
                                 checked = maintenanceEnabled,
                                 onCheckedChange = { maintenanceEnabled = it },
                                 modifier = Modifier.testTag("admin_maintenance_switch")
+                            )
+                        }
+
+                        if (maintenanceConfig.isScheduledAt(nowMillis)) {
+                            MaintenanceCountdownTimerCard(
+                                label = "Planlı Bakımın Başlamasına Kalan Süre",
+                                targetMillis = maintenanceConfig.startsAtMillis() ?: nowMillis,
+                                nowMillis = nowMillis,
+                                startsAtMillis = maintenanceConfig.startsAtMillis(),
+                                endsAtMillis = maintenanceConfig.endsAtMillis(),
+                                durationMinutes = maintenanceConfig.durationMinutes
+                            )
+                        } else if (maintenanceConfig.isLockedAt(nowMillis) && maintenanceConfig.endsAtMillis() != null) {
+                            MaintenanceCountdownTimerCard(
+                                label = "Aktif Bakımın Bitmesine Kalan Süre",
+                                targetMillis = maintenanceConfig.endsAtMillis() ?: nowMillis,
+                                nowMillis = nowMillis,
+                                startsAtMillis = maintenanceConfig.startsAtMillis(),
+                                endsAtMillis = maintenanceConfig.endsAtMillis(),
+                                durationMinutes = maintenanceConfig.durationMinutes
                             )
                         }
 
@@ -418,12 +459,61 @@ fun ImaChatAdminScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Bakım modu açıkken diğer hesaplar uygulamayı kullanamaz; sadece giriş ekranı açık kalır. @imachat yönetimi kullanmaya devam eder.",
+                                    text = "Başlangıç tarihi ve süre belirleyip sonradan düzeltebilirsiniz. Kullanıcılarda canlı geri sayım görünür ve süre dolduğunda bakım otomatik kapanır.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+
+                        MaintenanceScheduleEditorSection(
+                            scheduleCustomStart = scheduleCustomStart,
+                            startsAtMillis = maintenanceStartsAtMillis,
+                            endsAtMillis = maintenanceEndsAtMillis,
+                            durationMinutes = maintenanceDurationMinutes,
+                            nowMillis = nowMillis,
+                            onScheduleCustomStartChange = { scheduleCustomStart = it },
+                            onStartsAtChange = { picked ->
+                                maintenanceStartsAtMillis = picked
+                                if (picked != null && maintenanceDurationMinutes > 0) {
+                                    maintenanceEndsAtMillis = picked + maintenanceDurationMinutes * 60_000L
+                                }
+                            },
+                            onSelectDurationPreset = { minutes ->
+                                maintenanceDurationMinutes = minutes
+                                if (minutes <= 0) {
+                                    maintenanceEndsAtMillis = null
+                                } else {
+                                    val baseStart = if (scheduleCustomStart && maintenanceStartsAtMillis != null) {
+                                        maintenanceStartsAtMillis ?: nowMillis
+                                    } else {
+                                        maintenanceStartsAtMillis = nowMillis
+                                        nowMillis
+                                    }
+                                    maintenanceEndsAtMillis = baseStart + minutes * 60_000L
+                                }
+                            },
+                            onSelectCustomEnd = { pickedEnd ->
+                                val baseStart = if (scheduleCustomStart && maintenanceStartsAtMillis != null) {
+                                    maintenanceStartsAtMillis ?: nowMillis
+                                } else {
+                                    maintenanceStartsAtMillis ?: nowMillis
+                                }
+                                maintenanceEndsAtMillis = pickedEnd
+                                maintenanceDurationMinutes = ((pickedEnd - baseStart) / 60_000L)
+                                    .toInt()
+                                    .coerceIn(1, 525_600)
+                            },
+                            onExtendMinutes = { extraMins ->
+                                val currentEnd = maintenanceEndsAtMillis ?: nowMillis
+                                val newEnd = maxOf(currentEnd, nowMillis) + extraMins * 60_000L
+                                val baseStart = maintenanceStartsAtMillis ?: nowMillis
+                                maintenanceEndsAtMillis = newEnd
+                                maintenanceDurationMinutes = ((newEnd - baseStart) / 60_000L)
+                                    .toInt()
+                                    .coerceIn(1, 525_600)
+                            }
+                        )
 
                         OutlinedTextField(
                             value = maintenanceTitle,
@@ -450,11 +540,26 @@ fun ImaChatAdminScreen(
 
                         Button(
                             onClick = {
+                                val effectiveNow = System.currentTimeMillis()
+                                val effectiveStart = when {
+                                    scheduleCustomStart && maintenanceStartsAtMillis != null -> maintenanceStartsAtMillis
+                                    maintenanceEnabled -> maintenanceStartsAtMillis?.takeIf { it <= effectiveNow } ?: effectiveNow
+                                    else -> maintenanceStartsAtMillis
+                                }
+                                val effectiveEnd = when {
+                                    maintenanceDurationMinutes <= 0 -> null
+                                    maintenanceEndsAtMillis != null -> maintenanceEndsAtMillis
+                                    effectiveStart != null -> effectiveStart + maintenanceDurationMinutes * 60_000L
+                                    else -> null
+                                }
                                 adminViewModel.saveMaintenanceConfig(
                                     enabled = maintenanceEnabled,
                                     title = maintenanceTitle,
                                     message = maintenanceMessage,
-                                    senderUsername = account?.username ?: "imachat"
+                                    senderUsername = account?.username ?: "imachat",
+                                    startsAtMillis = effectiveStart,
+                                    endsAtMillis = effectiveEnd,
+                                    durationMinutes = maintenanceDurationMinutes
                                 )
                             },
                             enabled = !isBusy,
@@ -477,7 +582,12 @@ fun ImaChatAdminScreen(
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (maintenanceEnabled) "Bakım Modunu Yayınla" else "Bakım Ayarlarını Kaydet",
+                                    text = when {
+                                        maintenanceEnabled && maintenanceConfig.enabled -> "Bakım Planını Güncelle"
+                                        maintenanceEnabled && scheduleCustomStart && (maintenanceStartsAtMillis ?: 0L) > nowMillis + 5_000L -> "Bakımı Planla"
+                                        maintenanceEnabled -> "Bakım Modunu Yayınla"
+                                        else -> "Bakım Ayarlarını Kaydet"
+                                    },
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -841,8 +951,11 @@ fun ImaChatAdminScreen(
 @Composable
 fun MaintenanceLockScreen(
     config: MaintenanceConfig,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    nowMillis: Long = System.currentTimeMillis()
 ) {
+    val endsAtMillis = config.endsAtMillis()
+    val startsAtMillis = config.startsAtMillis()
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -930,8 +1043,38 @@ fun MaintenanceLockScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (endsAtMillis != null && endsAtMillis > nowMillis) {
+                    MaintenanceCountdownTimerCard(
+                        label = "Bakımın Bitmesine Kalan Süre",
+                        targetMillis = endsAtMillis,
+                        nowMillis = nowMillis,
+                        startsAtMillis = startsAtMillis,
+                        endsAtMillis = endsAtMillis,
+                        durationMinutes = config.durationMinutes
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFD97706).copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "Bitiş süresi belirtilmedi • @imachat tarafından açılacak",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFD97706),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
                 Text(
-                    text = "Bakım süresince uygulama özelliklerine erişim geçici olarak durdurulmuştur. Yalnızca giriş ekranına dönebilirsiniz.",
+                    text = if (endsAtMillis != null) {
+                        "Süre dolduğunda bakım modu otomatik olarak kapanacak ve uygulama yeniden açılacaktır."
+                    } else {
+                        "Bakım süresince uygulama özelliklerine erişim geçici olarak durdurulmuştur. Yalnızca giriş ekranına dönebilirsiniz."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

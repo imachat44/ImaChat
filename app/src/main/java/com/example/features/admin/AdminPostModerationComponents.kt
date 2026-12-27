@@ -143,7 +143,7 @@ fun AdminPostModerationCard(
     val isWarned = post.hasModerationWarning()
     val hasMod = isRestricted || isWarned
     val cleanDesc = remember(post.description) { PostMetaUtils.cleanDescription(post.description) }
-    val videoCount = remember(post.imageUrls) { post.imageUrls.count { PostVideoUtils.isVideoMedia(it) } }
+    val videoCount = remember(post.imageUrls) { post.imageUrls.count { PostVideoUtils.isVideoMediaUrl(it) } }
     val photoCount = (post.imageUrls.size - videoCount).coerceAtLeast(0)
 
     Card(

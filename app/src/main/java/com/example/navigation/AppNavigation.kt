@@ -105,6 +105,10 @@ import com.example.features.admin.AdminControlRepository
 import com.example.features.admin.AdminControlViewModel
 import com.example.features.admin.ImaChatAdminScreen
 import com.example.features.admin.MaintenanceLockScreen
+import com.example.features.admin.MaintenanceScheduleDetailsDialog
+import com.example.features.admin.MaintenanceScheduleUtils
+import com.example.features.admin.PostModerationDialog
+import com.example.features.admin.ScheduledMaintenanceBanner
 import com.example.features.admin.SimulatedErrorScreen
 import com.example.features.auth.AccountClosureLifecycle
 import com.example.features.auth.AccountSwitcherSheet
@@ -507,7 +511,9 @@ private fun AuthenticatedImaChatShell(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val notifications by settingsViewModel.notifications.collectAsStateWithLifecycle()
     val maintenanceConfig by adminViewModel.maintenanceConfig.collectAsStateWithLifecycle()
+    val maintenanceNowMillis by adminViewModel.currentTimeMillis.collectAsStateWithLifecycle()
     val errorModeConfig by adminViewModel.errorModeConfig.collectAsStateWithLifecycle()
+    var showMaintenanceDetailsDialog by remember { mutableStateOf(false) }
     val systemNotifications by adminViewModel.systemNotifications.collectAsStateWithLifecycle()
     val myModeration by adminViewModel.myModeration.collectAsStateWithLifecycle()
     val myReports by adminViewModel.myReports.collectAsStateWithLifecycle()
@@ -938,6 +944,9 @@ private fun AuthenticatedImaChatShell(
     val totalUnreadChats = remember(allChats, uid) {
         allChats.filter { uid in it.memberUids }.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
     }
+    val hasUnseenStatuses = remember(allStories, viewedStatusIds, uid) {
+        allStories.any { it.authorUid != uid && it.id !in viewedStatusIds }
+    }
     val unreadNotificationsCount = remember(notifications) {
         notifications.count { !it.read }
     }
@@ -1095,6 +1104,10 @@ private fun AuthenticatedImaChatShell(
 
     val isOfficialImaChat = isOfficialVerifiedUsername(effectiveMyProfile?.username ?: myAccount?.username)
     val isAccountResolved = (myAccountState !is UiState.Loading) || (myPublicProfile != null)
+    var postToModerate by remember { mutableStateOf<ProfilePost?>(null) }
+    val moderatePostAction: ((ProfilePost) -> Unit)? = if (isOfficialImaChat) {
+        { post -> postToModerate = post }
+    } else null
 
     LaunchedEffect(isOfficialImaChat) {
         adminViewModel.setAdminMode(isOfficialImaChat)
@@ -1230,12 +1243,39 @@ private fun AuthenticatedImaChatShell(
         return
     }
 
-    if (maintenanceConfig.enabled && isAccountResolved && !isOfficialImaChat) {
+    LaunchedEffect(maintenanceConfig, maintenanceNowMillis, isAccountResolved, isOfficialImaChat) {
+        if (isAccountResolved && isOfficialImaChat && maintenanceConfig.isExpiredAt(maintenanceNowMillis)) {
+            adminViewModel.autoDisableExpiredMaintenanceIfNeeded(
+                config = maintenanceConfig,
+                nowMillis = maintenanceNowMillis,
+                isOfficialAdmin = true,
+                adminUsername = myAccount?.username ?: "imachat"
+            )
+        }
+    }
+
+    val isMaintenanceLockedForUser = maintenanceConfig.isLockedAt(maintenanceNowMillis) &&
+        isAccountResolved && !isOfficialImaChat
+    val isMaintenanceScheduledForUser = maintenanceConfig.isScheduledAt(maintenanceNowMillis) &&
+        isAccountResolved && !isOfficialImaChat
+    val isMaintenanceActiveForAdmin = maintenanceConfig.isActiveAt(maintenanceNowMillis) &&
+        isOfficialImaChat
+
+    if (isMaintenanceLockedForUser) {
         MaintenanceLockScreen(
             config = maintenanceConfig,
+            nowMillis = maintenanceNowMillis,
             onSignOut = { settingsViewModel.signOut() }
         )
         return
+    }
+
+    if (showMaintenanceDetailsDialog && isMaintenanceScheduledForUser) {
+        MaintenanceScheduleDetailsDialog(
+            config = maintenanceConfig,
+            nowMillis = maintenanceNowMillis,
+            onDismiss = { showMaintenanceDetailsDialog = false }
+        )
     }
 
     val isErrorModeActiveForUser = errorModeConfig.enabled && isAccountResolved && !isOfficialImaChat
@@ -1276,78 +1316,22 @@ private fun AuthenticatedImaChatShell(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (!isFullScreenOverlay) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                            thickness = 0.5.dp
-                        )
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp,
-                            windowInsets = WindowInsets(0, 0, 0, 0),
-                            modifier = Modifier.height(64.dp)
-                        ) {
-                            visibleTabs.forEach { tab ->
-                                val selected = currentTab == tab
-                                val label = tab.title(strings)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        if (tab == MainTab.CHANNELS && currentTab == MainTab.CHANNELS && channelsSectionTab == 1) {
-                                            profileViewModel.refreshPublicPostsFeed()
-                                        } else {
-                                            currentTab = tab
-                                        }
-                                    },
-                                    modifier = Modifier.testTag(tab.testTag),
-                                    icon = {
-                                        val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                        if (tab == MainTab.CHAT && totalUnreadChats > 0) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                                    ) {
-                                                        Text(
-                                                            text = if (totalUnreadChats > 99) "99+" else totalUnreadChats.toString(),
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
-                                                }
-                                            ) {
-                                                Icon(icon, contentDescription = label)
-                                            }
-                                        } else {
-                                            Icon(icon, contentDescription = label)
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    )
-                                )
-                            }
+                ImaChatBottomNavBar(
+                    visibleTabs = visibleTabs,
+                    currentTab = currentTab,
+                    strings = strings,
+                    totalUnreadChats = totalUnreadChats,
+                    hasUnseenStatuses = hasUnseenStatuses,
+                    profilePhotoUrl = effectiveMyProfile?.photoUrl,
+                    profileDisplayName = effectiveMyProfile?.displayName?.ifBlank { effectiveMyProfile.username }.orEmpty(),
+                    onTabSelected = { tab ->
+                        if (tab == MainTab.CHANNELS && currentTab == MainTab.CHANNELS && channelsSectionTab == 1) {
+                            profileViewModel.refreshPublicPostsFeed()
+                        } else {
+                            currentTab = tab
                         }
                     }
-                }
+                )
             }
         }
     ) { outerPadding ->
@@ -1372,12 +1356,31 @@ private fun AuthenticatedImaChatShell(
                         onLeave = { groupCallsViewModel.leaveCurrentCall() }
                     )
                 }
-                if (maintenanceConfig.enabled && isOfficialImaChat && !showAdminPanel && !isFullScreenOverlay) {
+                if (isMaintenanceScheduledForUser && !isFullScreenOverlay) {
+                    ScheduledMaintenanceBanner(
+                        config = maintenanceConfig,
+                        nowMillis = maintenanceNowMillis,
+                        onClick = { showMaintenanceDetailsDialog = true }
+                    )
+                }
+                if (isMaintenanceActiveForAdmin && !showAdminPanel && !isFullScreenOverlay) {
+                    val adminBannerText = when {
+                        maintenanceConfig.isScheduledAt(maintenanceNowMillis) -> {
+                            val rem = (maintenanceConfig.startsAtMillis() ?: maintenanceNowMillis) - maintenanceNowMillis
+                            "Planlı Bakım • ${MaintenanceScheduleUtils.formatCompactCountdown(rem)} sonra (düzenle)"
+                        }
+                        maintenanceConfig.endsAtMillis() != null -> {
+                            val rem = (maintenanceConfig.endsAtMillis() ?: maintenanceNowMillis) - maintenanceNowMillis
+                            "Bakım Modu Açık • Kalan: ${MaintenanceScheduleUtils.formatCompactCountdown(rem)} (düzenle)"
+                        }
+                        else -> "Bakım Modu Açık (@imachat yönetim için dokunun)"
+                    }
                     androidx.compose.material3.Surface(
                         color = androidx.compose.ui.graphics.Color(0xFFD97706),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showAdminPanel = true }
+                            .testTag("imachat_maintenance_banner")
                     ) {
                         Row(
                             modifier = Modifier
@@ -1394,7 +1397,7 @@ private fun AuthenticatedImaChatShell(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Bakım Modu Açık (@imachat yönetim için dokunun)",
+                                text = adminBannerText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = androidx.compose.ui.graphics.Color.White,
                                 fontWeight = FontWeight.SemiBold
@@ -1414,7 +1417,7 @@ private fun AuthenticatedImaChatShell(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (maintenanceConfig.enabled) Modifier
+                                    if (isMaintenanceActiveForAdmin) Modifier
                                     else Modifier.statusBarsPadding()
                                 )
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1525,7 +1528,9 @@ private fun AuthenticatedImaChatShell(
                                         runWithMicrophonePermission {
                                             callsViewModel.startVoiceCall(me, target)
                                         }
-                                    }
+                                    },
+                                    isOfficialImaChat = isOfficialImaChat,
+                                    onModeratePost = moderatePostAction
                                 )
                             } else {
                                 UserNotFoundProfileScreen(onBack = returnFromInspectedProfile)
@@ -1584,7 +1589,9 @@ private fun AuthenticatedImaChatShell(
                         onBack = {
                             inspectedOwnProfileFromStatus = false
                             statusViewerSession = statusViewerSession?.copy(pausedForProfile = false)
-                        }
+                        },
+                        isOfficialImaChat = isOfficialImaChat,
+                        onModeratePost = moderatePostAction
                     )
                 }
 
@@ -1702,7 +1709,9 @@ private fun AuthenticatedImaChatShell(
                                 inspectedUserUid = targetUid
                             }
                         },
-                        onBack = { selectedSettingsCategoryName = null }
+                        onBack = { selectedSettingsCategoryName = null },
+                        isOfficialImaChat = isOfficialImaChat,
+                        onModeratePost = moderatePostAction
                     )
                 }
 
@@ -1872,7 +1881,8 @@ private fun AuthenticatedImaChatShell(
                                             if (targetUid.isNotBlank() && targetUid != uid) {
                                                 inspectedUserUid = targetUid
                                             }
-                                        }
+                                        },
+                                        onModeratePost = moderatePostAction
                                     )
                                 }
                             }
@@ -1910,7 +1920,9 @@ private fun AuthenticatedImaChatShell(
                                     switchAuthViewModel.clearMessages()
                                     showAccountSwitcherSheet = true
                                 },
-                                autoPlayPostVideos = appearanceState.autoPlayPostVideos
+                                autoPlayPostVideos = appearanceState.autoPlayPostVideos,
+                                isOfficialImaChat = isOfficialImaChat,
+                                onModeratePost = moderatePostAction
                             )
                         }
                     }
@@ -2113,6 +2125,8 @@ private fun AuthenticatedImaChatShell(
             onMinimize = { callsViewModel.setMinimized(true) },
             onToggleCamera = { callsViewModel.toggleCamera() },
             onSwitchCamera = { callsViewModel.switchCamera() },
+            onStartScreenShare = { data -> callsViewModel.startScreenShare(data) },
+            onStopScreenShare = { callsViewModel.stopScreenShare() },
             onAttachLocalRenderer = { r, isPip -> callsViewModel.attachLocalVideoRenderer(r, isPip) },
             onAttachRemoteRenderer = { r, isPip -> callsViewModel.attachRemoteVideoRenderer(r, isPip) },
             onDetachLocalRenderer = { r -> callsViewModel.detachLocalVideoRenderer(r) },
@@ -2167,6 +2181,8 @@ private fun AuthenticatedImaChatShell(
             onToggleMute = { groupCallsViewModel.toggleMute() },
             onToggleCamera = { groupCallsViewModel.toggleCamera() },
             onSwitchCamera = { groupCallsViewModel.switchCamera() },
+            onStartScreenShare = { data -> groupCallsViewModel.startScreenShare(data) },
+            onStopScreenShare = { groupCallsViewModel.stopScreenShare() },
             onToggleSpeakerQuick = { groupCallsViewModel.toggleSpeakerQuick() },
             onSelectRoute = { route -> groupCallsViewModel.selectAudioRoute(route) },
             onMinimize = { groupCallsViewModel.setMinimized(true) },
@@ -2241,5 +2257,37 @@ private fun AuthenticatedImaChatShell(
             },
             onDismiss = dismissInvitePreview
         )
+    }
+
+    if (isOfficialImaChat) {
+        val adminHandle = effectiveMyProfile?.username?.ifBlank { myAccount?.username.orEmpty() }
+            ?.ifBlank { "imachat" } ?: "imachat"
+        postToModerate?.let { targetPost ->
+            PostModerationDialog(
+                post = targetPost,
+                isBusy = adminBusy,
+                onDismiss = { postToModerate = null },
+                onConfirmWarn = { reason ->
+                    adminViewModel.warnPost(targetPost, reason, adminHandle) {
+                        postToModerate = null
+                    }
+                },
+                onConfirmRestrict = { days, label, reason ->
+                    adminViewModel.restrictPost(targetPost, days, label, reason, adminHandle) {
+                        postToModerate = null
+                    }
+                },
+                onConfirmDelete = { reason ->
+                    adminViewModel.deletePostByAdmin(targetPost, reason, adminHandle) {
+                        postToModerate = null
+                    }
+                },
+                onClearModeration = {
+                    adminViewModel.clearPostModeration(targetPost, adminHandle) {
+                        postToModerate = null
+                    }
+                }
+            )
+        }
     }
 }

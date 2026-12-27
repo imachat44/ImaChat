@@ -1058,7 +1058,7 @@ private fun StatusMiniThumbnail(
         modifier = Modifier
             .size(width = 52.dp, height = 70.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(parseColorSafe(story.backgroundColorHex, Color(0xFF1E293B)))
+            .background(parseStatusBackgroundBrush(story.backgroundColorHex, Color(0xFF1E293B)))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {

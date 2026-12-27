@@ -2,6 +2,7 @@ package com.example.features.calls
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -46,12 +47,15 @@ data class ActiveGroupCallState(
     val isMuted: Boolean = false,
     val isVideo: Boolean = false,
     val isCameraOn: Boolean = true,
+    val isScreenSharing: Boolean = false,
     val remoteVideoActiveUids: Set<String> = emptySet(),
     val connectedPeerUids: Set<String> = emptySet(),
     val currentRoute: AudioRouteOption = AudioRouteOption.SPEAKER,
     val availableRoutes: List<AudioRouteOption> = listOf(AudioRouteOption.EARPIECE, AudioRouteOption.SPEAKER),
     val isMinimized: Boolean = false,
-    val endReason: String? = null
+    val endReason: String? = null,
+    val connectionQuality: CallConnectionQuality = CallConnectionQuality.UNKNOWN,
+    val rttMs: Int? = null
 )
 
 class GroupCallsViewModel(
@@ -87,6 +91,7 @@ class GroupCallsViewModel(
     private var candidatesJob: Job? = null
     private var timerJob: Job? = null
     private var autoCloseJob: Job? = null
+    private var statsJob: Job? = null
 
     private val offeredToUids = mutableSetOf<String>()
     private val answeredFromUids = mutableSetOf<String>()
@@ -96,6 +101,12 @@ class GroupCallsViewModel(
     private val peerReconnectJobs = mutableMapOf<String, Job>()
 
     private val engine: GroupWebRtcAudioEngine
+
+    private val screenShareStopListener: () -> Unit = {
+        if (_state.value.isScreenSharing) {
+            stopScreenShare()
+        }
+    }
 
     init {
         engine = GroupWebRtcAudioEngine(
@@ -134,6 +145,12 @@ class GroupCallsViewModel(
             }
         )
 
+        engine.setScreenShareStoppedListener {
+            _state.update { it.copy(isScreenSharing = false) }
+            _feedback.value = "Ekran paylaşımı sonlandırıldı."
+        }
+        ScreenShareServiceController.addStopListener(screenShareStopListener)
+
         viewModelScope.launch {
             activeGroupCalls.collect { calls ->
                 inspectIncomingGroupCalls(calls)
@@ -161,13 +178,24 @@ class GroupCallsViewModel(
                     st.copy(
                         phase = GroupCallPhase.CONNECTED,
                         connectedPeerUids = st.connectedPeerUids + remoteUid,
-                        statusText = "Bağlandı"
+                        statusText = "Bağlandı",
+                        connectionQuality = if (st.connectionQuality == CallConnectionQuality.RECONNECTING ||
+                            st.connectionQuality == CallConnectionQuality.UNKNOWN
+                        ) {
+                            CallConnectionQuality.GOOD
+                        } else {
+                            st.connectionQuality
+                        }
                     )
                 }
                 startTimerIfNeeded()
+                startStatsPollingIfNeeded()
             }
             PeerConnection.IceConnectionState.DISCONNECTED -> {
                 engine.setPeerVideoConstrained(remoteUid, true)
+                _state.update { st ->
+                    st.copy(connectionQuality = CallConnectionQuality.RECONNECTING)
+                }
                 if (peerReconnectJobs[remoteUid]?.isActive != true) {
                     peerReconnectJobs[remoteUid] = viewModelScope.launch {
                         delay(2_500L)
@@ -181,7 +209,10 @@ class GroupCallsViewModel(
                 engine.setPeerVideoConstrained(remoteUid, true)
                 engine.restartIce(remoteUid)
                 _state.update { st ->
-                    st.copy(connectedPeerUids = st.connectedPeerUids - remoteUid)
+                    st.copy(
+                        connectedPeerUids = st.connectedPeerUids - remoteUid,
+                        connectionQuality = if (st.connectedPeerUids.size <= 1) CallConnectionQuality.RECONNECTING else st.connectionQuality
+                    )
                 }
             }
             PeerConnection.IceConnectionState.CLOSED -> {
@@ -191,6 +222,25 @@ class GroupCallsViewModel(
                 }
             }
             else -> {}
+        }
+    }
+
+    private fun startStatsPollingIfNeeded() {
+        if (statsJob?.isActive == true) return
+        statsJob = viewModelScope.launch {
+            while (true) {
+                delay(3_000L)
+                val st = _state.value
+                if (st.phase == GroupCallPhase.CONNECTED && st.connectedPeerUids.isNotEmpty()) {
+                    engine.pollConnectionStats { quality, rtt ->
+                        _state.update { cur ->
+                            if (cur.phase == GroupCallPhase.CONNECTED && cur.connectedPeerUids.isNotEmpty()) {
+                                cur.copy(connectionQuality = quality, rttMs = rtt)
+                            } else cur
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -512,8 +562,45 @@ class GroupCallsViewModel(
     }
 
     fun switchCamera() {
-        if (!_state.value.isVideo) return
+        if (!_state.value.isVideo || _state.value.isScreenSharing) return
         engine.switchCamera()
+    }
+
+    fun startScreenShare(permissionData: Intent) {
+        if (!_state.value.isVideo) {
+            _feedback.value = "Ekran paylaşımı yalnızca görüntülü grup aramalarında kullanılabilir."
+            return
+        }
+        viewModelScope.launch {
+            val groupName = _state.value.call?.groupName?.ifBlank { "Grup araması" } ?: "Grup araması"
+            ScreenShareServiceController.start(
+                context = context,
+                title = "Ekran paylaşılıyor",
+                body = "$groupName görüşmesinde ekranınız paylaşılıyor."
+            )
+            var waited = 0L
+            while (!ScreenShareServiceController.isServiceRunning && waited < 1500L) {
+                delay(50L)
+                waited += 50L
+            }
+            engine.startScreenShare(
+                mediaProjectionData = permissionData,
+                onStarted = {
+                    _state.update { it.copy(isScreenSharing = true) }
+                    _feedback.value = "Ekran paylaşımı başladı. Göstermek istediğiniz uygulamayı açabilirsiniz."
+                },
+                onError = { msg ->
+                    ScreenShareServiceController.stop(context)
+                    _state.update { it.copy(isScreenSharing = false) }
+                    _feedback.value = msg
+                }
+            )
+        }
+    }
+
+    fun stopScreenShare() {
+        engine.stopScreenShare(resumeCamera = true)
+        _state.update { it.copy(isScreenSharing = false) }
     }
 
     fun attachLocalVideoRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = false) {
@@ -709,6 +796,7 @@ class GroupCallsViewModel(
                 phase = GroupCallPhase.ENDED,
                 statusText = message,
                 endReason = message,
+                isScreenSharing = false,
                 remoteVideoActiveUids = emptySet(),
                 connectedPeerUids = emptySet(),
                 isMinimized = false
@@ -728,15 +816,18 @@ class GroupCallsViewModel(
         peerSignalsJob?.cancel()
         candidatesJob?.cancel()
         timerJob?.cancel()
+        statsJob?.cancel()
         peerReconnectJobs.values.forEach { it.cancel() }
         peerReconnectJobs.clear()
         callDocJob = null
         peerSignalsJob = null
         candidatesJob = null
         timerJob = null
+        statsJob = null
     }
 
     override fun onCleared() {
+        ScreenShareServiceController.removeStopListener(screenShareStopListener)
         cancelJobs()
         autoCloseJob?.cancel()
         engine.destroy()

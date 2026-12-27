@@ -286,8 +286,8 @@ fun ProfilePostsSection(
                 }
             }
         } else {
-            val sortedPosts = remember(posts) {
-                posts.sortedWith(
+            val sortedPosts = remember(visiblePosts) {
+                visiblePosts.sortedWith(
                     compareByDescending<ProfilePost> {
                         PostMetaUtils.parsePostMeta(it.description).isPinned
                     }.thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
@@ -316,36 +316,14 @@ fun ProfilePostsSection(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
-                } else if (onModerateClick != null) {
-                    IconButton(
-                        onClick = onModerateClick,
-                        modifier = Modifier.testTag("moderate_post_${post.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Gavel,
-                            contentDescription = "Gönderi moderasyonu",
-                            tint = if (post.isModerationRestricted()) ErrorRed else Color(0xFFD97706),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
-            }
-
-            if (post.isModerationActive()) {
-                PostModerationStatusPill(
-                    post = post,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 8.dp)
-                )
             }
         }
 
         Spacer(modifier = Modifier.height(72.dp))
     }
 
-    val activeDetailPost = selectedDetailPostId?.let { id -> posts.firstOrNull { it.id == id } }
+    val activeDetailPost = selectedDetailPostId?.let { id -> visiblePosts.firstOrNull { it.id == id } }
     if (activeDetailPost != null) {
         val likes by remember(activeDetailPost.id) {
             profileViewModel.observePostLikes(activeDetailPost.id)
@@ -952,7 +930,29 @@ fun ProfilePostCard(
                             )
                         }
                     }
+                } else if (onModerateClick != null) {
+                    IconButton(
+                        onClick = onModerateClick,
+                        modifier = Modifier.testTag("moderate_post_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gavel,
+                            contentDescription = "Gönderi moderasyonu",
+                            tint = if (post.isModerationRestricted()) ErrorRed else Color(0xFFD97706),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
+            }
+
+            if (post.isModerationActive()) {
+                PostModerationStatusPill(
+                    post = post,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 8.dp)
+                )
             }
 
             if (postMeta.isPinned) {

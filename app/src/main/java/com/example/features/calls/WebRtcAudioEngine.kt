@@ -2,9 +2,12 @@ package com.example.features.calls
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.projection.MediaProjection
 import androidx.core.content.ContextCompat
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -53,6 +56,7 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
+import org.webrtc.ScreenCapturerAndroid
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -71,6 +75,65 @@ internal object WebRtcRuntime {
             )
             isFactoryInitialized = true
         }
+    }
+}
+
+internal fun mapStatsToCallQuality(
+    rttMs: Int?,
+    packetLossPct: Double?
+): CallConnectionQuality {
+    val loss = packetLossPct ?: 0.0
+    val rtt = rttMs ?: return when {
+        loss >= 8.0 -> CallConnectionQuality.POOR
+        loss >= 3.0 -> CallConnectionQuality.FAIR
+        else -> CallConnectionQuality.GOOD
+    }
+    return when {
+        rtt <= 90 && loss < 1.5 -> CallConnectionQuality.EXCELLENT
+        rtt <= 180 && loss < 4.0 -> CallConnectionQuality.GOOD
+        rtt <= 320 && loss < 8.0 -> CallConnectionQuality.FAIR
+        else -> CallConnectionQuality.POOR
+    }
+}
+
+internal fun evaluatePeerConnectionQuality(
+    pc: PeerConnection,
+    onResult: (CallConnectionQuality, Int?) -> Unit
+) {
+    runCatching {
+        pc.getStats { report ->
+            var rttMs: Int? = null
+            var packetsLost = 0L
+            var packetsReceived = 0L
+            report.statsMap.values.forEach { stats ->
+                when (stats.type) {
+                    "candidate-pair" -> {
+                        val nominated = stats.members["nominated"] == true
+                        val state = stats.members["state"] as? String
+                        if (nominated || state == "succeeded") {
+                            val rttSec = (stats.members["currentRoundTripTime"] as? Number)?.toDouble()
+                            if (rttSec != null && rttSec >= 0.0) {
+                                val candidateMs = (rttSec * 1000.0).toInt().coerceAtLeast(1)
+                                if (rttMs == null || nominated) {
+                                    rttMs = candidateMs
+                                }
+                            }
+                        }
+                    }
+                    "inbound-rtp" -> {
+                        val lost = (stats.members["packetsLost"] as? Number)?.toLong() ?: 0L
+                        val recv = (stats.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                        if (lost > 0L) packetsLost += lost
+                        if (recv > 0L) packetsReceived += recv
+                    }
+                }
+            }
+            val total = packetsLost + packetsReceived
+            val lossPct = if (total >= 20L) (packetsLost.toDouble() * 100.0 / total.toDouble()) else 0.0
+            onResult(mapStatsToCallQuality(rttMs, lossPct), rttMs)
+        }
+    }.onFailure {
+        onResult(CallConnectionQuality.UNKNOWN, null)
     }
 }
 
@@ -107,6 +170,12 @@ class WebRtcAudioEngine(
     private var localVideoTrack: VideoTrack? = null
     private var remoteVideoTrack: VideoTrack? = null
     private var localVideoSender: RtpSender? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenSurfaceTextureHelper: SurfaceTextureHelper? = null
+    private var screenVideoSource: VideoSource? = null
+    private var screenVideoTrack: VideoTrack? = null
+    @Volatile
+    private var isScreenSharingActive: Boolean = false
     private var isVideoEnabled: Boolean = false
     private var isCameraFront: Boolean = true
     private var isCameraEnabled: Boolean = true
@@ -118,11 +187,14 @@ class WebRtcAudioEngine(
     private var cameraFreezeRecoveryScheduled: Boolean = false
     private var onRemoteVideoTrack: ((VideoTrack?) -> Unit)? = null
     private var onCameraStartFailed: ((String) -> Unit)? = null
+    private var onScreenShareStopped: (() -> Unit)? = null
     private val initializedRenderers: MutableSet<SurfaceViewRenderer> =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
     private val eglLock = Any()
     @Volatile
     private var isReleasing: Boolean = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var preferredSpeakerDefault: Boolean = false
 
     private val iceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
@@ -227,6 +299,7 @@ class WebRtcAudioEngine(
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
 
+        preferredSpeakerDefault = defaultSpeaker
         val routes = queryAvailableAudioRoutes()
         val initialRoute = when {
             AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
@@ -234,7 +307,52 @@ class WebRtcAudioEngine(
             defaultSpeaker && AudioRouteOption.SPEAKER in routes -> AudioRouteOption.SPEAKER
             else -> routes.firstOrNull() ?: AudioRouteOption.SPEAKER
         }
+        registerAudioDeviceCallback()
         selectAudioRoute(initialRoute)
+    }
+
+    private fun registerAudioDeviceCallback() {
+        if (audioDeviceCallback != null) return
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (!audioModeActive || isReleasing) return
+                val routes = queryAvailableAudioRoutes()
+                val autoTarget = when {
+                    AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
+                    AudioRouteOption.WIRED_HEADSET in routes && currentRoute != AudioRouteOption.BLUETOOTH -> AudioRouteOption.WIRED_HEADSET
+                    else -> currentRoute
+                }
+                if (autoTarget != currentRoute) {
+                    selectAudioRoute(autoTarget)
+                } else {
+                    onAvailableRoutesChanged(routes, currentRoute)
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (!audioModeActive || isReleasing) return
+                val routes = queryAvailableAudioRoutes()
+                if (currentRoute !in routes) {
+                    val fallback = when {
+                        AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
+                        AudioRouteOption.WIRED_HEADSET in routes -> AudioRouteOption.WIRED_HEADSET
+                        preferredSpeakerDefault && AudioRouteOption.SPEAKER in routes -> AudioRouteOption.SPEAKER
+                        else -> routes.firstOrNull() ?: AudioRouteOption.EARPIECE
+                    }
+                    selectAudioRoute(fallback)
+                } else {
+                    onAvailableRoutesChanged(routes, currentRoute)
+                }
+            }
+        }
+        audioDeviceCallback = callback
+        runCatching { audioManager.registerAudioDeviceCallback(callback, mainHandler) }
+    }
+
+    private fun unregisterAudioDeviceCallback() {
+        val cb = audioDeviceCallback ?: return
+        audioDeviceCallback = null
+        runCatching { audioManager.unregisterAudioDeviceCallback(cb) }
     }
 
     fun queryAvailableAudioRoutes(): List<AudioRouteOption> {
@@ -633,6 +751,8 @@ class WebRtcAudioEngine(
     private fun startLocalVideoCapture(createdFactory: PeerConnectionFactory, pc: PeerConnection) {
         val egl = getOrCreateEglBase() ?: throw IllegalStateException("EGL context oluşturulamadı.")
         val attempts = listOf(
+            Triple(true, 1280, 720),
+            Triple(true, 960, 540),
             Triple(true, 640, 480),
             Triple(true, 480, 360),
             Triple(false, 640, 480),
@@ -715,20 +835,28 @@ class WebRtcAudioEngine(
     }
 
     fun attachLocalRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = true) {
+        val activeLocalTrack = if (isScreenSharingActive && screenVideoTrack != null) screenVideoTrack else localVideoTrack
+        val mirrorLocal = if (isScreenSharingActive) false else isCameraFront
         if (localRenderer === renderer && renderer in initializedRenderers) {
-            runCatching { renderer.setMirror(isCameraFront) }
+            runCatching { renderer.setMirror(mirrorLocal) }
+            runCatching {
+                renderer.setScalingType(
+                    if (isScreenSharingActive) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+            }
             applyRoundedCorners(renderer, 18f, isPip)
-            val track = localVideoTrack
-            if (track != null && !isReleasing && attachedLocalTrack !== track) {
+            if (activeLocalTrack != null && !isReleasing && attachedLocalTrack !== activeLocalTrack) {
                 runCatching { attachedLocalTrack?.removeSink(renderer) }
-                runCatching { track.addSink(renderer) }
-                attachedLocalTrack = track
+                runCatching { activeLocalTrack.addSink(renderer) }
+                attachedLocalTrack = activeLocalTrack
             }
             return
         }
         localRenderer?.let { old ->
             if (!isReleasing) {
                 runCatching { localVideoTrack?.removeSink(old) }
+                runCatching { screenVideoTrack?.removeSink(old) }
                 runCatching { attachedLocalTrack?.removeSink(old) }
             }
         }
@@ -741,12 +869,17 @@ class WebRtcAudioEngine(
                 renderer.init(egl.eglBaseContext, null)
                 initializedRenderers.add(renderer)
             }
-            runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
-            runCatching { renderer.setMirror(isCameraFront) }
+            runCatching {
+                renderer.setScalingType(
+                    if (isScreenSharingActive) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+            }
+            runCatching { renderer.setMirror(mirrorLocal) }
             runCatching { renderer.setEnableHardwareScaler(true) }
             applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
-                localVideoTrack?.let { track ->
+                activeLocalTrack?.let { track ->
                     runCatching { track.addSink(renderer) }
                     attachedLocalTrack = track
                 }
@@ -832,7 +965,177 @@ class WebRtcAudioEngine(
         remoteRenderer?.let { detachRemoteRenderer(it) }
     }
 
+    fun setScreenShareStoppedListener(listener: (() -> Unit)?) {
+        onScreenShareStopped = listener
+    }
+
+    fun isScreenSharing(): Boolean = isScreenSharingActive
+
+    fun startScreenShare(
+        mediaProjectionData: Intent,
+        onStarted: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (isReleasing || !isVideoEnabled) {
+            onError("Ekran paylaşımı yalnızca görüntülü görüşmede başlatılabilir.")
+            return
+        }
+        val createdFactory = factory ?: run {
+            onError("Görüntü motoru hazır değil.")
+            return
+        }
+        val pc = peerConnection ?: run {
+            onError("Bağlantı henüz kurulmadı.")
+            return
+        }
+        stopScreenShare(resumeCamera = false)
+        try {
+            val egl = getOrCreateEglBase() ?: throw IllegalStateException("EGL context oluşturulamadı.")
+            // Pause camera while sharing screen to avoid OEM camera resource conflicts
+            runCatching { videoCapturer?.stopCapture() }
+
+            val callback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post {
+                        if (isScreenSharingActive) {
+                            stopScreenShare(resumeCamera = true)
+                            onScreenShareStopped?.invoke()
+                        }
+                    }
+                }
+            }
+
+            val capturer = ScreenCapturerAndroid(mediaProjectionData, callback)
+            val helper = SurfaceTextureHelper.create("ImaChatScreenCapture", egl.eglBaseContext)
+                ?: throw IllegalStateException("Ekran yakalama yüzeyi oluşturulamadı.")
+            val source = createdFactory.createVideoSource(true)
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            val (capW, capH, capFps) = ScreenShareServiceController.computeScreenCaptureSize(appContext)
+            capturer.startCapture(capW, capH, capFps)
+
+            val track = createdFactory.createVideoTrack("IMACHAT_SCREEN_0", source).apply {
+                setEnabled(true)
+            }
+
+            val sender = localVideoSender
+            if (sender != null) {
+                sender.setTrack(track, false)
+            } else {
+                localVideoSender = pc.addTrack(track, listOf("IMACHAT_STREAM_0"))
+            }
+
+            screenCapturer = capturer
+            screenSurfaceTextureHelper = helper
+            screenVideoSource = source
+            screenVideoTrack = track
+            isScreenSharingActive = true
+
+            // Raise bitrate slightly for sharp text clarity during screen share
+            runCatching {
+                localVideoSender?.let { s ->
+                    val params = s.parameters
+                    params?.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                    params?.encodings?.forEach { enc ->
+                        enc.maxBitrateBps = 1_800_000
+                        enc.minBitrateBps = 250_000
+                        enc.maxFramerate = 15
+                    }
+                    s.parameters = params
+                }
+            }
+
+            mainHandler.post {
+                val r = localRenderer
+                if (r != null && r in initializedRenderers) {
+                    runCatching { attachedLocalTrack?.removeSink(r) }
+                    runCatching { r.setMirror(false) }
+                    runCatching { r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
+                    runCatching { track.addSink(r) }
+                    attachedLocalTrack = track
+                }
+                onStarted()
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "startScreenShare failed: ${e.message}", e)
+            stopScreenShare(resumeCamera = true)
+            mainHandler.post {
+                onError("Ekran paylaşımı başlatılamadı: ${e.localizedMessage ?: "izin veya sistem hatası"}")
+            }
+        }
+    }
+
+    fun stopScreenShare(resumeCamera: Boolean = true) {
+        val hadActive = isScreenSharingActive ||
+            screenCapturer != null ||
+            screenVideoTrack != null ||
+            screenVideoSource != null ||
+            screenSurfaceTextureHelper != null
+        isScreenSharingActive = false
+
+        val oldScreenTrack = screenVideoTrack
+        val oldScreenSource = screenVideoSource
+        val oldScreenHelper = screenSurfaceTextureHelper
+        val oldScreenCapturer = screenCapturer
+        screenVideoTrack = null
+        screenVideoSource = null
+        screenSurfaceTextureHelper = null
+        screenCapturer = null
+
+        if (!isReleasing) {
+            runCatching { localVideoSender?.setTrack(localVideoTrack, false) }
+            setVideoQualityConstrained(false)
+        }
+
+        if (oldScreenTrack != null) {
+            localRenderer?.let { r -> runCatching { oldScreenTrack.removeSink(r) } }
+            if (attachedLocalTrack === oldScreenTrack) {
+                attachedLocalTrack = null
+            }
+        }
+        if (oldScreenCapturer != null) {
+            runCatching { oldScreenCapturer.stopCapture() }
+            runCatching { oldScreenCapturer.dispose() }
+        }
+        if (oldScreenTrack != null) {
+            runCatching { oldScreenTrack.setEnabled(false) }
+            runCatching { oldScreenTrack.dispose() }
+        }
+        if (oldScreenSource != null) {
+            runCatching { oldScreenSource.dispose() }
+        }
+        if (oldScreenHelper != null) {
+            runCatching { oldScreenHelper.dispose() }
+        }
+
+        if (hadActive) {
+            ScreenShareServiceController.stop(appContext)
+        }
+
+        if (resumeCamera && !isReleasing && isVideoEnabled) {
+            if (isCameraEnabled) {
+                runCatching { videoCapturer?.startCapture(1280, 720, 24) }
+                    .onFailure {
+                        runCatching { videoCapturer?.startCapture(640, 480, 24) }
+                    }
+            }
+            mainHandler.post {
+                val r = localRenderer
+                val camTrack = localVideoTrack
+                if (r != null && r in initializedRenderers) {
+                    runCatching { r.setMirror(isCameraFront) }
+                    runCatching { r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+                    if (camTrack != null && attachedLocalTrack !== camTrack) {
+                        runCatching { attachedLocalTrack?.removeSink(r) }
+                        runCatching { camTrack.addSink(r) }
+                        attachedLocalTrack = camTrack
+                    }
+                }
+            }
+        }
+    }
+
     fun switchCamera() {
+        if (isScreenSharingActive) return
         val capturer = videoCapturer as? CameraVideoCapturer ?: return
         try {
             capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
@@ -840,7 +1143,7 @@ class WebRtcAudioEngine(
                     isCameraFront = isFront
                     mainHandler.post {
                         val r = localRenderer
-                        if (r != null && r in initializedRenderers) {
+                        if (r != null && r in initializedRenderers && !isScreenSharingActive) {
                             runCatching { r.setMirror(isFront) }
                         }
                     }
@@ -857,7 +1160,9 @@ class WebRtcAudioEngine(
     fun setCameraEnabled(enabled: Boolean) {
         isCameraEnabled = enabled
         try {
-            localVideoTrack?.setEnabled(enabled)
+            if (!isScreenSharingActive) {
+                localVideoTrack?.setEnabled(enabled)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "setCameraEnabled failed: ${e.message}")
         }
@@ -869,9 +1174,13 @@ class WebRtcAudioEngine(
         val sender = localVideoSender ?: return
         runCatching {
             val params = sender.parameters ?: return@runCatching
-            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
-            val maxBitrate = if (constrained) 350_000 else 900_000
-            val minBitrate = if (constrained) 80_000 else 120_000
+            params.degradationPreference = if (constrained) {
+                RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            } else {
+                RtpParameters.DegradationPreference.BALANCED
+            }
+            val maxBitrate = if (constrained) 420_000 else 1_400_000
+            val minBitrate = if (constrained) 90_000 else 180_000
             val maxFps = if (constrained) 15 else 24
             params.encodings?.forEach { enc ->
                 enc.maxBitrateBps = maxBitrate
@@ -882,10 +1191,54 @@ class WebRtcAudioEngine(
         }
     }
 
+    fun pollConnectionStats(onResult: (CallConnectionQuality, Int?) -> Unit) {
+        val pc = peerConnection ?: return
+        if (isReleasing) return
+        evaluatePeerConnectionQuality(pc) { quality, rtt ->
+            mainHandler.post {
+                if (!isReleasing) onResult(quality, rtt)
+            }
+        }
+    }
+
     fun restartIce() {
         runCatching {
             peerConnection?.restartIce()
         }
+    }
+
+    fun createIceRestartOffer(
+        onOfferCreated: (String) -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
+        val pc = peerConnection ?: return onError("Arama motoru hazır değil.")
+        if (isReleasing) return
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (isVideoEnabled) "true" else "false"))
+        }
+        pc.createOffer(object : SimpleSdpObserver() {
+            override fun onCreateSuccess(desc: SessionDescription?) {
+                if (desc == null) {
+                    onError("Yeniden bağlanma daveti oluşturulamadı.")
+                    return
+                }
+                pc.setLocalDescription(object : SimpleSdpObserver() {
+                    override fun onSetSuccess() {
+                        onOfferCreated(desc.description)
+                    }
+
+                    override fun onSetFailure(error: String?) {
+                        onError(error ?: "Yerel oturum güncellenemedi.")
+                    }
+                }, desc)
+            }
+
+            override fun onCreateFailure(error: String?) {
+                onError(error ?: "Yeniden bağlanma daveti oluşturulamadı.")
+            }
+        }, constraints)
     }
 
     fun isFrontCameraActive(): Boolean = isCameraFront
@@ -1035,6 +1388,7 @@ class WebRtcAudioEngine(
     }
 
     private fun restoreAudioSession() {
+        unregisterAudioDeviceCallback()
         if (!audioModeActive) return
         audioModeActive = false
         try {
@@ -1076,13 +1430,17 @@ class WebRtcAudioEngine(
         pendingRemoteCandidates.clear()
 
         // 1. Detach sinks from tracks WITHOUT releasing SurfaceViewRenderers while Compose still holds them
-        localRenderer?.let { r -> runCatching { localVideoTrack?.removeSink(r) } }
+        localRenderer?.let { r ->
+            runCatching { localVideoTrack?.removeSink(r) }
+            runCatching { screenVideoTrack?.removeSink(r) }
+        }
         remoteRenderer?.let { r -> runCatching { remoteVideoTrack?.removeSink(r) } }
         attachedLocalTrack = null
         attachedRemoteTrack = null
         cameraFreezeRecoveryScheduled = false
 
-        // 2. Stop and dispose camera capturer first
+        // 2. Stop screen share (if active) and camera capturer first
+        stopScreenShare(resumeCamera = false)
         val capturerToClose = videoCapturer
         videoCapturer = null
         if (capturerToClose != null) {
@@ -1163,6 +1521,7 @@ class WebRtcAudioEngine(
         }
         onRemoteVideoTrack = null
         onCameraStartFailed = null
+        onScreenShareStopped = null
     }
 
     private open class SimpleSdpObserver : SdpObserver {

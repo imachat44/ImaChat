@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,13 +78,15 @@ fun PinnedMessagesBanner(
     val current = pinnedMessages[safeIndex]
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(
             width = 1.dp,
-            color = PrimaryBlue.copy(alpha = 0.25f)
+            brush = Brush.horizontalGradient(
+                listOf(PrimaryBlue.copy(alpha = 0.35f), Turquoise.copy(alpha = 0.28f))
+            )
         ),
-        shadowElevation = 2.dp,
+        shadowElevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -91,9 +95,18 @@ fun PinnedMessagesBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            PrimaryBlue.copy(alpha = 0.08f),
+                            Turquoise.copy(alpha = 0.04f),
+                            Color.Transparent
+                        )
+                    )
+                )
                 .heightIn(min = 52.dp)
                 .clickable { onBannerClick(current) }
-                .padding(start = 10.dp, end = if (canPin) 2.dp else 12.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 10.dp, end = if (canPin) 4.dp else 12.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Stacked indicator bars representing up to 3 pinned messages
@@ -116,8 +129,16 @@ fun PinnedMessagesBanner(
                             .height(barHeight)
                             .clip(RoundedCornerShape(99.dp))
                             .background(
-                                if (isSelected) PrimaryBlue
-                                else PrimaryBlue.copy(alpha = 0.28f)
+                                if (isSelected) {
+                                    Brush.verticalGradient(listOf(PrimaryBlue, Turquoise))
+                                } else {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            PrimaryBlue.copy(alpha = 0.24f),
+                                            PrimaryBlue.copy(alpha = 0.24f)
+                                        )
+                                    )
+                                }
                             )
                     )
                 }
@@ -127,15 +148,15 @@ fun PinnedMessagesBanner(
 
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(PrimaryBlue.copy(alpha = 0.14f)),
+                    .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
                     contentDescription = "Sabitlenen mesaj",
-                    tint = PrimaryBlue,
+                    tint = Color.White,
                     modifier = Modifier
                         .size(16.dp)
                         .rotate(35f)
@@ -201,12 +222,20 @@ fun PinnedMessagesBanner(
                     onClick = { onUnpinClick(current) },
                     modifier = Modifier.testTag("unpin_banner_message_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Sabitlemeyi kaldır",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Sabitlemeyi kaldır",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }

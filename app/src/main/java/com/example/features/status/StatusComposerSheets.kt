@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
@@ -138,7 +141,7 @@ internal fun StatusTextOverlayEditorSheet(
         mutableStateOf(safeEnum(initialItem?.textAlign, TextAlignOption.CENTER))
     }
 
-    val previewCanvasColor = parseColorSafe(previewBgColorHex, PrimaryBlue)
+    val previewCanvasBrush = parseStatusBackgroundBrush(previewBgColorHex, PrimaryBlue)
     val previewTextColor = parseColorSafe(textColorHex, Color.White)
     val previewPillColor = if (bgColorHex == "TRANSPARENT") {
         Color.Transparent
@@ -175,28 +178,31 @@ internal fun StatusTextOverlayEditorSheet(
                 }
             }
 
-            // Live WYSIWYG Preview Box
+            // Live WYSIWYG Preview Box with Gradient Support
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = previewCanvasColor,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(previewCanvasBrush)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(previewPillColor)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 13.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = text.ifBlank { "Önizleme metni" },
-                            color = if (text.isBlank()) previewTextColor.copy(alpha = 0.55f) else previewTextColor,
+                            color = if (text.isBlank()) previewTextColor.copy(alpha = 0.58f) else previewTextColor,
                             fontSize = fontSize.toInt().coerceIn(14, 34).sp,
                             fontWeight = FontWeight.SemiBold,
                             style = MaterialTheme.typography.bodyLarge.copy(
@@ -212,10 +218,48 @@ internal fun StatusTextOverlayEditorSheet(
                 }
             }
 
+            // One-tap Text Style Presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                STUDIO_TEXT_STYLE_PRESETS.forEach { preset ->
+                    val isPresetActive = kotlin.math.abs(fontSize - preset.fontSizeSp) < 2f &&
+                        textColorHex.equals(preset.textColorHex, ignoreCase = true) &&
+                        bgColorHex.equals(preset.bgColorHex, ignoreCase = true)
+                    Surface(
+                        onClick = {
+                            fontSize = preset.fontSizeSp
+                            textColorHex = preset.textColorHex
+                            bgColorHex = preset.bgColorHex
+                            alignOption = preset.align
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isPresetActive) PrimaryBlue.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isPresetActive) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isPresetActive) PrimaryBlue else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it.take(400) },
                 label = { Text("Metninizi yazın (@kullanici ile etiketleyin)") },
+                supportingText = { Text("${text.length}/400") },
                 maxLines = 4,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Default),
                 shape = RoundedCornerShape(14.dp),
@@ -359,6 +403,7 @@ internal fun StatusTextOverlayEditorSheet(
                             val isClear = hex == "TRANSPARENT"
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(if (isClear) MaterialTheme.colorScheme.surface else parseColorSafe(hex, Color.Black))
@@ -902,7 +947,38 @@ internal fun StatusStudioSettingsSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Arka Plan Rengi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Arka Plan Teması", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        STUDIO_THEME_PRESETS.forEach { preset ->
+                            val selected = bgColorHex.equals(preset.bgSpec, ignoreCase = true)
+                            Surface(
+                                onClick = { onSelectBgColor(preset.bgSpec) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(parseStatusBackgroundBrush(preset.bgSpec))
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -956,6 +1032,7 @@ internal fun StudioColorCircle(
 ) {
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(color)
@@ -986,26 +1063,19 @@ internal fun parseColorSafe(hex: String, fallback: Color): Color {
     }
 }
 
-internal data class StudioThemePreset(
-    val label: String,
-    val bgHex: String
-)
-
-internal val STUDIO_THEME_PRESETS = listOf(
-    StudioThemePreset("Okyanus", "#2878F0"),
-    StudioThemePreset("Turkuaz", "#0D9488"),
-    StudioThemePreset("Neon Mor", "#6D28D9"),
-    StudioThemePreset("Gün Batımı", "#F97316"),
-    StudioThemePreset("Kiraz", "#E11D48"),
-    StudioThemePreset("Zümrüt", "#059669"),
-    StudioThemePreset("Gece", "#111827")
-)
+private enum class StickerCategory(val label: String) {
+    ALL("Tümü"),
+    TIME("Zaman"),
+    MOOD("Mod"),
+    ACTIVITY("Aktivite")
+}
 
 private data class StickerBadgeTemplate(
     val title: String,
     val badgeText: String,
     val textColorHex: String,
-    val bgColorHex: String
+    val bgColorHex: String,
+    val category: StickerCategory
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1016,24 +1086,35 @@ internal fun StatusStickerTemplateSheet(
     hasQuestionBox: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val nowTime = remember {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-    }
-    val todayDate = remember {
-        SimpleDateFormat("dd MMM", Locale.forLanguageTag("tr")).format(Date())
-    }
+    val trLocale = remember { Locale.forLanguageTag("tr") }
+    val nowTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
+    val todayDate = remember { SimpleDateFormat("dd MMM", trLocale).format(Date()) }
+    val todayDay = remember { SimpleDateFormat("EEEE", trLocale).format(Date()).replaceFirstChar { it.uppercase(trLocale) } }
+    var selectedCategory by remember { mutableStateOf(StickerCategory.ALL) }
     var customPlace by remember { mutableStateOf("") }
+    var customTag by remember { mutableStateOf("") }
 
-    val presets = remember(nowTime, todayDate) {
+    val presets = remember(nowTime, todayDate, todayDay) {
         listOf(
-            StickerBadgeTemplate("Saat", "🕒 $nowTime", "#FFFFFF", "#000000"),
-            StickerBadgeTemplate("Tarih", "📅 $todayDate", "#FFFFFF", "#2878F0"),
-            StickerBadgeTemplate("Mod", "✨ Harika Hissediyorum", "#FFFFFF", "#8664E8"),
-            StickerBadgeTemplate("Kahve", "☕ Kahve Molası", "#142D4E", "#FFFFFF"),
-            StickerBadgeTemplate("Müzik", "🎧 Şu An Dinliyorum", "#FFFFFF", "#EC4899"),
-            StickerBadgeTemplate("Odak", "🚀 Çalışma Modu", "#FFFFFF", "#10B981"),
-            StickerBadgeTemplate("Günün Notu", "📝 Günün Notu", "#FFFFFF", "#000000")
+            StickerBadgeTemplate("Saat", "🕒 $nowTime", "#FFFFFF", "#0F172A", StickerCategory.TIME),
+            StickerBadgeTemplate("Tarih", "📅 $todayDate", "#FFFFFF", "#2878F0", StickerCategory.TIME),
+            StickerBadgeTemplate("Gün", "☀️ $todayDay", "#142D4E", "#FDE047", StickerCategory.TIME),
+            StickerBadgeTemplate("Günaydın", "🌅 Günaydın", "#142D4E", "#FFFFFF", StickerCategory.TIME),
+            StickerBadgeTemplate("İyi Geceler", "🌙 İyi Geceler", "#FFFFFF", "#312E81", StickerCategory.TIME),
+            StickerBadgeTemplate("Mod", "✨ Harika Hissediyorum", "#FFFFFF", "#8664E8", StickerCategory.MOOD),
+            StickerBadgeTemplate("Mutlu", "😊 İyi Enerji", "#FFFFFF", "#EC4899", StickerCategory.MOOD),
+            StickerBadgeTemplate("Odak", "🎯 Odak Modu", "#FFFFFF", "#0D9488", StickerCategory.MOOD),
+            StickerBadgeTemplate("Günün Notu", "📝 Günün Notu", "#FFFFFF", "#111827", StickerCategory.MOOD),
+            StickerBadgeTemplate("Kahve", "☕ Kahve Molası", "#142D4E", "#FFFFFF", StickerCategory.ACTIVITY),
+            StickerBadgeTemplate("Müzik", "🎧 Şu An Dinliyorum", "#FFFFFF", "#7C3AED", StickerCategory.ACTIVITY),
+            StickerBadgeTemplate("Çalışma", "🚀 Çalışma Zamanı", "#FFFFFF", "#10B981", StickerCategory.ACTIVITY),
+            StickerBadgeTemplate("Spor", "💪 Spor Modu", "#FFFFFF", "#E11D48", StickerCategory.ACTIVITY),
+            StickerBadgeTemplate("Yolda", "🚗 Yoldayım", "#FFFFFF", "#0284C7", StickerCategory.ACTIVITY),
+            StickerBadgeTemplate("Film", "🎬 Film Keyfi", "#FFFFFF", "#1F2937", StickerCategory.ACTIVITY)
         )
+    }
+    val visiblePresets = remember(presets, selectedCategory) {
+        if (selectedCategory == StickerCategory.ALL) presets else presets.filter { it.category == selectedCategory }
     }
 
     ModalBottomSheet(
@@ -1057,12 +1138,12 @@ internal fun StatusStickerTemplateSheet(
             ) {
                 Column {
                     Text(
-                        text = "Hazır Çıkartma & Rozetler",
+                        text = "Çıkartmalar & Rozetler",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Tek dokunuşla durum tuvaline şık etiket ekle",
+                        text = "Tek dokunuşla saat, mod, konum veya etiket ekle",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1077,11 +1158,17 @@ internal fun StatusStickerTemplateSheet(
                     onDismiss()
                     onOpenQuestionBox()
                 },
-                shape = RoundedCornerShape(16.dp),
-                color = PrimaryBlue.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
                 border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(PrimaryBlue.copy(alpha = 0.16f), PurpleAccent.copy(alpha = 0.16f))
+                        )
+                    )
                     .testTag("sticker_add_question_box_button")
             ) {
                 Row(
@@ -1091,9 +1178,9 @@ internal fun StatusStickerTemplateSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(PrimaryBlue),
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(Brush.linearGradient(listOf(PrimaryBlue, PurpleAccent))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1110,11 +1197,27 @@ internal fun StatusStickerTemplateSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Özel başlık ver; izleyiciler tıklayıp sana mesaj yazsın",
+                            text = "Özel başlık ver; izleyiciler tıklayıp sana yanıt yazsın",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StickerCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat.label) },
+                        shape = RoundedCornerShape(12.dp)
+                    )
                 }
             }
 
@@ -1123,7 +1226,7 @@ internal fun StatusStickerTemplateSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                presets.forEachIndexed { idx, preset ->
+                visiblePresets.forEachIndexed { idx, preset ->
                     Surface(
                         onClick = {
                             onSelectSticker(
@@ -1141,7 +1244,7 @@ internal fun StatusStickerTemplateSheet(
                             onDismiss()
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = parseColorSafe(preset.bgColorHex, PrimaryBlue).copy(alpha = 0.88f),
+                        color = parseColorSafe(preset.bgColorHex, PrimaryBlue).copy(alpha = 0.92f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier.testTag("sticker_template_$idx")
                     ) {
@@ -1157,16 +1260,16 @@ internal fun StatusStickerTemplateSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Özel Konum / Etiket Rozeti",
+                        text = "Özel Konum & Etiket Rozeti",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -1178,7 +1281,7 @@ internal fun StatusStickerTemplateSheet(
                         OutlinedTextField(
                             value = customPlace,
                             onValueChange = { customPlace = it.take(40) },
-                            placeholder = { Text("Örn: İstanbul, Sahil...") },
+                            placeholder = { Text("📍 Konum (Örn: İstanbul)") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -1209,6 +1312,46 @@ internal fun StatusStickerTemplateSheet(
                             Text("Ekle")
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customTag,
+                            onValueChange = { customTag = it.take(28) },
+                            placeholder = { Text("#Etiket (Örn: yeniplan)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val clean = customTag.trim().removePrefix("#").replace(" ", "")
+                                if (clean.isNotEmpty()) {
+                                    onSelectSticker(
+                                        StatusOverlayItem(
+                                            id = "hash_${System.currentTimeMillis()}",
+                                            kind = "TEXT",
+                                            text = "#$clean",
+                                            fontSizeSp = 20L,
+                                            textColorHex = "#FFFFFF",
+                                            bgColorHex = "#8664E8",
+                                            textAlign = TextAlignOption.CENTER.name,
+                                            scale = 1.0
+                                        )
+                                    )
+                                    onDismiss()
+                                }
+                            },
+                            enabled = customTag.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(50.dp)
+                        ) {
+                            Text("Ekle")
+                        }
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -1223,7 +1366,8 @@ internal data class StatusDesignTemplate(
     val bgHex: String,
     val overlays: List<StatusOverlayItem>,
     val pollQuestion: String = "",
-    val pollOptions: List<String> = emptyList()
+    val pollOptions: List<String> = emptyList(),
+    val questionBoxPrompt: String = ""
 )
 
 internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
@@ -1232,14 +1376,14 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
         StatusDesignTemplate(
             id = "tpl_quote",
             title = "Günün Sözü",
-            subtitle = "Sade başlık + vurgulu söz kartı",
-            bgHex = "#142D4E",
+            subtitle = "Sade başlık + söz kartı",
+            bgHex = "#0F172A,#1E3A8A",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_q_1_$nowTs",
                     kind = "TEXT",
                     text = "✨ GÜNÜN SÖZÜ",
-                    fontSizeSp = 16L,
+                    fontSizeSp = 15L,
                     textColorHex = "#142D4E",
                     bgColorHex = "#FFFFFF",
                     textAlign = TextAlignOption.CENTER.name,
@@ -1251,7 +1395,7 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
                     id = "tpl_q_2_$nowTs",
                     kind = "TEXT",
                     text = "Küçük adımlar büyük\ndeğişimlerin başlangıcıdır.",
-                    fontSizeSp = 24L,
+                    fontSizeSp = 23L,
                     textColorHex = "#FFFFFF",
                     bgColorHex = "TRANSPARENT",
                     textAlign = TextAlignOption.CENTER.name,
@@ -1264,48 +1408,37 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
         StatusDesignTemplate(
             id = "tpl_qa",
             title = "Soru - Cevap",
-            subtitle = "Takipçilerinle sohbet başlat",
-            bgHex = "#6D28D9",
+            subtitle = "Etkileşimli soru kutusu",
+            bgHex = "#6D28D9,#EC4899",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_qa_1_$nowTs",
                     kind = "TEXT",
-                    text = "💬 Bana İstediğini Sor",
-                    fontSizeSp = 22L,
+                    text = "💬 Merak Ettiklerini Sor",
+                    fontSizeSp = 20L,
                     textColorHex = "#FFFFFF",
                     bgColorHex = "#000000",
                     textAlign = TextAlignOption.CENTER.name,
                     x = 0.0,
-                    y = -0.10,
-                    scale = 1.05
-                ),
-                StatusOverlayItem(
-                    id = "tpl_qa_2_$nowTs",
-                    kind = "TEXT",
-                    text = "Yoruma yaz, yanıtlayayım 👇",
-                    fontSizeSp = 18L,
-                    textColorHex = "#FFFFFF",
-                    bgColorHex = "TRANSPARENT",
-                    textAlign = TextAlignOption.CENTER.name,
-                    x = 0.0,
-                    y = 0.08,
+                    y = -0.18,
                     scale = 1.0
                 )
-            )
+            ),
+            questionBoxPrompt = "Bana istediğini sor 👇"
         ),
         StatusDesignTemplate(
             id = "tpl_poll",
             title = "Hızlı Anket",
-            subtitle = "Hazır soru + 2 seçenekli anket",
-            bgHex = "#2878F0",
+            subtitle = "Hazır 2 seçenekli anket",
+            bgHex = "#1E40AF,#06B6D4",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_p_1_$nowTs",
                     kind = "TEXT",
                     text = "📊 Sen Hangisini Seçersin?",
-                    fontSizeSp = 22L,
+                    fontSizeSp = 21L,
                     textColorHex = "#FFFFFF",
-                    bgColorHex = "#142D4E",
+                    bgColorHex = "#0F172A",
                     textAlign = TextAlignOption.CENTER.name,
                     x = 0.0,
                     y = -0.22,
@@ -1318,8 +1451,8 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
         StatusDesignTemplate(
             id = "tpl_coffee",
             title = "Günlük Mod",
-            subtitle = "Sıcak tonlarda kahve & mod kartı",
-            bgHex = "#F97316",
+            subtitle = "Sıcak kahve & mola kartı",
+            bgHex = "#F97316,#E11D48",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_c_1_$nowTs",
@@ -1334,7 +1467,7 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
                     id = "tpl_c_2_$nowTs",
                     kind = "TEXT",
                     text = "Kısa bir mola zamanı",
-                    fontSizeSp = 24L,
+                    fontSizeSp = 23L,
                     textColorHex = "#142D4E",
                     bgColorHex = "#FFFFFF",
                     textAlign = TextAlignOption.CENTER.name,
@@ -1347,14 +1480,14 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
         StatusDesignTemplate(
             id = "tpl_announce",
             title = "Minimal Duyuru",
-            subtitle = "Koyu zemin + dikkat çeken başlık",
-            bgHex = "#111827",
+            subtitle = "Koyu zemin + net başlık",
+            bgHex = "#0B1120,#1E293B",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_a_1_$nowTs",
                     kind = "TEXT",
                     text = "📢 DUYURU",
-                    fontSizeSp = 17L,
+                    fontSizeSp = 16L,
                     textColorHex = "#FFFFFF",
                     bgColorHex = "#2878F0",
                     textAlign = TextAlignOption.CENTER.name,
@@ -1365,7 +1498,7 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
                 StatusOverlayItem(
                     id = "tpl_a_2_$nowTs",
                     kind = "TEXT",
-                    text = "Buraya dokunup duyuru metnini düzenle",
+                    text = "Çift dokunup duyuru\nmetnini düzenle",
                     fontSizeSp = 22L,
                     textColorHex = "#FFFFFF",
                     bgColorHex = "TRANSPARENT",
@@ -1379,8 +1512,8 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
         StatusDesignTemplate(
             id = "tpl_emerald",
             title = "Doğa & Enerji",
-            subtitle = "Ferah zümrüt palet + not etiketi",
-            bgHex = "#059669",
+            subtitle = "Ferah zümrüt palet",
+            bgHex = "#065F46,#10B981",
             overlays = listOf(
                 StatusOverlayItem(
                     id = "tpl_e_1_$nowTs",
@@ -1392,6 +1525,67 @@ internal fun buildStatusDesignTemplates(): List<StatusDesignTemplate> {
                     textAlign = TextAlignOption.CENTER.name,
                     x = 0.0,
                     y = 0.0,
+                    scale = 1.0
+                )
+            )
+        ),
+        StatusDesignTemplate(
+            id = "tpl_music_vibe",
+            title = "Müzik Modu",
+            subtitle = "Kuzey ışığı + şarkı önerisi",
+            bgHex = "#0F766E,#6366F1",
+            overlays = listOf(
+                StatusOverlayItem(
+                    id = "tpl_m_1_$nowTs",
+                    kind = "EMOJI",
+                    text = "🎧",
+                    fontSizeSp = 46L,
+                    x = 0.0,
+                    y = -0.14,
+                    scale = 1.1
+                ),
+                StatusOverlayItem(
+                    id = "tpl_m_2_$nowTs",
+                    kind = "TEXT",
+                    text = "Bugün döngüde bu var",
+                    fontSizeSp = 21L,
+                    textColorHex = "#FFFFFF",
+                    bgColorHex = "#0F172A",
+                    textAlign = TextAlignOption.CENTER.name,
+                    x = 0.0,
+                    y = 0.06,
+                    scale = 1.0
+                )
+            )
+        ),
+        StatusDesignTemplate(
+            id = "tpl_night_note",
+            title = "Gece Notu",
+            subtitle = "Kozmik koyu + altın vurgu",
+            bgHex = "#0F172A,#4C1D95",
+            overlays = listOf(
+                StatusOverlayItem(
+                    id = "tpl_n_1_$nowTs",
+                    kind = "TEXT",
+                    text = "🌙 GECE NOTU",
+                    fontSizeSp = 15L,
+                    textColorHex = "#FDE047",
+                    bgColorHex = "#000000",
+                    textAlign = TextAlignOption.CENTER.name,
+                    x = 0.0,
+                    y = -0.16,
+                    scale = 1.0
+                ),
+                StatusOverlayItem(
+                    id = "tpl_n_2_$nowTs",
+                    kind = "TEXT",
+                    text = "Yarın yeni bir sayfa,\nrahat uyu ✨",
+                    fontSizeSp = 22L,
+                    textColorHex = "#FFFFFF",
+                    bgColorHex = "TRANSPARENT",
+                    textAlign = TextAlignOption.CENTER.name,
+                    x = 0.0,
+                    y = 0.04,
                     scale = 1.0
                 )
             )
@@ -1417,7 +1611,7 @@ internal fun StatusDesignTemplateSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1434,7 +1628,7 @@ internal fun StatusDesignTemplateSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tek dokunuşla uyumlu arka plan ve yazı düzeni uygula",
+                            text = "Tek dokunuşla uyumlu gradyan ve düzen uygula",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1445,61 +1639,112 @@ internal fun StatusDesignTemplateSheet(
                 }
             }
 
-            templates.forEach { tpl ->
-                val bg = parseColorSafe(tpl.bgHex, PrimaryBlue)
-                Surface(
-                    onClick = {
-                        onApplyTemplate(tpl)
-                        onDismiss()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, bg.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("status_template_${tpl.id}")
+            templates.chunked(2).forEach { rowTemplates ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
+                    rowTemplates.forEach { tpl ->
+                        val bgBrush = parseStatusBackgroundBrush(tpl.bgHex, PrimaryBlue)
+                        Surface(
+                            onClick = {
+                                onApplyTemplate(tpl)
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
-                                .size(width = 48.dp, height = 64.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(bg)
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .testTag("status_template_${tpl.id}")
                         ) {
-                            Text(
-                                text = tpl.overlays.firstOrNull()?.text?.take(8).orEmpty(),
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                modifier = Modifier.padding(3.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(124.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(bgBrush)
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        tpl.overlays.take(2).forEach { ov ->
+                                            Text(
+                                                text = ov.text.replace("\n", " "),
+                                                color = if (ov.bgColorHex == "#FFFFFF") Color(0xFF142D4E) else Color.White,
+                                                fontSize = if (ov.kind == "EMOJI") 26.sp else 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(
+                                                        if (ov.bgColorHex == "TRANSPARENT" || ov.kind == "EMOJI") Color.Transparent
+                                                        else parseColorSafe(ov.bgColorHex, Color.Black).copy(alpha = 0.72f)
+                                                    )
+                                                    .padding(horizontal = if (ov.bgColorHex == "TRANSPARENT") 0.dp else 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (tpl.pollQuestion.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.White.copy(alpha = 0.9f)
+                                            ) {
+                                                Text(
+                                                    text = "📊 Anket",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF142D4E),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (tpl.questionBoxPrompt.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.White.copy(alpha = 0.9f)
+                                            ) {
+                                                Text(
+                                                    text = "❓ Soru Kutusu",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF142D4E),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 2.dp)) {
+                                    Text(
+                                        text = tpl.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = tpl.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tpl.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = tpl.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = "Uygula",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PrimaryBlue,
-                            fontWeight = FontWeight.Bold
-                        )
+                    }
+                    if (rowTemplates.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -1516,6 +1761,12 @@ internal fun StatusLayersSheet(
     hasPoll: Boolean,
     pollQuestion: String,
     isPollSelected: Boolean,
+    hasQuestionBox: Boolean = false,
+    questionBoxPrompt: String = "",
+    isQuestionBoxSelected: Boolean = false,
+    hasQuestionReply: Boolean = false,
+    questionReplyText: String = "",
+    isQuestionReplySelected: Boolean = false,
     hasMusic: Boolean,
     musicTitle: String,
     isMusicSelected: Boolean,
@@ -1527,6 +1778,11 @@ internal fun StatusLayersSheet(
     onSelectPoll: () -> Unit,
     onEditPoll: () -> Unit,
     onDeletePoll: () -> Unit,
+    onSelectQuestionBox: () -> Unit = {},
+    onEditQuestionBox: () -> Unit = {},
+    onDeleteQuestionBox: () -> Unit = {},
+    onSelectQuestionReply: () -> Unit = {},
+    onDeleteQuestionReply: () -> Unit = {},
     onSelectMusic: () -> Unit,
     onEditMusic: () -> Unit,
     onDeleteMusic: () -> Unit,
@@ -1571,14 +1827,14 @@ internal fun StatusLayersSheet(
                 }
             }
 
-            if (overlays.isEmpty() && !hasPoll && !hasMusic) {
+            if (overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && !hasMusic) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Tuvalde henüz katman yok. Alt menüden metin, çıkartma, emoji, anket veya müzik ekleyebilirsiniz.",
+                        text = "Tuvalde henüz katman yok. Alt menüden metin, çıkartma, emoji, anket, soru veya müzik ekleyebilirsiniz.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -1604,7 +1860,15 @@ internal fun StatusLayersSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PurpleAccent)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PurpleAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Müzik Çıkartması", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1638,7 +1902,15 @@ internal fun StatusLayersSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Poll, contentDescription = null, tint = PrimaryBlue)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PrimaryBlue.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Poll, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Anket", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1654,11 +1926,93 @@ internal fun StatusLayersSheet(
                 }
             }
 
+            if (hasQuestionBox) {
+                Surface(
+                    onClick = {
+                        onSelectQuestionBox()
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isQuestionBoxSelected) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isQuestionBoxSelected) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFA855F7).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Quiz, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Soru Sor Kutusu", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(questionBoxPrompt, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { onEditQuestionBox(); onDismiss() }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Düzenle", tint = PrimaryBlue)
+                        }
+                        IconButton(onClick = onDeleteQuestionBox) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = ErrorRed)
+                        }
+                    }
+                }
+            }
+
+            if (hasQuestionReply) {
+                Surface(
+                    onClick = {
+                        onSelectQuestionReply()
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isQuestionReplySelected) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isQuestionReplySelected) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Turquoise.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Quiz, contentDescription = null, tint = Turquoise, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Soru Yanıtı Kartı", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(questionReplyText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = onDeleteQuestionReply) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = ErrorRed)
+                        }
+                    }
+                }
+            }
+
             overlays.asReversed().forEachIndexed { revIdx, item ->
                 val isSelected = item.id == selectedOverlayId
                 val kindTitle = when (item.kind) {
                     "EMOJI" -> "Emoji"
                     "GIF" -> "GIF Çıkartması"
+                    "MENTION" -> "Kişi Etiketi"
                     else -> "Metin / Etiket"
                 }
                 val previewLabel = when (item.kind) {

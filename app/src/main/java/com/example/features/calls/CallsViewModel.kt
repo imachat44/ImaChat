@@ -2,6 +2,7 @@ package com.example.features.calls
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -52,11 +53,14 @@ data class ActiveCallState(
     val isMuted: Boolean = false,
     val isVideo: Boolean = false,
     val isCameraOn: Boolean = true,
+    val isScreenSharing: Boolean = false,
     val hasRemoteVideo: Boolean = false,
     val currentRoute: AudioRouteOption = AudioRouteOption.EARPIECE,
     val availableRoutes: List<AudioRouteOption> = listOf(AudioRouteOption.EARPIECE, AudioRouteOption.SPEAKER),
     val isMinimized: Boolean = false,
-    val endReason: String? = null
+    val endReason: String? = null,
+    val connectionQuality: CallConnectionQuality = CallConnectionQuality.UNKNOWN,
+    val rttMs: Int? = null
 )
 
 class CallsViewModel(
@@ -97,8 +101,10 @@ class CallsViewModel(
     private var iceDisconnectJob: Job? = null
     private var iceRestartAttempts: Int = 0
     private var autoCloseJob: Job? = null
+    private var statsJob: Job? = null
 
-    private var remoteAnswerApplied = false
+    private var lastAppliedAnswerSdp: String? = null
+    private var lastAppliedOfferSdp: String? = null
     private var offerHandledForCallId: String? = null
     private val processedCandidateIds = mutableSetOf<String>()
     private val ignoredIncomingCallIds = mutableSetOf<String>()
@@ -129,6 +135,12 @@ class CallsViewModel(
         }
     )
 
+    private val screenShareStopListener: () -> Unit = {
+        if (_activeCall.value.isScreenSharing) {
+            stopScreenShare()
+        }
+    }
+
     init {
         webRtcEngine.setRemoteVideoTrackListener { track ->
             _activeCall.update { it.copy(hasRemoteVideo = track != null) }
@@ -137,6 +149,11 @@ class CallsViewModel(
             _activeCall.update { it.copy(isCameraOn = false) }
             _feedback.value = msg
         }
+        webRtcEngine.setScreenShareStoppedListener {
+            _activeCall.update { it.copy(isScreenSharing = false) }
+            _feedback.value = "Ekran paylaşımı sonlandırıldı."
+        }
+        ScreenShareServiceController.addStopListener(screenShareStopListener)
         viewModelScope.launch {
             callHistory.collect { history ->
                 inspectIncomingCalls(history)
@@ -231,7 +248,8 @@ class CallsViewModel(
 
         autoCloseJob?.cancel()
         ignoredIncomingCallIds.add(incoming.id)
-        remoteAnswerApplied = false
+        lastAppliedAnswerSdp = null
+        lastAppliedOfferSdp = null
         offerHandledForCallId = null
         processedCandidateIds.clear()
 
@@ -292,7 +310,8 @@ class CallsViewModel(
         }
 
         autoCloseJob?.cancel()
-        remoteAnswerApplied = false
+        lastAppliedAnswerSdp = null
+        lastAppliedOfferSdp = null
         offerHandledForCallId = null
         processedCandidateIds.clear()
 
@@ -435,9 +454,11 @@ class CallsViewModel(
         }
     }
 
-    private fun respondToOffer(callId: String, offerSdp: String) {
-        if (offerHandledForCallId == callId) return
+    private fun respondToOffer(callId: String, offerSdp: String, isRenegotiation: Boolean = false) {
+        if (!isRenegotiation && offerHandledForCallId == callId) return
+        if (lastAppliedOfferSdp == offerSdp) return
         offerHandledForCallId = callId
+        lastAppliedOfferSdp = offerSdp
         val active = _activeCall.value.call
         webRtcEngine.handleOfferAndCreateAnswer(
             offerSdp = offerSdp,
@@ -446,26 +467,31 @@ class CallsViewModel(
                     val first = repository.acceptCallWithAnswer(
                         callId = callId,
                         answerSdp = answerSdp,
-                        callerUid = active?.callerUid.orEmpty(),
-                        calleeUid = active?.calleeUid.orEmpty()
+                        callerUid = if (isRenegotiation) "" else active?.callerUid.orEmpty(),
+                        calleeUid = if (isRenegotiation) "" else active?.calleeUid.orEmpty()
                     )
                     if (first.isFailure) {
                         delay(500L)
                         repository.acceptCallWithAnswer(
                             callId = callId,
                             answerSdp = answerSdp,
-                            callerUid = active?.callerUid.orEmpty(),
-                            calleeUid = active?.calleeUid.orEmpty()
+                            callerUid = if (isRenegotiation) "" else active?.callerUid.orEmpty(),
+                            calleeUid = if (isRenegotiation) "" else active?.calleeUid.orEmpty()
                         ).onFailure {
-                            endCurrentCall(CallStatus.ENDED, "Arama yanıtlanamadı")
+                            if (!isRenegotiation) {
+                                endCurrentCall(CallStatus.ENDED, "Arama yanıtlanamadı")
+                            }
                         }
                     }
                 }
             },
             onError = { err ->
                 Log.e("CallsViewModel", "Answer failed: $err")
-                offerHandledForCallId = null
-                endCurrentCall(CallStatus.ENDED, "Bağlantı kurulamadı")
+                if (!isRenegotiation) {
+                    offerHandledForCallId = null
+                    lastAppliedOfferSdp = null
+                    endCurrentCall(CallStatus.ENDED, "Bağlantı kurulamadı")
+                }
             }
         )
     }
@@ -568,8 +594,46 @@ class CallsViewModel(
     }
 
     fun switchCamera() {
-        if (!_activeCall.value.isVideo) return
+        if (!_activeCall.value.isVideo || _activeCall.value.isScreenSharing) return
         webRtcEngine.switchCamera()
+    }
+
+    fun startScreenShare(permissionData: Intent) {
+        if (!_activeCall.value.isVideo) {
+            _feedback.value = "Ekran paylaşımı yalnızca görüntülü aramalarda kullanılabilir."
+            return
+        }
+        viewModelScope.launch {
+            val peerName = _activeCall.value.peerDisplayName.ifBlank { "@${_activeCall.value.peerUsername}" }
+            ScreenShareServiceController.start(
+                context = context,
+                title = "Ekran paylaşılıyor",
+                body = "$peerName ile görüntülü görüşmede ekranınız paylaşılıyor."
+            )
+            // Wait briefly for Android 14+ foreground service promotion before starting MediaProjection
+            var waited = 0L
+            while (!ScreenShareServiceController.isServiceRunning && waited < 1500L) {
+                delay(50L)
+                waited += 50L
+            }
+            webRtcEngine.startScreenShare(
+                mediaProjectionData = permissionData,
+                onStarted = {
+                    _activeCall.update { it.copy(isScreenSharing = true) }
+                    _feedback.value = "Ekran paylaşımı başladı. Göstermek istediğiniz uygulamayı açabilirsiniz."
+                },
+                onError = { msg ->
+                    ScreenShareServiceController.stop(context)
+                    _activeCall.update { it.copy(isScreenSharing = false) }
+                    _feedback.value = msg
+                }
+            )
+        }
+    }
+
+    fun stopScreenShare() {
+        webRtcEngine.stopScreenShare(resumeCamera = true)
+        _activeCall.update { it.copy(isScreenSharing = false) }
     }
 
     fun attachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer, isPip: Boolean = true) {
@@ -623,6 +687,22 @@ class CallsViewModel(
         }
     }
 
+    fun hideCallsFromHistory(callIds: Collection<String>) {
+        val distinctIds = callIds.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.hideCallsFromHistory(distinctIds)
+                .onSuccess {
+                    _feedback.value = if (distinctIds.size == 1) {
+                        "Arama kaydı silindi."
+                    } else {
+                        "${distinctIds.size} arama kaydı silindi."
+                    }
+                }
+                .onFailure { _feedback.value = "Seçilen kayıtlar silinemedi." }
+        }
+    }
+
     private fun observeActiveCall(callId: String) {
         callDocJob?.cancel()
         candidatesJob?.cancel()
@@ -639,15 +719,24 @@ class CallsViewModel(
                         CallStatus.ACCEPTED.name -> {
                             ringTimeoutJob?.cancel()
                             webRtcEngine.stopRingFeedback()
-                            if (cur.isOutgoing && updated.answerSdp.isNotBlank() && !remoteAnswerApplied) {
-                                remoteAnswerApplied = true
-                                _activeCall.update { it.copy(phase = CallPhase.CONNECTING, statusText = "Bağlanıyor...") }
+                            if (cur.isOutgoing && updated.answerSdp.isNotBlank() && updated.answerSdp != lastAppliedAnswerSdp) {
+                                lastAppliedAnswerSdp = updated.answerSdp
+                                if (cur.phase != CallPhase.CONNECTED) {
+                                    _activeCall.update { it.copy(phase = CallPhase.CONNECTING, statusText = "Bağlanıyor...") }
+                                }
                                 webRtcEngine.setRemoteAnswer(
                                     answerSdp = updated.answerSdp,
                                     onError = { err ->
                                         Log.e("CallsViewModel", "Remote answer error: $err")
                                     }
                                 )
+                            } else if (!cur.isOutgoing && updated.offerSdp.isNotBlank() &&
+                                lastAppliedOfferSdp != null &&
+                                updated.offerSdp != lastAppliedOfferSdp &&
+                                (cur.phase == CallPhase.CONNECTED || cur.phase == CallPhase.CONNECTING)
+                            ) {
+                                // Peer initiated an ICE restart renegotiation
+                                respondToOffer(updated.id, updated.offerSdp, isRenegotiation = true)
                             } else if (!cur.isOutgoing && cur.phase == CallPhase.CONNECTING) {
                                 startCallTimerIfNeeded()
                             }
@@ -724,8 +813,21 @@ class CallsViewModel(
                 webRtcEngine.setVideoQualityConstrained(false)
                 webRtcEngine.stopRingFeedback()
                 ringTimeoutJob?.cancel()
-                _activeCall.update { it.copy(phase = CallPhase.CONNECTED, statusText = "Bağlandı") }
+                _activeCall.update {
+                    it.copy(
+                        phase = CallPhase.CONNECTED,
+                        statusText = "Bağlandı",
+                        connectionQuality = if (it.connectionQuality == CallConnectionQuality.RECONNECTING ||
+                            it.connectionQuality == CallConnectionQuality.UNKNOWN
+                        ) {
+                            CallConnectionQuality.GOOD
+                        } else {
+                            it.connectionQuality
+                        }
+                    )
+                }
                 startCallTimerIfNeeded()
+                startStatsPollingIfNeeded()
             }
             PeerConnection.IceConnectionState.CHECKING -> {
                 iceFailedGraceJob?.cancel()
@@ -733,7 +835,12 @@ class CallsViewModel(
             }
             PeerConnection.IceConnectionState.DISCONNECTED -> {
                 if (_activeCall.value.phase == CallPhase.CONNECTED) {
-                    _activeCall.update { it.copy(statusText = "Yeniden bağlanıyor...") }
+                    _activeCall.update {
+                        it.copy(
+                            statusText = "Yeniden bağlanıyor...",
+                            connectionQuality = CallConnectionQuality.RECONNECTING
+                        )
+                    }
                     webRtcEngine.setVideoQualityConstrained(true)
                     if (iceDisconnectJob?.isActive != true) {
                         val disconnectedCallId = _activeCall.value.call?.id
@@ -741,8 +848,7 @@ class CallsViewModel(
                             delay(2_500L)
                             val cur = _activeCall.value
                             if (cur.call?.id == disconnectedCallId && cur.phase == CallPhase.CONNECTED) {
-                                iceRestartAttempts++
-                                webRtcEngine.restartIce()
+                                performIceRestart(disconnectedCallId, cur.isOutgoing)
                             }
                         }
                     }
@@ -751,14 +857,17 @@ class CallsViewModel(
             PeerConnection.IceConnectionState.FAILED -> {
                 if (iceFailedGraceJob?.isActive == true) return
                 val failedCallId = _activeCall.value.call?.id
+                val outgoing = _activeCall.value.isOutgoing
                 _activeCall.update {
                     if (it.phase == CallPhase.CONNECTED || it.phase == CallPhase.CONNECTING) {
-                        it.copy(statusText = "Yeniden bağlanıyor...")
+                        it.copy(
+                            statusText = "Yeniden bağlanıyor...",
+                            connectionQuality = CallConnectionQuality.RECONNECTING
+                        )
                     } else it
                 }
                 webRtcEngine.setVideoQualityConstrained(true)
-                iceRestartAttempts++
-                webRtcEngine.restartIce()
+                performIceRestart(failedCallId, outgoing)
                 iceFailedGraceJob = viewModelScope.launch {
                     if (iceRestartAttempts < 2) {
                         delay(5_000L)
@@ -766,8 +875,7 @@ class CallsViewModel(
                         if (mid.call?.id == failedCallId &&
                             (mid.phase == CallPhase.CONNECTED || mid.phase == CallPhase.CONNECTING)
                         ) {
-                            iceRestartAttempts++
-                            webRtcEngine.restartIce()
+                            performIceRestart(failedCallId, mid.isOutgoing)
                         }
                         delay(11_000L)
                     } else {
@@ -782,6 +890,44 @@ class CallsViewModel(
                 }
             }
             else -> {}
+        }
+    }
+
+    private fun performIceRestart(callId: String?, isOutgoing: Boolean) {
+        iceRestartAttempts++
+        if (isOutgoing && !callId.isNullOrBlank()) {
+            webRtcEngine.createIceRestartOffer(
+                onOfferCreated = { newOfferSdp ->
+                    viewModelScope.launch {
+                        repository.updateOfferSdp(callId, newOfferSdp)
+                    }
+                },
+                onError = { err ->
+                    Log.w("CallsViewModel", "ICE restart offer failed: $err")
+                    webRtcEngine.restartIce()
+                }
+            )
+        } else {
+            webRtcEngine.restartIce()
+        }
+    }
+
+    private fun startStatsPollingIfNeeded() {
+        if (statsJob?.isActive == true) return
+        statsJob = viewModelScope.launch {
+            while (true) {
+                delay(3_000L)
+                val st = _activeCall.value
+                if (st.phase == CallPhase.CONNECTED) {
+                    webRtcEngine.pollConnectionStats { quality, rttMs ->
+                        _activeCall.update { cur ->
+                            if (cur.phase == CallPhase.CONNECTED && cur.connectionQuality != CallConnectionQuality.RECONNECTING) {
+                                cur.copy(connectionQuality = quality, rttMs = rttMs)
+                            } else cur
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -828,6 +974,7 @@ class CallsViewModel(
                 phase = CallPhase.ENDED,
                 statusText = message,
                 endReason = message,
+                isScreenSharing = false,
                 hasRemoteVideo = false,
                 isMinimized = false
             )
@@ -848,6 +995,7 @@ class CallsViewModel(
         ringTimeoutJob?.cancel()
         iceFailedGraceJob?.cancel()
         iceDisconnectJob?.cancel()
+        statsJob?.cancel()
         iceRestartAttempts = 0
         callDocJob = null
         candidatesJob = null
@@ -855,9 +1003,11 @@ class CallsViewModel(
         ringTimeoutJob = null
         iceFailedGraceJob = null
         iceDisconnectJob = null
+        statsJob = null
     }
 
     override fun onCleared() {
+        ScreenShareServiceController.removeStopListener(screenShareStopListener)
         cancelCallJobs()
         autoCloseJob?.cancel()
         webRtcEngine.destroy()

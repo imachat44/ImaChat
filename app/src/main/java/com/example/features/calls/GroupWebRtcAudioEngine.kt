@@ -2,9 +2,12 @@ package com.example.features.calls
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.projection.MediaProjection
 import androidx.core.content.ContextCompat
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -43,6 +46,7 @@ import org.webrtc.RendererCommon
 import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -75,6 +79,13 @@ class GroupWebRtcAudioEngine(
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
     private var localVideoTrack: VideoTrack? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenSurfaceTextureHelper: SurfaceTextureHelper? = null
+    private var screenVideoSource: VideoSource? = null
+    private var screenVideoTrack: VideoTrack? = null
+    @Volatile
+    private var isScreenSharingActive: Boolean = false
+    private var onScreenShareStopped: (() -> Unit)? = null
 
     private var isVideoEnabled: Boolean = false
     private var isCameraFront: Boolean = true
@@ -101,6 +112,8 @@ class GroupWebRtcAudioEngine(
     private var savedSpeakerOn: Boolean = false
     private var savedMicMuted: Boolean = false
     private var audioModeActive: Boolean = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var preferredSpeakerDefault: Boolean = true
 
     private var ringtone: Ringtone? = null
     private var ringbackTone: ToneGenerator? = null
@@ -274,6 +287,7 @@ class GroupWebRtcAudioEngine(
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
 
+        preferredSpeakerDefault = defaultSpeaker
         val routes = queryAvailableAudioRoutes()
         val initialRoute = when {
             AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
@@ -281,6 +295,7 @@ class GroupWebRtcAudioEngine(
             defaultSpeaker && AudioRouteOption.SPEAKER in routes -> AudioRouteOption.SPEAKER
             else -> routes.firstOrNull() ?: AudioRouteOption.SPEAKER
         }
+        registerAudioDeviceCallback()
         selectAudioRoute(initialRoute)
 
         ensureFactoryInitialized(appContext)
@@ -490,20 +505,28 @@ class GroupWebRtcAudioEngine(
     }
 
     fun attachLocalRenderer(renderer: SurfaceViewRenderer, isPip: Boolean = false) {
+        val activeLocalTrack = if (isScreenSharingActive && screenVideoTrack != null) screenVideoTrack else localVideoTrack
+        val mirrorLocal = if (isScreenSharingActive) false else isCameraFront
         if (localRenderer === renderer && renderer in initializedRenderers) {
-            runCatching { renderer.setMirror(isCameraFront) }
+            runCatching { renderer.setMirror(mirrorLocal) }
+            runCatching {
+                renderer.setScalingType(
+                    if (isScreenSharingActive) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+            }
             applyRoundedCorners(renderer, 18f, isPip)
-            val track = localVideoTrack
-            if (track != null && !isReleasing && attachedLocalTrack !== track) {
+            if (activeLocalTrack != null && !isReleasing && attachedLocalTrack !== activeLocalTrack) {
                 runCatching { attachedLocalTrack?.removeSink(renderer) }
-                runCatching { track.addSink(renderer) }
-                attachedLocalTrack = track
+                runCatching { activeLocalTrack.addSink(renderer) }
+                attachedLocalTrack = activeLocalTrack
             }
             return
         }
         if (!isReleasing) {
             localRenderer?.let {
                 runCatching { localVideoTrack?.removeSink(it) }
+                runCatching { screenVideoTrack?.removeSink(it) }
                 runCatching { attachedLocalTrack?.removeSink(it) }
             }
         }
@@ -516,12 +539,17 @@ class GroupWebRtcAudioEngine(
                 renderer.init(egl.eglBaseContext, null)
                 initializedRenderers.add(renderer)
             }
-            runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
-            runCatching { renderer.setMirror(isCameraFront) }
+            runCatching {
+                renderer.setScalingType(
+                    if (isScreenSharingActive) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+            }
+            runCatching { renderer.setMirror(mirrorLocal) }
             runCatching { renderer.setEnableHardwareScaler(true) }
             applyRoundedCorners(renderer, 18f, isPip)
             if (!isReleasing) {
-                localVideoTrack?.let { track ->
+                activeLocalTrack?.let { track ->
                     runCatching { track.addSink(renderer) }
                     attachedLocalTrack = track
                 }
@@ -607,7 +635,154 @@ class GroupWebRtcAudioEngine(
         }
     }
 
+    fun setScreenShareStoppedListener(listener: (() -> Unit)?) {
+        onScreenShareStopped = listener
+    }
+
+    fun startScreenShare(
+        mediaProjectionData: Intent,
+        onStarted: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (isReleasing || !isVideoEnabled) {
+            onError("Ekran paylaşımı yalnızca görüntülü grup aramasında başlatılabilir.")
+            return
+        }
+        val f = factory ?: run {
+            onError("Görüntü motoru hazır değil.")
+            return
+        }
+        stopScreenShare(resumeCamera = false)
+        try {
+            val egl = getOrCreateEglBase() ?: throw IllegalStateException("EGL context oluşturulamadı.")
+            runCatching { videoCapturer?.stopCapture() }
+
+            val callback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post {
+                        if (isScreenSharingActive) {
+                            stopScreenShare(resumeCamera = true)
+                            onScreenShareStopped?.invoke()
+                        }
+                    }
+                }
+            }
+
+            val capturer = ScreenCapturerAndroid(mediaProjectionData, callback)
+            val helper = SurfaceTextureHelper.create("ImaChatGroupScreenCapture", egl.eglBaseContext)
+                ?: throw IllegalStateException("Ekran yakalama yüzeyi oluşturulamadı.")
+            val source = f.createVideoSource(true)
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            val (capW, capH, capFps) = ScreenShareServiceController.computeScreenCaptureSize(appContext, maxSide = 1080)
+            capturer.startCapture(capW, capH, capFps)
+
+            val track = f.createVideoTrack("IMACHAT_GROUP_SCREEN_0", source).apply {
+                setEnabled(true)
+            }
+
+            videoSenders.values.forEach { sender ->
+                runCatching { sender.setTrack(track, false) }
+            }
+
+            screenCapturer = capturer
+            screenSurfaceTextureHelper = helper
+            screenVideoSource = source
+            screenVideoTrack = track
+            isScreenSharingActive = true
+
+            mainHandler.post {
+                val r = localRenderer
+                if (r != null && r in initializedRenderers) {
+                    runCatching { attachedLocalTrack?.removeSink(r) }
+                    runCatching { r.setMirror(false) }
+                    runCatching { r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
+                    runCatching { track.addSink(r) }
+                    attachedLocalTrack = track
+                }
+                onStarted()
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Group startScreenShare failed: ${e.message}", e)
+            stopScreenShare(resumeCamera = true)
+            mainHandler.post {
+                onError("Ekran paylaşımı başlatılamadı: ${e.localizedMessage ?: "izin veya sistem hatası"}")
+            }
+        }
+    }
+
+    fun stopScreenShare(resumeCamera: Boolean = true) {
+        val hadActive = isScreenSharingActive ||
+            screenCapturer != null ||
+            screenVideoTrack != null ||
+            screenVideoSource != null ||
+            screenSurfaceTextureHelper != null
+        isScreenSharingActive = false
+
+        val oldTrack = screenVideoTrack
+        val oldSource = screenVideoSource
+        val oldHelper = screenSurfaceTextureHelper
+        val oldCapturer = screenCapturer
+        screenVideoTrack = null
+        screenVideoSource = null
+        screenSurfaceTextureHelper = null
+        screenCapturer = null
+
+        if (!isReleasing) {
+            videoSenders.values.forEach { sender ->
+                runCatching { sender.setTrack(localVideoTrack, false) }
+            }
+        }
+
+        if (oldTrack != null) {
+            localRenderer?.let { r -> runCatching { oldTrack.removeSink(r) } }
+            if (attachedLocalTrack === oldTrack) {
+                attachedLocalTrack = null
+            }
+        }
+        if (oldCapturer != null) {
+            runCatching { oldCapturer.stopCapture() }
+            runCatching { oldCapturer.dispose() }
+        }
+        if (oldTrack != null) {
+            runCatching { oldTrack.setEnabled(false) }
+            runCatching { oldTrack.dispose() }
+        }
+        if (oldSource != null) {
+            runCatching { oldSource.dispose() }
+        }
+        if (oldHelper != null) {
+            runCatching { oldHelper.dispose() }
+        }
+
+        if (hadActive) {
+            ScreenShareServiceController.stop(appContext)
+        }
+
+        if (resumeCamera && !isReleasing && isVideoEnabled) {
+            if (isCameraEnabled) {
+                runCatching { videoCapturer?.startCapture(1280, 720, 24) }
+                    .onFailure {
+                        runCatching { videoCapturer?.startCapture(640, 480, 24) }
+                    }
+            }
+            mainHandler.post {
+                val r = localRenderer
+                val camTrack = localVideoTrack
+                if (r != null && r in initializedRenderers) {
+                    runCatching { r.setMirror(isCameraFront) }
+                    runCatching { r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+                    if (camTrack != null && attachedLocalTrack !== camTrack) {
+                        runCatching { attachedLocalTrack?.removeSink(r) }
+                        runCatching { camTrack.addSink(r) }
+                        attachedLocalTrack = camTrack
+                    }
+                }
+            }
+        }
+    }
+
     fun switchCamera() {
+        if (isScreenSharingActive) return
         val capturer = videoCapturer as? CameraVideoCapturer ?: return
         try {
             capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
@@ -615,7 +790,7 @@ class GroupWebRtcAudioEngine(
                     isCameraFront = isFront
                     mainHandler.post {
                         val r = localRenderer
-                        if (r != null && r in initializedRenderers) {
+                        if (r != null && r in initializedRenderers && !isScreenSharingActive) {
                             runCatching { r.setMirror(isFront) }
                         }
                     }
@@ -632,7 +807,9 @@ class GroupWebRtcAudioEngine(
 
     fun setCameraEnabled(enabled: Boolean) {
         isCameraEnabled = enabled
-        runCatching { localVideoTrack?.setEnabled(enabled) }
+        if (!isScreenSharingActive) {
+            runCatching { localVideoTrack?.setEnabled(enabled) }
+        }
     }
 
     fun getOrCreatePeerConnection(remoteUid: String): PeerConnection? {
@@ -676,7 +853,7 @@ class GroupWebRtcAudioEngine(
 
         localAudioTrack?.let { pc.addTrack(it, listOf("IMACHAT_GRP_STREAM_0")) }
         if (isVideoEnabled) {
-            val lv = localVideoTrack
+            val lv = if (isScreenSharingActive && screenVideoTrack != null) screenVideoTrack else localVideoTrack
             if (lv != null) {
                 val sender = pc.addTrack(lv, listOf("IMACHAT_GRP_STREAM_0"))
                 if (sender != null) {
@@ -713,6 +890,57 @@ class GroupWebRtcAudioEngine(
             }
             sender.parameters = params
         }
+    }
+
+    fun pollConnectionStats(onResult: (CallConnectionQuality, Int?) -> Unit) {
+        if (isReleasing) return
+        val firstPc = peerConnections.values.firstOrNull() ?: return
+        evaluatePeerConnectionQuality(firstPc) { quality, rtt ->
+            mainHandler.post {
+                if (!isReleasing) onResult(quality, rtt)
+            }
+        }
+    }
+
+    private fun registerAudioDeviceCallback() {
+        if (audioDeviceCallback != null) return
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (!audioModeActive || isReleasing) return
+                val routes = queryAvailableAudioRoutes()
+                val autoTarget = when {
+                    AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
+                    AudioRouteOption.WIRED_HEADSET in routes && currentRoute != AudioRouteOption.BLUETOOTH -> AudioRouteOption.WIRED_HEADSET
+                    else -> currentRoute
+                }
+                if (autoTarget != currentRoute) selectAudioRoute(autoTarget)
+                else onAvailableRoutesChanged(routes, currentRoute)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (!audioModeActive || isReleasing) return
+                val routes = queryAvailableAudioRoutes()
+                if (currentRoute !in routes) {
+                    val fallback = when {
+                        AudioRouteOption.BLUETOOTH in routes -> AudioRouteOption.BLUETOOTH
+                        AudioRouteOption.WIRED_HEADSET in routes -> AudioRouteOption.WIRED_HEADSET
+                        preferredSpeakerDefault && AudioRouteOption.SPEAKER in routes -> AudioRouteOption.SPEAKER
+                        else -> routes.firstOrNull() ?: AudioRouteOption.EARPIECE
+                    }
+                    selectAudioRoute(fallback)
+                } else {
+                    onAvailableRoutesChanged(routes, currentRoute)
+                }
+            }
+        }
+        audioDeviceCallback = callback
+        runCatching { audioManager.registerAudioDeviceCallback(callback, mainHandler) }
+    }
+
+    private fun unregisterAudioDeviceCallback() {
+        val cb = audioDeviceCallback ?: return
+        audioDeviceCallback = null
+        runCatching { audioManager.unregisterAudioDeviceCallback(cb) }
     }
 
     fun restartIce(remoteUid: String) {
@@ -938,6 +1166,7 @@ class GroupWebRtcAudioEngine(
     }
 
     private fun restoreAudioSession() {
+        unregisterAudioDeviceCallback()
         if (!audioModeActive) return
         audioModeActive = false
         runCatching {
@@ -968,7 +1197,10 @@ class GroupWebRtcAudioEngine(
         stopRingFeedback()
 
         // 1. Detach sinks from tracks WITHOUT releasing views that Compose still holds
-        localRenderer?.let { r -> runCatching { localVideoTrack?.removeSink(r) } }
+        localRenderer?.let { r ->
+            runCatching { localVideoTrack?.removeSink(r) }
+            runCatching { screenVideoTrack?.removeSink(r) }
+        }
         remoteRenderers.forEach { (uid, r) ->
             remoteVideoTracks[uid]?.let { t -> runCatching { t.removeSink(r) } }
         }
@@ -980,7 +1212,8 @@ class GroupWebRtcAudioEngine(
         remoteDescSet.clear()
         pendingCandidates.clear()
 
-        // 2. Stop & dispose camera capturer
+        // 2. Stop screen share & camera capturer
+        stopScreenShare(resumeCamera = false)
         val capturerToClose = videoCapturer
         videoCapturer = null
         if (capturerToClose != null) {
@@ -1054,6 +1287,7 @@ class GroupWebRtcAudioEngine(
         if (egl != null) {
             runCatching { egl.release() }
         }
+        onScreenShareStopped = null
     }
 
     private open class SimpleSdpObserver : SdpObserver {

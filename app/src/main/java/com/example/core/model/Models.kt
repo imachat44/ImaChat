@@ -673,10 +673,39 @@ data class MaintenanceConfig(
     val enabled: Boolean = false,
     val title: String = "Uygulama Bakımda",
     val message: String = "İmaChat şu anda bakım çalışması nedeniyle geçici olarak kullanıma kapalıdır. Lütfen daha sonra tekrar deneyin.",
+    val startsAt: Timestamp? = null,
+    val endsAt: Timestamp? = null,
+    val durationMinutes: Int = 0,
     val updatedByUid: String = "",
     val updatedByUsername: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun startsAtMillis(): Long? = startsAt?.toDate()?.time
+    fun endsAtMillis(): Long? = endsAt?.toDate()?.time
+
+    fun isExpiredAt(nowMillis: Long): Boolean {
+        val end = endsAtMillis() ?: return false
+        return enabled && nowMillis >= end
+    }
+
+    fun isScheduledAt(nowMillis: Long): Boolean {
+        val start = startsAtMillis() ?: return false
+        val end = endsAtMillis()
+        return enabled && nowMillis < start && (end == null || nowMillis < end)
+    }
+
+    fun isLockedAt(nowMillis: Long): Boolean {
+        if (!enabled) return false
+        val start = startsAtMillis()
+        val end = endsAtMillis()
+        val started = start == null || nowMillis >= start
+        val notEnded = end == null || nowMillis < end
+        return started && notEnded
+    }
+
+    fun isActiveAt(nowMillis: Long): Boolean =
+        enabled && !isExpiredAt(nowMillis)
+}
 
 @Keep
 @IgnoreExtraProperties

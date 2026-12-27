@@ -56,6 +56,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatRoom
 import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
+import com.example.core.model.isModerationRestricted
 import com.example.core.util.PostShareLinkUtils
 import com.example.features.profile.PostCommentsSheet
 import com.example.features.profile.PostComposerSheet
@@ -83,6 +84,8 @@ fun SavedPostsScreen(
     onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onOpenUserProfile: (String) -> Unit,
     onBack: () -> Unit,
+    isOfficialImaChat: Boolean = false,
+    onModeratePost: ((ProfilePost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     ImeAwareBackHandler { onBack() }
@@ -193,7 +196,11 @@ fun SavedPostsScreen(
                             authorProfile == null)
 
                     val activePost = livePost
-                    if (activePost == null || authorUnavailable) {
+                    val isRestrictedForViewer = activePost != null &&
+                        !isOfficialImaChat &&
+                        activePost.authorUid != profileViewModel.currentUserId &&
+                        activePost.isModerationRestricted()
+                    if (activePost == null || authorUnavailable || isRestrictedForViewer) {
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -229,10 +236,11 @@ fun SavedPostsScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = if (savedItem.authorUsername.isNotBlank()) {
-                                                "@${savedItem.authorUsername} • Silinmiş veya gizlenmiş"
-                                            } else {
-                                                "Bu gönderi silinmiş veya hesaba erişilemiyor."
+                                            text = when {
+                                                isRestrictedForViewer -> "Bu gönderi topluluk kuralları nedeniyle erişime kısıtlandı."
+                                                savedItem.authorUsername.isNotBlank() ->
+                                                    "@${savedItem.authorUsername} • Silinmiş veya gizlenmiş"
+                                                else -> "Bu gönderi silinmiş veya hesaba erişilemiyor."
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -312,7 +320,10 @@ fun SavedPostsScreen(
                             },
                             onControlsClick = { controlsSheetPost = activePost },
                             onEditClick = { editingPost = activePost },
-                            onDeleteClick = { deleteCandidate = activePost }
+                            onDeleteClick = { deleteCandidate = activePost },
+                            onModerateClick = if (!isOwner && onModeratePost != null) {
+                                { onModeratePost(activePost) }
+                            } else null
                         )
                     }
                 }

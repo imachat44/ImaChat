@@ -1,12 +1,15 @@
 package com.example.features.status
 
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -52,6 +56,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
@@ -70,11 +76,14 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,9 +113,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -223,12 +233,15 @@ fun VerticalStatusComposerScreen(
 
     var selectedType by remember { mutableStateOf(StatusType.TEXT) }
     var isGifBackground by remember { mutableStateOf(false) }
-    var bgColorHex by remember { mutableStateOf("#2878F0") }
+    var bgColorHex by remember { mutableStateOf(STUDIO_THEME_PRESETS.first().bgSpec) }
     var durationSec by remember { mutableFloatStateOf(30f) }
     var privacy by remember { mutableStateOf(defaultPrivacy) }
     var selectedAudienceUids by remember { mutableStateOf<List<String>>(emptyList()) }
     var allowShare by remember { mutableStateOf(true) }
     var selectedMediaUrl by remember { mutableStateOf<String?>(null) }
+    var mediaContentScaleFit by remember { mutableStateOf(true) }
+    var isPreviewMode by remember { mutableStateOf(false) }
+    var videoThumbnail by remember(selectedMediaUrl) { mutableStateOf<Bitmap?>(null) }
 
     // Music
     var selectedMusic by remember { mutableStateOf<StatusMusicTrack?>(null) }
@@ -298,16 +311,86 @@ fun VerticalStatusComposerScreen(
         showTemplateSheet ||
         showLayersSheet ||
         gifPickerMode != null
-    ImeAwareBackHandler(enabled = !isAnyComposerSheetOpen) { onBack() }
+    ImeAwareBackHandler(enabled = !isAnyComposerSheetOpen) {
+        if (isPreviewMode) {
+            isPreviewMode = false
+        } else {
+            onBack()
+        }
+    }
     var activeDockTab by remember { mutableStateOf(StudioDockTab.DESIGN) }
     var showVerticalGuide by remember { mutableStateOf(false) }
     var showHorizontalGuide by remember { mutableStateOf(false) }
+
+    // Undo history stack (capped at 15 states)
+    val undoStack = remember { mutableStateListOf<StatusUndoSnapshot>() }
+    val pushUndoSnapshot: () -> Unit = {
+        if (undoStack.size >= 15) undoStack.removeAt(0)
+        undoStack.add(
+            StatusUndoSnapshot(
+                bgColorHex = bgColorHex,
+                overlays = overlays.toList(),
+                pollQuestion = pollQuestion,
+                pollOptions = pollOptions.toList(),
+                questionBoxPrompt = questionBoxPrompt
+            )
+        )
+    }
+    val performUndo: () -> Unit = {
+        if (undoStack.isNotEmpty()) {
+            val snap = undoStack.removeAt(undoStack.lastIndex)
+            bgColorHex = snap.bgColorHex
+            overlays.clear()
+            overlays.addAll(snap.overlays)
+            pollQuestion = snap.pollQuestion
+            pollOptions = snap.pollOptions
+            questionBoxPrompt = snap.questionBoxPrompt
+            selectedOverlayId = null
+            isPollSelected = false
+            isQuestionBoxSelected = false
+            isQuestionReplySelected = false
+            isMusicSelected = false
+        }
+    }
+    val shuffleBackgroundPreset: () -> Unit = {
+        pushUndoSnapshot()
+        val currentIdx = STUDIO_THEME_PRESETS.indexOfFirst { it.bgSpec.equals(bgColorHex, ignoreCase = true) }
+        val nextIdx = (currentIdx + 1) % STUDIO_THEME_PRESETS.size
+        bgColorHex = STUDIO_THEME_PRESETS[nextIdx].bgSpec
+    }
 
     LaunchedEffect(showVerticalGuide, showHorizontalGuide) {
         if (showVerticalGuide || showHorizontalGuide) {
             kotlinx.coroutines.delay(950)
             showVerticalGuide = false
             showHorizontalGuide = false
+        }
+    }
+
+    LaunchedEffect(selectedType, selectedMediaUrl) {
+        val url = selectedMediaUrl
+        if (selectedType == StatusType.VIDEO && !url.isNullOrBlank()) {
+            videoThumbnail = withContext(Dispatchers.IO) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    val file = java.io.File(url)
+                    if (file.exists()) {
+                        retriever.setDataSource(file.absolutePath)
+                    } else {
+                        retriever.setDataSource(context, Uri.parse(url))
+                    }
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    try {
+                        retriever.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } else {
+            videoThumbnail = null
         }
     }
 
@@ -325,6 +408,7 @@ fun VerticalStatusComposerScreen(
         selectedMusic != null || mediaScale != 1f || mediaOffsetX != 0f || mediaOffsetY != 0f
 
     val resetAllTransforms: () -> Unit = {
+        pushUndoSnapshot()
         mediaScale = 1f
         mediaOffsetX = 0f
         mediaOffsetY = 0f
@@ -493,7 +577,8 @@ fun VerticalStatusComposerScreen(
         }
     }
 
-    val bgColor = parseColorSafe(bgColorHex, PrimaryBlue)
+    val bgColor = primaryStatusColor(bgColorHex, PrimaryBlue)
+    val canvasBgBrush = remember(bgColorHex) { parseStatusBackgroundBrush(bgColorHex, PrimaryBlue) }
     val canPublish = if (selectedType == StatusType.TEXT) {
         overlays.isNotEmpty() || hasPoll || hasQuestionBox || hasQuestionReply || selectedMusic != null
     } else {
@@ -543,255 +628,292 @@ fun VerticalStatusComposerScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // 1. Clean Top Header Bar with Live Settings Summary
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(
-                        onClick = onBack,
+                // 1. Clean Top Header Bar with Undo, Preview & Live Settings Summary
+                AnimatedVisibility(visible = !isPreviewMode) {
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("status_composer_back")
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Box(
+                        IconButton(
+                            onClick = onBack,
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.09f)),
-                            contentAlignment = Alignment.Center
+                                .size(48.dp)
+                                .testTag("status_composer_back")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = strings.back,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // Clickable Studio Summary Pill (opens Settings)
-                    Surface(
-                        onClick = { showStudioSettingsSheet = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.07f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Yeni Durum",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = strings.back,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    val privacyIcon = when (privacy) {
-                                        StatusPrivacy.PUBLIC -> Icons.Rounded.Public
-                                        StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
-                                        StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
-                                    }
-                                    Icon(
-                                        imageVector = privacyIcon,
-                                        contentDescription = null,
-                                        tint = Turquoise,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    val privacySummary = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
-                                        "${privacy.label} (${selectedAudienceUids.size})"
-                                    } else {
-                                        privacy.label
-                                    }
+                            }
+                        }
+
+                        // Clickable Studio Summary Pill (opens Settings)
+                        Surface(
+                            onClick = { showStudioSettingsSheet = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 2.dp)
+                                .testTag("status_bg_settings_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "$privacySummary • ${durationSec.toInt()} sn • ${if (allowShare) "Paylaşım açık" else "Paylaşım kapalı"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.72f),
+                                        text = "Yeni Durum",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Ayarları aç",
-                                tint = Color.White.copy(alpha = 0.75f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showStudioSettingsSheet = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("status_bg_settings_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.09f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Durum Ayarları",
-                                tint = Turquoise,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    val publishGradient = if (canPublish && !isPublishing) {
-                        Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
-                    } else {
-                        Brush.horizontalGradient(
-                            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            if (!canPublish || isPublishing) return@Surface
-                            if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
-                                showStudioSettingsSheet = true
-                                Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
-                                return@Surface
-                            }
-                            isComposerMusicPlaying = false
-                            val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
-                            val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
-                            val fallbackSummary = primaryText?.text
-                                ?: overlays.joinToString(" ") { it.text }.trim().take(200)
-                                    .ifBlank {
-                                        when {
-                                            hasQuestionReply -> "💬 $questionReplyText".take(200)
-                                            hasQuestionBox -> "❓ $questionBoxPrompt"
-                                            hasPoll -> "📊 $pollQuestion"
-                                            selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
-                                            else -> ""
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val privacyIcon = when (privacy) {
+                                            StatusPrivacy.PUBLIC -> Icons.Rounded.Public
+                                            StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
+                                            StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
                                         }
+                                        Icon(
+                                            imageVector = privacyIcon,
+                                            contentDescription = null,
+                                            tint = Turquoise,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        val privacySummary = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
+                                            "${privacy.label} (${selectedAudienceUids.size})"
+                                        } else {
+                                            privacy.label
+                                        }
+                                        Text(
+                                            text = "$privacySummary • ${durationSec.toInt()} sn",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.75f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                            val snapshotOverlays = overlays.toList()
-                            val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
-                            val questionDraft = StatusQuestionDraft(
-                                boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
-                                boxOffsetX = questionBoxOffsetX,
-                                boxOffsetY = questionBoxOffsetY,
-                                boxScale = questionBoxScale,
-                                replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
-                                replyText = if (hasQuestionReply) questionReplyText.trim() else "",
-                                replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
-                                replyOffsetX = questionReplyOffsetX,
-                                replyOffsetY = questionReplyOffsetY,
-                                replyScale = questionReplyScale
-                            )
-
-                            if (selectedType == StatusType.TEXT) {
-                                onPublishText(
-                                    fallbackSummary,
-                                    primaryText?.fontSizeSp?.toInt() ?: 24,
-                                    primaryText?.textColorHex ?: "#FFFFFF",
-                                    bgColorHex,
-                                    safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
-                                    TextPositionOption.CENTER,
-                                    privacy,
-                                    selectedAudienceUids,
-                                    primaryText?.scale?.toFloat() ?: 1f,
-                                    primaryText?.x?.toFloat() ?: 0f,
-                                    primaryText?.y?.toFloat() ?: 0f,
-                                    clampedDuration,
-                                    selectedMusic,
-                                    snapshotOverlays,
-                                    if (hasPoll) pollQuestion else "",
-                                    if (hasPoll) cleanPollOpts else emptyList(),
-                                    pollOffsetX,
-                                    pollOffsetY,
-                                    pollScale,
-                                    allowShare,
-                                    questionDraft
-                                )
-                            } else if (!selectedMediaUrl.isNullOrBlank()) {
-                                onPublishMedia(
-                                    selectedType,
-                                    fallbackSummary,
-                                    selectedMediaUrl!!,
-                                    privacy,
-                                    selectedAudienceUids,
-                                    primaryText?.textColorHex ?: "#FFFFFF",
-                                    bgColorHex,
-                                    primaryText?.fontSizeSp?.toInt() ?: 24,
-                                    mediaScale,
-                                    mediaOffsetX,
-                                    mediaOffsetY,
-                                    primaryText?.scale?.toFloat() ?: 1f,
-                                    primaryText?.x?.toFloat() ?: 0f,
-                                    primaryText?.y?.toFloat() ?: 0f,
-                                    clampedDuration,
-                                    selectedMusic,
-                                    snapshotOverlays,
-                                    if (hasPoll) pollQuestion else "",
-                                    if (hasPoll) cleanPollOpts else emptyList(),
-                                    pollOffsetX,
-                                    pollOffsetY,
-                                    pollScale,
-                                    allowShare,
-                                    questionDraft
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Durum Ayarları",
+                                    tint = Turquoise,
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
-                        },
-                        enabled = canPublish && !isPublishing,
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.Transparent,
-                        shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("status_publish_button")
-                    ) {
-                        Box(
+                        }
+
+                        IconButton(
+                            onClick = performUndo,
+                            enabled = undoStack.isNotEmpty(),
                             modifier = Modifier
-                                .padding(vertical = 3.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(publishGradient)
-                                .padding(horizontal = 15.dp),
-                            contentAlignment = Alignment.Center
+                                .size(48.dp)
+                                .testTag("status_composer_undo_button")
                         ) {
-                            if (isPublishing) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (undoStack.isNotEmpty()) 0.10f else 0.04f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = "Geri al",
+                                    tint = Color.White.copy(alpha = if (undoStack.isNotEmpty()) 1f else 0.35f),
                                     modifier = Modifier.size(18.dp)
                                 )
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = strings.publish,
-                                        color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelLarge
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                selectedOverlayId = null
+                                isPollSelected = false
+                                isQuestionBoxSelected = false
+                                isQuestionReplySelected = false
+                                isMusicSelected = false
+                                isPreviewMode = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("status_composer_preview_toggle")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = "Önizle",
+                                    tint = Turquoise,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        val publishGradient = if (canPublish && !isPublishing) {
+                            Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
+                        } else {
+                            Brush.horizontalGradient(
+                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                if (!canPublish || isPublishing) return@Surface
+                                if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
+                                    showStudioSettingsSheet = true
+                                    Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
+                                    return@Surface
+                                }
+                                isComposerMusicPlaying = false
+                                val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
+                                val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
+                                val fallbackSummary = primaryText?.text
+                                    ?: overlays.joinToString(" ") { it.text }.trim().take(200)
+                                        .ifBlank {
+                                            when {
+                                                hasQuestionReply -> "💬 $questionReplyText".take(200)
+                                                hasQuestionBox -> "❓ $questionBoxPrompt"
+                                                hasPoll -> "📊 $pollQuestion"
+                                                selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
+                                                else -> ""
+                                            }
+                                        }
+                                val snapshotOverlays = overlays.toList()
+                                val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+                                val questionDraft = StatusQuestionDraft(
+                                    boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
+                                    boxOffsetX = questionBoxOffsetX,
+                                    boxOffsetY = questionBoxOffsetY,
+                                    boxScale = questionBoxScale,
+                                    replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
+                                    replyText = if (hasQuestionReply) questionReplyText.trim() else "",
+                                    replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
+                                    replyOffsetX = questionReplyOffsetX,
+                                    replyOffsetY = questionReplyOffsetY,
+                                    replyScale = questionReplyScale
+                                )
+
+                                if (selectedType == StatusType.TEXT) {
+                                    onPublishText(
+                                        fallbackSummary,
+                                        primaryText?.fontSizeSp?.toInt() ?: 24,
+                                        primaryText?.textColorHex ?: "#FFFFFF",
+                                        bgColorHex,
+                                        safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
+                                        TextPositionOption.CENTER,
+                                        privacy,
+                                        selectedAudienceUids,
+                                        primaryText?.scale?.toFloat() ?: 1f,
+                                        primaryText?.x?.toFloat() ?: 0f,
+                                        primaryText?.y?.toFloat() ?: 0f,
+                                        clampedDuration,
+                                        selectedMusic,
+                                        snapshotOverlays,
+                                        if (hasPoll) pollQuestion else "",
+                                        if (hasPoll) cleanPollOpts else emptyList(),
+                                        pollOffsetX,
+                                        pollOffsetY,
+                                        pollScale,
+                                        allowShare,
+                                        questionDraft
                                     )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = null,
-                                        tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                        modifier = Modifier.size(15.dp)
+                                } else if (!selectedMediaUrl.isNullOrBlank()) {
+                                    onPublishMedia(
+                                        selectedType,
+                                        fallbackSummary,
+                                        selectedMediaUrl!!,
+                                        privacy,
+                                        selectedAudienceUids,
+                                        primaryText?.textColorHex ?: "#FFFFFF",
+                                        bgColorHex,
+                                        primaryText?.fontSizeSp?.toInt() ?: 24,
+                                        mediaScale,
+                                        mediaOffsetX,
+                                        mediaOffsetY,
+                                        primaryText?.scale?.toFloat() ?: 1f,
+                                        primaryText?.x?.toFloat() ?: 0f,
+                                        primaryText?.y?.toFloat() ?: 0f,
+                                        clampedDuration,
+                                        selectedMusic,
+                                        snapshotOverlays,
+                                        if (hasPoll) pollQuestion else "",
+                                        if (hasPoll) cleanPollOpts else emptyList(),
+                                        pollOffsetX,
+                                        pollOffsetY,
+                                        pollScale,
+                                        allowShare,
+                                        questionDraft
                                     )
+                                }
+                            },
+                            enabled = canPublish && !isPublishing,
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.Transparent,
+                            shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("status_publish_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(publishGradient)
+                                    .padding(horizontal = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.publish,
+                                            color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = null,
+                                            tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -812,53 +934,63 @@ fun VerticalStatusComposerScreen(
                             .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
                             .widthIn(max = maxWidth)
                             .clip(RoundedCornerShape(28.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        lerp(bgColor, Color.White, 0.08f),
-                                        bgColor,
-                                        lerp(bgColor, Color.Black, 0.22f)
-                                    )
-                                )
-                            )
+                            .background(canvasBgBrush)
                             .border(
                                 width = 1.2.dp,
                                 brush = Brush.linearGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.34f),
-                                        Color.White.copy(alpha = 0.10f),
-                                        Turquoise.copy(alpha = 0.28f)
+                                        Color.White.copy(alpha = 0.36f),
+                                        Color.White.copy(alpha = 0.12f),
+                                        Turquoise.copy(alpha = 0.32f)
                                     )
                                 ),
                                 shape = RoundedCornerShape(28.dp)
                             )
                             .onSizeChanged { canvasSize = it }
-                            .pointerInput(Unit) {
+                            .pointerInput(isPreviewMode) {
                                 detectTapGestures(
                                     onTap = {
-                                        selectedOverlayId = null
-                                        isPollSelected = false
-                                        isMusicSelected = false
+                                        if (!isPreviewMode) {
+                                            selectedOverlayId = null
+                                            isPollSelected = false
+                                            isQuestionBoxSelected = false
+                                            isQuestionReplySelected = false
+                                            isMusicSelected = false
+                                        }
                                     }
                                 )
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        // Subtle radial highlight for depth on text canvases
+                        if (selectedType == StatusType.TEXT) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)
+                                        )
+                                    )
+                            )
+                        }
                         // Media / Empty State Layer
                         if (selectedType == StatusType.IMAGE && selectedMediaUrl != null) {
                             AsyncImage(
                                 model = GifStudioUtils.toCoilGifModel(selectedMediaUrl!!),
                                 contentDescription = if (isGifBackground) "Durum GIF'i" else "Durum fotoğrafı",
-                                contentScale = ContentScale.Fit,
+                                contentScale = if (mediaContentScaleFit) ContentScale.Fit else ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(selectedMediaUrl) {
-                                        detectTransformGestures { _, pan, zoom, _ ->
-                                            mediaScale = (mediaScale * zoom).coerceIn(0.45f, 3.0f)
-                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                            mediaOffsetX = (mediaOffsetX + pan.x / w).coerceIn(-0.48f, 0.48f)
-                                            mediaOffsetY = (mediaOffsetY + pan.y / h).coerceIn(-0.48f, 0.48f)
+                                    .pointerInput(selectedMediaUrl, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                mediaScale = (mediaScale * zoom).coerceIn(0.45f, 3.0f)
+                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                mediaOffsetX = (mediaOffsetX + pan.x / w).coerceIn(-0.48f, 0.48f)
+                                                mediaOffsetY = (mediaOffsetY + pan.y / h).coerceIn(-0.48f, 0.48f)
+                                            }
                                         }
                                     }
                                     .graphicsLayer(
@@ -907,27 +1039,52 @@ fun VerticalStatusComposerScreen(
                                 }
                             }
                         } else if (selectedType == StatusType.VIDEO && selectedMediaUrl != null) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayCircleOutline,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(64.dp)
-                                )
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.4f),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text(
-                                        text = "Video hazır • ${durationSec.toInt()} sn",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                videoThumbnail?.let { bmp ->
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Video önizlemesi",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.25f))
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.48f))
+                                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Video hazır",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.56f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                                    ) {
+                                        Text(
+                                            text = "Video hazır • ${durationSec.toInt()} sn",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else if (selectedType != StatusType.TEXT) {
@@ -957,13 +1114,13 @@ fun VerticalStatusComposerScreen(
                                     )
                                 }
                             }
-                        } else if (overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && selectedMusic == null) {
+                        } else if (!isPreviewMode && overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && selectedMusic == null) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp)
+                                    .padding(horizontal = 16.dp)
                             ) {
                                 Surface(
                                     onClick = {
@@ -971,18 +1128,18 @@ fun VerticalStatusComposerScreen(
                                         showTextEditorSheet = true
                                     },
                                     shape = RoundedCornerShape(24.dp),
-                                    color = Color.Black.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+                                    color = Color.Black.copy(alpha = 0.24f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(48.dp)
+                                                .size(50.dp)
                                                 .clip(CircleShape)
                                                 .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
                                             contentAlignment = Alignment.Center
@@ -1002,8 +1159,8 @@ fun VerticalStatusComposerScreen(
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
-                                            text = "Yazmak için dokun veya aşağıdaki kısayollardan başla",
-                                            color = Color.White.copy(alpha = 0.80f),
+                                            text = "Metin yazmak için dokun veya hızlıca başla",
+                                            color = Color.White.copy(alpha = 0.82f),
                                             style = MaterialTheme.typography.bodySmall,
                                             textAlign = TextAlign.Center
                                         )
@@ -1017,6 +1174,7 @@ fun VerticalStatusComposerScreen(
                                     CanvasQuickStartPill(
                                         label = "Fotoğraf",
                                         icon = Icons.Rounded.PhotoLibrary,
+                                        iconTint = Color(0xFF38BDF8),
                                         onClick = {
                                             selectedType = StatusType.IMAGE
                                             isGifBackground = false
@@ -1025,10 +1183,15 @@ fun VerticalStatusComposerScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     CanvasQuickStartPill(
-                                        label = "Şablon",
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        onClick = { showTemplateSheet = true },
-                                        modifier = Modifier.weight(1f).testTag("status_empty_canvas_templates_button")
+                                        label = "Video",
+                                        icon = Icons.Rounded.Videocam,
+                                        iconTint = Color(0xFFF472B6),
+                                        onClick = {
+                                            selectedType = StatusType.VIDEO
+                                            isGifBackground = false
+                                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                        },
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                                 Row(
@@ -1036,18 +1199,39 @@ fun VerticalStatusComposerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     CanvasQuickStartPill(
+                                        label = "Şablon",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        iconTint = Color(0xFFFBBF24),
+                                        onClick = { showTemplateSheet = true },
+                                        modifier = Modifier.weight(1f).testTag("status_empty_canvas_templates_button")
+                                    )
+                                    CanvasQuickStartPill(
                                         label = "Müzik",
                                         icon = Icons.Rounded.MusicNote,
+                                        iconTint = Color(0xFFA855F7),
                                         onClick = {
                                             isComposerMusicPlaying = false
                                             showMusicPickerSheet = true
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     CanvasQuickStartPill(
-                                        label = "Etiketle",
-                                        icon = Icons.Rounded.AlternateEmail,
-                                        onClick = { showTagPeopleSheet = true },
+                                        label = "Anket",
+                                        icon = Icons.Rounded.Poll,
+                                        iconTint = Turquoise,
+                                        onClick = { showPollEditorSheet = true },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CanvasQuickStartPill(
+                                        label = "Soru Sor",
+                                        icon = Icons.Rounded.Quiz,
+                                        iconTint = Color(0xFF34D399),
+                                        onClick = { showQuestionBoxEditorSheet = true },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -1056,7 +1240,7 @@ fun VerticalStatusComposerScreen(
 
                         // Multiple Text, Emoji & GIF Overlays
                         overlays.forEach { item ->
-                            val isSelected = selectedOverlayId == item.id
+                            val isSelected = !isPreviewMode && selectedOverlayId == item.id
                             val isEmoji = item.kind == "EMOJI"
                             val isGif = item.kind == "GIF"
                             val isMention = item.kind == "MENTION"
@@ -1076,40 +1260,50 @@ fun VerticalStatusComposerScreen(
                                         translationX = item.x.toFloat() * canvasSize.width,
                                         translationY = item.y.toFloat() * canvasSize.height
                                     )
-                                    .pointerInput(item.id) {
-                                        detectTapGestures(
-                                            onTap = {
-                                                selectedOverlayId = item.id
-                                                isPollSelected = false
-                                                isMusicSelected = false
-                                            },
-                                            onDoubleTap = {
-                                                selectedOverlayId = item.id
-                                                isPollSelected = false
-                                                isMusicSelected = false
-                                                if (item.kind == "TEXT") {
-                                                    editingTextItem = item
-                                                    showTextEditorSheet = true
+                                    .pointerInput(item.id, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    selectedOverlayId = item.id
+                                                    isPollSelected = false
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                    isMusicSelected = false
+                                                },
+                                                onDoubleTap = {
+                                                    selectedOverlayId = item.id
+                                                    isPollSelected = false
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                    isMusicSelected = false
+                                                    if (item.kind == "TEXT") {
+                                                        editingTextItem = item
+                                                        showTextEditorSheet = true
+                                                    }
                                                 }
-                                            }
-                                        )
+                                            )
+                                        }
                                     }
-                                    .pointerInput(item.id, canvasSize) {
-                                        detectTransformGestures { _, pan, zoom, _ ->
-                                            val index = overlays.indexOfFirst { it.id == item.id }
-                                            if (index >= 0) {
-                                                val current = overlays[index]
-                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                                val nextScale = (current.scale * zoom).coerceIn(0.45, 3.6)
-                                                val rawX = (current.x + pan.x / w).coerceIn(-0.46, 0.46)
-                                                val rawY = (current.y + pan.y / h).coerceIn(-0.46, 0.46)
-                                                showVerticalGuide = kotlin.math.abs(rawX) < 0.025
-                                                showHorizontalGuide = kotlin.math.abs(rawY) < 0.025
-                                                overlays[index] = current.copy(scale = nextScale, x = rawX, y = rawY)
-                                                selectedOverlayId = item.id
-                                                isPollSelected = false
-                                                isMusicSelected = false
+                                    .pointerInput(item.id, canvasSize, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                val index = overlays.indexOfFirst { it.id == item.id }
+                                                if (index >= 0) {
+                                                    val current = overlays[index]
+                                                    val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                    val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                    val nextScale = (current.scale * zoom).coerceIn(0.45, 3.6)
+                                                    val rawX = (current.x + pan.x / w).coerceIn(-0.46, 0.46)
+                                                    val rawY = (current.y + pan.y / h).coerceIn(-0.46, 0.46)
+                                                    showVerticalGuide = kotlin.math.abs(rawX) < 0.025
+                                                    showHorizontalGuide = kotlin.math.abs(rawY) < 0.025
+                                                    overlays[index] = current.copy(scale = nextScale, x = rawX, y = rawY)
+                                                    selectedOverlayId = item.id
+                                                    isPollSelected = false
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                    isMusicSelected = false
+                                                }
                                             }
                                         }
                                     }
@@ -1217,36 +1411,47 @@ fun VerticalStatusComposerScreen(
                                         translationX = pollOffsetX * canvasSize.width,
                                         translationY = pollOffsetY * canvasSize.height
                                     )
-                                    .pointerInput(hasPoll) {
-                                        detectTapGestures(
-                                            onTap = {
-                                                isPollSelected = true
-                                                selectedOverlayId = null
-                                                isMusicSelected = false
-                                            },
-                                            onDoubleTap = {
-                                                isPollSelected = true
-                                                selectedOverlayId = null
-                                                isMusicSelected = false
-                                                showPollEditorSheet = true
-                                            }
-                                        )
+                                    .pointerInput(hasPoll, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    isPollSelected = true
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                    selectedOverlayId = null
+                                                    isMusicSelected = false
+                                                },
+                                                onDoubleTap = {
+                                                    isPollSelected = true
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                    selectedOverlayId = null
+                                                    isMusicSelected = false
+                                                    showPollEditorSheet = true
+                                                }
+                                            )
+                                        }
                                     }
-                                    .pointerInput(hasPoll, canvasSize) {
-                                        detectTransformGestures { _, pan, zoom, _ ->
-                                            pollScale = (pollScale * zoom).coerceIn(0.6f, 1.5f)
-                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                            pollOffsetX = (pollOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
-                                            pollOffsetY = (pollOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
-                                            showVerticalGuide = kotlin.math.abs(pollOffsetX) < 0.025f
-                                            showHorizontalGuide = kotlin.math.abs(pollOffsetY) < 0.025f
-                                            isPollSelected = true
-                                            selectedOverlayId = null
+                                    .pointerInput(hasPoll, canvasSize, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                pollScale = (pollScale * zoom).coerceIn(0.6f, 1.5f)
+                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                pollOffsetX = (pollOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
+                                                pollOffsetY = (pollOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
+                                                showVerticalGuide = kotlin.math.abs(pollOffsetX) < 0.025f
+                                                showHorizontalGuide = kotlin.math.abs(pollOffsetY) < 0.025f
+                                                isPollSelected = true
+                                                isQuestionBoxSelected = false
+                                                isQuestionReplySelected = false
+                                                selectedOverlayId = null
+                                                isMusicSelected = false
+                                            }
                                         }
                                     }
                                     .then(
-                                        if (isPollSelected) {
+                                        if (!isPreviewMode && isPollSelected) {
                                             Modifier.border(1.5.dp, Color.White, RoundedCornerShape(20.dp))
                                         } else {
                                             Modifier
@@ -1276,43 +1481,47 @@ fun VerticalStatusComposerScreen(
                                         translationX = questionBoxOffsetX * canvasSize.width,
                                         translationY = questionBoxOffsetY * canvasSize.height
                                     )
-                                    .pointerInput(hasQuestionBox) {
-                                        detectTapGestures(
-                                            onTap = {
-                                                isQuestionBoxSelected = true
-                                                isQuestionReplySelected = false
-                                                isPollSelected = false
-                                                selectedOverlayId = null
-                                                isMusicSelected = false
-                                            },
-                                            onDoubleTap = {
-                                                isQuestionBoxSelected = true
-                                                isQuestionReplySelected = false
-                                                isPollSelected = false
-                                                selectedOverlayId = null
-                                                isMusicSelected = false
-                                                showQuestionBoxEditorSheet = true
-                                            }
-                                        )
+                                    .pointerInput(hasQuestionBox, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    isQuestionBoxSelected = true
+                                                    isQuestionReplySelected = false
+                                                    isPollSelected = false
+                                                    selectedOverlayId = null
+                                                    isMusicSelected = false
+                                                },
+                                                onDoubleTap = {
+                                                    isQuestionBoxSelected = true
+                                                    isQuestionReplySelected = false
+                                                    isPollSelected = false
+                                                    selectedOverlayId = null
+                                                    isMusicSelected = false
+                                                    showQuestionBoxEditorSheet = true
+                                                }
+                                            )
+                                        }
                                     }
-                                    .pointerInput(hasQuestionBox, canvasSize) {
-                                        detectTransformGestures { _, pan, zoom, _ ->
-                                            questionBoxScale = (questionBoxScale * zoom).coerceIn(0.6f, 1.45f)
-                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                            questionBoxOffsetX = (questionBoxOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
-                                            questionBoxOffsetY = (questionBoxOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
-                                            showVerticalGuide = kotlin.math.abs(questionBoxOffsetX) < 0.025f
-                                            showHorizontalGuide = kotlin.math.abs(questionBoxOffsetY) < 0.025f
-                                            isQuestionBoxSelected = true
-                                            isQuestionReplySelected = false
-                                            isPollSelected = false
-                                            selectedOverlayId = null
-                                            isMusicSelected = false
+                                    .pointerInput(hasQuestionBox, canvasSize, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                questionBoxScale = (questionBoxScale * zoom).coerceIn(0.6f, 1.45f)
+                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                questionBoxOffsetX = (questionBoxOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
+                                                questionBoxOffsetY = (questionBoxOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
+                                                showVerticalGuide = kotlin.math.abs(questionBoxOffsetX) < 0.025f
+                                                showHorizontalGuide = kotlin.math.abs(questionBoxOffsetY) < 0.025f
+                                                isQuestionBoxSelected = true
+                                                isQuestionReplySelected = false
+                                                isPollSelected = false
+                                                selectedOverlayId = null
+                                                isMusicSelected = false
+                                            }
                                         }
                                     }
                                     .then(
-                                        if (isQuestionBoxSelected) {
+                                        if (!isPreviewMode && isQuestionBoxSelected) {
                                             Modifier.border(1.5.dp, Color.White, RoundedCornerShape(22.dp))
                                         } else {
                                             Modifier
@@ -1341,35 +1550,39 @@ fun VerticalStatusComposerScreen(
                                         translationX = questionReplyOffsetX * canvasSize.width,
                                         translationY = questionReplyOffsetY * canvasSize.height
                                     )
-                                    .pointerInput(hasQuestionReply) {
-                                        detectTapGestures(
-                                            onTap = {
+                                    .pointerInput(hasQuestionReply, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    isQuestionReplySelected = true
+                                                    isQuestionBoxSelected = false
+                                                    isPollSelected = false
+                                                    selectedOverlayId = null
+                                                    isMusicSelected = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                    .pointerInput(hasQuestionReply, canvasSize, isPreviewMode) {
+                                        if (!isPreviewMode) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                questionReplyScale = (questionReplyScale * zoom).coerceIn(0.6f, 1.45f)
+                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                questionReplyOffsetX = (questionReplyOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
+                                                questionReplyOffsetY = (questionReplyOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
+                                                showVerticalGuide = kotlin.math.abs(questionReplyOffsetX) < 0.025f
+                                                showHorizontalGuide = kotlin.math.abs(questionReplyOffsetY) < 0.025f
                                                 isQuestionReplySelected = true
                                                 isQuestionBoxSelected = false
                                                 isPollSelected = false
                                                 selectedOverlayId = null
                                                 isMusicSelected = false
                                             }
-                                        )
-                                    }
-                                    .pointerInput(hasQuestionReply, canvasSize) {
-                                        detectTransformGestures { _, pan, zoom, _ ->
-                                            questionReplyScale = (questionReplyScale * zoom).coerceIn(0.6f, 1.45f)
-                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                            questionReplyOffsetX = (questionReplyOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
-                                            questionReplyOffsetY = (questionReplyOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
-                                            showVerticalGuide = kotlin.math.abs(questionReplyOffsetX) < 0.025f
-                                            showHorizontalGuide = kotlin.math.abs(questionReplyOffsetY) < 0.025f
-                                            isQuestionReplySelected = true
-                                            isQuestionBoxSelected = false
-                                            isPollSelected = false
-                                            selectedOverlayId = null
-                                            isMusicSelected = false
                                         }
                                     }
                                     .then(
-                                        if (isQuestionReplySelected) {
+                                        if (!isPreviewMode && isQuestionReplySelected) {
                                             Modifier.border(1.5.dp, Color.White, RoundedCornerShape(22.dp))
                                         } else {
                                             Modifier
@@ -1404,14 +1617,57 @@ fun VerticalStatusComposerScreen(
                             )
                         }
 
-                        // Top-Right Quick Canvas Actions (Media Swap & Reset)
-                        if (hasCanvasAdjustments || (selectedType != StatusType.TEXT && selectedMediaUrl != null)) {
+                        // Top-Right Quick Canvas Actions (Shuffle Gradient, Fit/Fill, Media Swap & Reset)
+                        if (!isPreviewMode) {
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (selectedType != StatusType.VIDEO) {
+                                    Surface(
+                                        onClick = shuffleBackgroundPreset,
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.52f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
+                                            .testTag("status_canvas_shuffle_bg")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = "Temayı değiştir",
+                                                tint = Turquoise,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (selectedType == StatusType.IMAGE && selectedMediaUrl != null) {
+                                    Surface(
+                                        onClick = { mediaContentScaleFit = !mediaContentScaleFit },
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.52f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
+                                            .testTag("status_canvas_fit_toggle")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (mediaContentScaleFit) Icons.Rounded.Fullscreen else Icons.Rounded.FitScreen,
+                                                contentDescription = if (mediaContentScaleFit) "Ekrana doldur" else "Sığdır",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (selectedType != StatusType.TEXT && selectedMediaUrl != null) {
                                     Surface(
                                         onClick = {
@@ -1427,8 +1683,10 @@ fun VerticalStatusComposerScreen(
                                         },
                                         shape = CircleShape,
                                         color = Color.Black.copy(alpha = 0.55f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                                        modifier = Modifier.size(38.dp)
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1445,8 +1703,10 @@ fun VerticalStatusComposerScreen(
                                         onClick = { resetAllTransforms() },
                                         shape = CircleShape,
                                         color = Color.Black.copy(alpha = 0.55f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                                        modifier = Modifier.size(38.dp)
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1457,6 +1717,62 @@ fun VerticalStatusComposerScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // Preview Mode Overlay (Mocked Story Progress Bar + Exit Pill)
+                        if (isPreviewMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.35f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.45f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.White)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { isPreviewMode = false },
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.70f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 16.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("status_preview_exit_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Önizlemeden Çık",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -1510,44 +1826,54 @@ fun VerticalStatusComposerScreen(
                                             translationX = safeMusicX * canvasSize.width,
                                             translationY = safeMusicY * canvasSize.height
                                         )
-                                        .pointerInput(music.videoId) {
-                                            detectTapGestures(
-                                                onTap = {
-                                                    isMusicSelected = true
-                                                    selectedOverlayId = null
-                                                    isPollSelected = false
-                                                },
-                                                onDoubleTap = {
-                                                    isMusicSelected = true
-                                                    selectedOverlayId = null
-                                                    isPollSelected = false
-                                                    isComposerMusicPlaying = false
-                                                    showMusicPickerSheet = true
-                                                }
-                                            )
-                                        }
-                                        .pointerInput(music.videoId, canvasSize) {
-                                            detectTransformGestures { _, pan, zoom, _ ->
-                                                val current = selectedMusic ?: return@detectTransformGestures
-                                                val w = canvasSize.width.coerceAtLeast(1).toFloat()
-                                                val h = canvasSize.height.coerceAtLeast(1).toFloat()
-                                                val nextScale = (current.scale * zoom).coerceIn(0.55, 1.45)
-                                                val nextX = (current.offsetX + pan.x / w).coerceIn(-0.42, 0.42)
-                                                val nextY = (current.offsetY + pan.y / h).coerceIn(-0.42, 0.42)
-                                                showVerticalGuide = kotlin.math.abs(nextX) < 0.025
-                                                showHorizontalGuide = kotlin.math.abs(nextY) < 0.025
-                                                selectedMusic = current.copy(
-                                                    offsetX = nextX,
-                                                    offsetY = nextY,
-                                                    scale = nextScale
+                                        .pointerInput(music.videoId, isPreviewMode) {
+                                            if (!isPreviewMode) {
+                                                detectTapGestures(
+                                                    onTap = {
+                                                        isMusicSelected = true
+                                                        selectedOverlayId = null
+                                                        isPollSelected = false
+                                                        isQuestionBoxSelected = false
+                                                        isQuestionReplySelected = false
+                                                    },
+                                                    onDoubleTap = {
+                                                        isMusicSelected = true
+                                                        selectedOverlayId = null
+                                                        isPollSelected = false
+                                                        isQuestionBoxSelected = false
+                                                        isQuestionReplySelected = false
+                                                        isComposerMusicPlaying = false
+                                                        showMusicPickerSheet = true
+                                                    }
                                                 )
-                                                isMusicSelected = true
-                                                selectedOverlayId = null
-                                                isPollSelected = false
+                                            }
+                                        }
+                                        .pointerInput(music.videoId, canvasSize, isPreviewMode) {
+                                            if (!isPreviewMode) {
+                                                detectTransformGestures { _, pan, zoom, _ ->
+                                                    val current = selectedMusic ?: return@detectTransformGestures
+                                                    val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                                    val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                                    val nextScale = (current.scale * zoom).coerceIn(0.55, 1.45)
+                                                    val nextX = (current.offsetX + pan.x / w).coerceIn(-0.42, 0.42)
+                                                    val nextY = (current.offsetY + pan.y / h).coerceIn(-0.42, 0.42)
+                                                    showVerticalGuide = kotlin.math.abs(nextX) < 0.025
+                                                    showHorizontalGuide = kotlin.math.abs(nextY) < 0.025
+                                                    selectedMusic = current.copy(
+                                                        offsetX = nextX,
+                                                        offsetY = nextY,
+                                                        scale = nextScale
+                                                    )
+                                                    isMusicSelected = true
+                                                    selectedOverlayId = null
+                                                    isPollSelected = false
+                                                    isQuestionBoxSelected = false
+                                                    isQuestionReplySelected = false
+                                                }
                                             }
                                         }
                                         .then(
-                                            if (isMusicSelected) {
+                                            if (!isPreviewMode && isMusicSelected) {
                                                 Modifier.border(
                                                     width = 1.5.dp,
                                                     color = Turquoise,
@@ -1576,7 +1902,7 @@ fun VerticalStatusComposerScreen(
                         // Contextual Selection Floating Pill (Scale - / +, Style, Edit, Delete)
                         val activeOverlay = overlays.firstOrNull { it.id == selectedOverlayId }
                         val activeMusic = selectedMusic?.takeIf { isMusicSelected }
-                        if (activeOverlay != null || isPollSelected || isQuestionBoxSelected || isQuestionReplySelected || activeMusic != null) {
+                        if (!isPreviewMode && (activeOverlay != null || isPollSelected || isQuestionBoxSelected || isQuestionReplySelected || activeMusic != null)) {
                             Surface(
                                 color = Color.Black.copy(alpha = 0.84f),
                                 shape = RoundedCornerShape(22.dp),
@@ -1618,7 +1944,7 @@ fun VerticalStatusComposerScreen(
                                                 }
                                             }
                                         },
-                                        modifier = Modifier.size(36.dp).testTag("composer_selection_shrink")
+                                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("composer_selection_shrink")
                                     ) {
                                         Icon(Icons.Rounded.Remove, contentDescription = "Küçült", tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
@@ -1658,7 +1984,7 @@ fun VerticalStatusComposerScreen(
                                                 }
                                             }
                                         },
-                                        modifier = Modifier.size(36.dp).testTag("composer_selection_grow")
+                                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("composer_selection_grow")
                                     ) {
                                         Icon(Icons.Rounded.Add, contentDescription = "Büyüt", tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
@@ -1692,7 +2018,7 @@ fun VerticalStatusComposerScreen(
                                                 composerMusicError = null
                                                 isComposerMusicPlaying = !isComposerMusicPlaying
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.minimumInteractiveComponentSize().size(36.dp)
                                         ) {
                                             Icon(
                                                 imageVector = if (isComposerMusicPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -1756,7 +2082,7 @@ fun VerticalStatusComposerScreen(
                                                 }
                                             }
                                         },
-                                        modifier = Modifier.size(36.dp).testTag("composer_selection_center")
+                                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("composer_selection_center")
                                     ) {
                                         Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Ortala", tint = Turquoise, modifier = Modifier.size(16.dp))
                                     }
@@ -1771,13 +2097,14 @@ fun VerticalStatusComposerScreen(
                                                         overlays.add(item)
                                                     }
                                                 },
-                                                modifier = Modifier.size(36.dp).testTag("composer_selection_bring_front")
+                                                modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("composer_selection_bring_front")
                                             ) {
                                                 Icon(Icons.Rounded.VerticalAlignTop, contentDescription = "Öne al", tint = Color.White, modifier = Modifier.size(16.dp))
                                             }
                                         }
                                         IconButton(
                                             onClick = {
+                                                pushUndoSnapshot()
                                                 val clone = activeOverlay.copy(
                                                     id = "dup_${System.currentTimeMillis()}_${overlays.size}",
                                                     x = (activeOverlay.x + 0.06).coerceIn(-0.4, 0.4),
@@ -1786,7 +2113,7 @@ fun VerticalStatusComposerScreen(
                                                 overlays.add(clone)
                                                 selectedOverlayId = clone.id
                                             },
-                                            modifier = Modifier.size(36.dp).testTag("composer_selection_duplicate")
+                                            modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("composer_selection_duplicate")
                                         ) {
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Çoğalt", tint = Color.White, modifier = Modifier.size(16.dp))
                                         }
@@ -1794,6 +2121,7 @@ fun VerticalStatusComposerScreen(
 
                                     TextButton(
                                         onClick = {
+                                            pushUndoSnapshot()
                                             when {
                                                 activeOverlay != null -> {
                                                     overlays.removeAll { it.id == activeOverlay.id }
@@ -1833,13 +2161,14 @@ fun VerticalStatusComposerScreen(
                 }
 
                 // 3. Organized Tabbed Studio Dock (Handle + Summary Strip + Contextual Tray + Unified Tab Bar)
-                Surface(
-                    color = Color(0xFF0E1626).copy(alpha = 0.96f),
-                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                    tonalElevation = 8.dp,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                AnimatedVisibility(visible = !isPreviewMode) {
+                    Surface(
+                        color = Color(0xFF0E1626).copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                        tonalElevation = 8.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2000,31 +2329,65 @@ fun VerticalStatusComposerScreen(
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState())
                                             .padding(horizontal = 14.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Surface(
+                                            onClick = shuffleBackgroundPreset,
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Turquoise.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("status_dock_shuffle_bg")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shuffle,
+                                                    contentDescription = "Karıştır",
+                                                    tint = Turquoise,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Karıştır",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Turquoise,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                         STUDIO_THEME_PRESETS.forEach { preset ->
-                                            val isCurrent = bgColorHex.equals(preset.bgHex, ignoreCase = true)
-                                            val presetColor = parseColorSafe(preset.bgHex, PrimaryBlue)
+                                            val isCurrent = bgColorHex.equals(preset.bgSpec, ignoreCase = true)
+                                            val presetBrush = parseStatusBackgroundBrush(preset.bgSpec)
+                                            val presetColor = primaryStatusColor(preset.bgSpec, PrimaryBlue)
                                             Surface(
-                                                onClick = { bgColorHex = preset.bgHex },
+                                                onClick = {
+                                                    pushUndoSnapshot()
+                                                    bgColorHex = preset.bgSpec
+                                                },
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (isCurrent) presetColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.06f),
                                                 border = BorderStroke(
-                                                    1.dp,
-                                                    if (isCurrent) presetColor else Color.White.copy(alpha = 0.14f)
-                                                )
+                                                    width = if (isCurrent) 1.5.dp else 1.dp,
+                                                    color = if (isCurrent) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
+                                                ),
+                                                modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(10.dp)
+                                                            .size(14.dp)
                                                             .clip(CircleShape)
-                                                            .background(presetColor)
+                                                            .background(presetBrush)
+                                                            .border(0.8.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                                                     )
                                                     Text(
                                                         text = preset.label,
@@ -2039,7 +2402,10 @@ fun VerticalStatusComposerScreen(
                                             StudioColorCircle(
                                                 color = parseColorSafe(hex, PrimaryBlue),
                                                 selected = bgColorHex == hex,
-                                                onClick = { bgColorHex = hex },
+                                                onClick = {
+                                                    pushUndoSnapshot()
+                                                    bgColorHex = hex
+                                                },
                                                 sizeDp = 26
                                             )
                                         }
@@ -2232,6 +2598,7 @@ fun VerticalStatusComposerScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -2243,6 +2610,7 @@ fun VerticalStatusComposerScreen(
             previewBgColorHex = bgColorHex,
             candidateProfiles = candidateProfiles,
             onSave = { saved ->
+                pushUndoSnapshot()
                 val idx = overlays.indexOfFirst { it.id == saved.id }
                 if (idx >= 0) {
                     overlays[idx] = saved
@@ -2252,6 +2620,9 @@ fun VerticalStatusComposerScreen(
                 }
                 selectedOverlayId = saved.id
                 isPollSelected = false
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
+                isMusicSelected = false
                 showTextEditorSheet = false
             },
             onDismiss = { showTextEditorSheet = false }
@@ -2267,6 +2638,7 @@ fun VerticalStatusComposerScreen(
             candidates = candidateProfiles,
             selectedHandles = currentTaggedHandles,
             onToggleUser = { user ->
+                pushUndoSnapshot()
                 val handle = user.username.trim().ifBlank { return@StatusTagPeopleSheet }
                 val normalized = MentionAndPresenceUtils.normalizeUsername(handle)
                 val existingIdx = overlays.indexOfFirst {
@@ -2335,6 +2707,7 @@ fun VerticalStatusComposerScreen(
                 }
                 SearchableEmojiPickerContent(
                     onEmojiSelected = { emoji ->
+                        pushUndoSnapshot()
                         val staggerX = (((overlays.size % 3) - 1) * 0.12)
                         val staggerY = (((overlays.size % 4) - 1.5) * 0.10)
                         val newItem = StatusOverlayItem(
@@ -2362,6 +2735,7 @@ fun VerticalStatusComposerScreen(
     if (showStickerSheet) {
         StatusStickerTemplateSheet(
             onSelectSticker = { sticker ->
+                pushUndoSnapshot()
                 val staggerY = ((overlays.size % 5) - 2) * 0.08
                 overlays.add(sticker.copy(y = staggerY))
                 selectedOverlayId = sticker.id
@@ -2380,6 +2754,7 @@ fun VerticalStatusComposerScreen(
         StatusQuestionBoxEditorSheet(
             initialPrompt = questionBoxPrompt,
             onSave = { prompt ->
+                pushUndoSnapshot()
                 questionBoxPrompt = prompt
                 isQuestionBoxSelected = true
                 isQuestionReplySelected = false
@@ -2389,6 +2764,7 @@ fun VerticalStatusComposerScreen(
                 showQuestionBoxEditorSheet = false
             },
             onRemove = {
+                pushUndoSnapshot()
                 questionBoxPrompt = ""
                 isQuestionBoxSelected = false
                 showQuestionBoxEditorSheet = false
@@ -2403,13 +2779,17 @@ fun VerticalStatusComposerScreen(
             initialQuestion = pollQuestion,
             initialOptions = pollOptions,
             onSave = { q, opts ->
+                pushUndoSnapshot()
                 pollQuestion = q
                 pollOptions = opts
                 isPollSelected = true
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 selectedOverlayId = null
                 showPollEditorSheet = false
             },
             onRemove = {
+                pushUndoSnapshot()
                 pollQuestion = ""
                 pollOptions = listOf("", "")
                 isPollSelected = false
@@ -2423,7 +2803,10 @@ fun VerticalStatusComposerScreen(
     if (showStudioSettingsSheet) {
         StatusStudioSettingsSheet(
             bgColorHex = bgColorHex,
-            onSelectBgColor = { bgColorHex = it },
+            onSelectBgColor = {
+                pushUndoSnapshot()
+                bgColorHex = it
+            },
             durationSec = durationSec,
             maxDurationSec = maxDurationSec,
             selectedType = selectedType,
@@ -2467,6 +2850,7 @@ fun VerticalStatusComposerScreen(
     if (showTemplateSheet) {
         StatusDesignTemplateSheet(
             onApplyTemplate = { tpl ->
+                pushUndoSnapshot()
                 if (selectedType == StatusType.VIDEO) {
                     selectedType = StatusType.TEXT
                     selectedMediaUrl = null
@@ -2482,8 +2866,21 @@ fun VerticalStatusComposerScreen(
                     pollOffsetX = 0f
                     pollOffsetY = 0.08f
                     pollScale = 1f
+                } else {
+                    pollQuestion = ""
+                    pollOptions = listOf("", "")
+                }
+                if (tpl.questionBoxPrompt.isNotBlank()) {
+                    questionBoxPrompt = tpl.questionBoxPrompt
+                    questionBoxOffsetX = 0f
+                    questionBoxOffsetY = 0.14f
+                    questionBoxScale = 1f
+                } else {
+                    questionBoxPrompt = ""
                 }
                 isPollSelected = false
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 isMusicSelected = false
             },
             onDismiss = { showTemplateSheet = false }
@@ -2497,12 +2894,20 @@ fun VerticalStatusComposerScreen(
             hasPoll = hasPoll,
             pollQuestion = pollQuestion,
             isPollSelected = isPollSelected,
+            hasQuestionBox = hasQuestionBox,
+            questionBoxPrompt = questionBoxPrompt,
+            isQuestionBoxSelected = isQuestionBoxSelected,
+            hasQuestionReply = hasQuestionReply,
+            questionReplyText = questionReplyText,
+            isQuestionReplySelected = isQuestionReplySelected,
             hasMusic = selectedMusic != null,
             musicTitle = selectedMusic?.title.orEmpty(),
             isMusicSelected = isMusicSelected,
             onSelectOverlay = { id ->
                 selectedOverlayId = id
                 isPollSelected = false
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 isMusicSelected = false
             },
             onEditOverlay = { item ->
@@ -2518,6 +2923,7 @@ fun VerticalStatusComposerScreen(
                 selectedOverlayId = id
             },
             onDuplicateOverlay = { item ->
+                pushUndoSnapshot()
                 val clone = item.copy(
                     id = "dup_${System.currentTimeMillis()}_${overlays.size}",
                     x = (item.x + 0.06).coerceIn(-0.4, 0.4),
@@ -2527,22 +2933,55 @@ fun VerticalStatusComposerScreen(
                 selectedOverlayId = clone.id
             },
             onDeleteOverlay = { id ->
+                pushUndoSnapshot()
                 overlays.removeAll { it.id == id }
                 if (selectedOverlayId == id) selectedOverlayId = null
             },
             onSelectPoll = {
                 isPollSelected = true
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 selectedOverlayId = null
                 isMusicSelected = false
             },
             onEditPoll = { showPollEditorSheet = true },
             onDeletePoll = {
+                pushUndoSnapshot()
                 pollQuestion = ""
                 pollOptions = listOf("", "")
                 isPollSelected = false
             },
+            onSelectQuestionBox = {
+                isQuestionBoxSelected = true
+                isQuestionReplySelected = false
+                isPollSelected = false
+                selectedOverlayId = null
+                isMusicSelected = false
+            },
+            onEditQuestionBox = { showQuestionBoxEditorSheet = true },
+            onDeleteQuestionBox = {
+                pushUndoSnapshot()
+                questionBoxPrompt = ""
+                isQuestionBoxSelected = false
+            },
+            onSelectQuestionReply = {
+                isQuestionReplySelected = true
+                isQuestionBoxSelected = false
+                isPollSelected = false
+                selectedOverlayId = null
+                isMusicSelected = false
+            },
+            onDeleteQuestionReply = {
+                pushUndoSnapshot()
+                questionReplyPrompt = ""
+                questionReplyText = ""
+                questionReplyAuthorName = ""
+                isQuestionReplySelected = false
+            },
             onSelectMusic = {
                 isMusicSelected = true
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 selectedOverlayId = null
                 isPollSelected = false
             },
@@ -2599,7 +3038,8 @@ private fun CanvasQuickStartPill(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconTint: Color = Turquoise
 ) {
     Surface(
         onClick = onClick,
@@ -2618,7 +3058,7 @@ private fun CanvasQuickStartPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Turquoise,
+                tint = iconTint,
                 modifier = Modifier.size(17.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -2648,7 +3088,9 @@ private fun StudioSegmentTab(
         shape = RoundedCornerShape(14.dp),
         color = Color.Transparent,
         border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
-        modifier = modifier.height(42.dp)
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(44.dp)
     ) {
         Row(
             modifier = Modifier

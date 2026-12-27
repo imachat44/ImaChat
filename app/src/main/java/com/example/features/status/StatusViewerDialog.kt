@@ -374,7 +374,7 @@ fun StatusViewerDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(parseColorSafe(story.backgroundColorHex, Color(0xFF1A222E)))
+                        .background(parseStatusBackgroundBrush(story.backgroundColorHex, Color(0xFF1A222E)))
                 ) {
                     val clampedMediaScale = story.mediaScale.toFloat().coerceIn(0.45f, 3.0f)
                     val clampedMediaOffsetX = story.mediaOffsetX.toFloat().coerceIn(-0.48f, 0.48f)
@@ -1564,7 +1564,7 @@ private fun StatusAudienceFeedbackSheet(
 
 @Composable
 internal fun StatusNonPlayingCommentPreviewCard(story: StatusStory) {
-    val bgColor = parseColorSafe(story.backgroundColorHex, PrimaryBlue)
+    val bgColor = primaryStatusColor(story.backgroundColorHex, PrimaryBlue)
     val fgColor = parseColorSafe(story.textColorHex, Color.White)
     val isGifBg = StatusGifCache.isAnimatedGifDataUrl(story.mediaUrl)
     val hasGifOverlay = story.overlays.any { it.kind == "GIF" }

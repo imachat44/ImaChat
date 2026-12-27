@@ -51,7 +51,10 @@ class AdminControlRepository(
         enabled: Boolean,
         title: String,
         message: String,
-        senderUsername: String
+        senderUsername: String,
+        startsAtMillis: Long? = null,
+        endsAtMillis: Long? = null,
+        durationMinutes: Int = 0
     ): Result<Unit> {
         val path = "app_config/maintenance"
         return try {
@@ -60,16 +63,28 @@ class AdminControlRepository(
             val cleanMessage = message.trim()
                 .ifBlank { "İmaChat şu anda bakım çalışması nedeniyle geçici olarak kullanıma kapalıdır. Lütfen daha sonra tekrar deneyin." }
                 .take(600)
-            db.document(path).set(
-                mapOf(
-                    "enabled" to enabled,
-                    "title" to cleanTitle,
-                    "message" to cleanMessage,
-                    "updatedByUid" to uid,
-                    "updatedByUsername" to senderUsername.trim().take(40),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val safeDuration = durationMinutes.coerceIn(0, 525_600)
+            if (startsAtMillis != null && endsAtMillis != null && endsAtMillis <= startsAtMillis) {
+                return Result.failure(
+                    IllegalArgumentException("Bitiş zamanı başlangıç zamanından sonra olmalıdır.")
                 )
-            ).await()
+            }
+            val payload = mutableMapOf<String, Any>(
+                "enabled" to enabled,
+                "title" to cleanTitle,
+                "message" to cleanMessage,
+                "durationMinutes" to safeDuration,
+                "updatedByUid" to uid,
+                "updatedByUsername" to senderUsername.trim().ifBlank { "imachat" }.take(40),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (startsAtMillis != null) {
+                payload["startsAt"] = Timestamp(Date(startsAtMillis))
+            }
+            if (endsAtMillis != null) {
+                payload["endsAt"] = Timestamp(Date(endsAtMillis))
+            }
+            db.document(path).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -77,6 +92,21 @@ class AdminControlRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun autoDisableExpiredMaintenance(
+        config: MaintenanceConfig,
+        senderUsername: String
+    ): Result<Unit> {
+        return updateMaintenanceConfig(
+            enabled = false,
+            title = config.title,
+            message = config.message,
+            senderUsername = senderUsername,
+            startsAtMillis = config.startsAtMillis(),
+            endsAtMillis = config.endsAtMillis(),
+            durationMinutes = config.durationMinutes
+        )
     }
 
     fun observeErrorModeConfig(): Flow<ErrorModeConfig> {

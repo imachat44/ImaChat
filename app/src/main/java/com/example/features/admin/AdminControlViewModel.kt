@@ -10,12 +10,14 @@ import com.example.core.model.ReportEntry
 import com.example.core.model.SystemNotificationBroadcast
 import com.example.core.model.UserModerationRecord
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,6 +33,23 @@ class AdminControlViewModel(
     val maintenanceConfig: StateFlow<MaintenanceConfig> = repository.observeMaintenanceConfig()
         .catch { emit(MaintenanceConfig(enabled = false)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MaintenanceConfig())
+
+    private var lastAutoDisabledEndsAt: Long? = null
+
+    val currentTimeMillis: StateFlow<Long> = maintenanceConfig
+        .flatMapLatest { cfg ->
+            if (!cfg.enabled) {
+                flowOf(System.currentTimeMillis())
+            } else {
+                flow {
+                    while (true) {
+                        emit(System.currentTimeMillis())
+                        delay(1_000L)
+                    }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), System.currentTimeMillis())
 
     val errorModeConfig: StateFlow<ErrorModeConfig> = repository.observeErrorModeConfig()
         .catch { emit(ErrorModeConfig(enabled = false)) }
@@ -92,20 +111,67 @@ class AdminControlViewModel(
         enabled: Boolean,
         title: String,
         message: String,
-        senderUsername: String
+        senderUsername: String,
+        startsAtMillis: Long? = null,
+        endsAtMillis: Long? = null,
+        durationMinutes: Int = 0
     ) {
+        val now = System.currentTimeMillis()
+        if (enabled && endsAtMillis != null && endsAtMillis <= now) {
+            _feedback.value = "Bitiş tarihi ve saati şu andan ileride olmalıdır."
+            return
+        }
+        if (enabled && startsAtMillis != null && endsAtMillis != null && endsAtMillis <= startsAtMillis) {
+            _feedback.value = "Bitiş zamanı başlangıç zamanından sonra olmalıdır."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.updateMaintenanceConfig(enabled, title, message, senderUsername)
+            val result = repository.updateMaintenanceConfig(
+                enabled = enabled,
+                title = title,
+                message = message,
+                senderUsername = senderUsername,
+                startsAtMillis = startsAtMillis,
+                endsAtMillis = endsAtMillis,
+                durationMinutes = durationMinutes
+            )
             _isBusy.value = false
             result.onSuccess {
-                _feedback.value = if (enabled) {
-                    "Bakım modu etkinleştirildi. Diğer kullanıcılar yalnızca giriş ekranını görebilir."
-                } else {
-                    "Bakım modu kapatıldı. Uygulama tüm kullanıcılara açıldı."
+                if (!enabled || (endsAtMillis != null && endsAtMillis != lastAutoDisabledEndsAt)) {
+                    lastAutoDisabledEndsAt = null
+                }
+                _feedback.value = when {
+                    !enabled -> "Bakım modu kapatıldı. Uygulama tüm kullanıcılara açıldı."
+                    startsAtMillis != null && startsAtMillis > now + 5_000L ->
+                        "Bakım modu planlandı. Kullanıcılara geri sayım gösterilecek."
+                    endsAtMillis != null ->
+                        "Bakım modu yayınlandı. Süre bitince otomatik kapanacak."
+                    else ->
+                        "Bakım modu etkinleştirildi. Diğer kullanıcılar yalnızca giriş ekranını görebilir."
                 }
             }.onFailure {
                 _feedback.value = it.localizedMessage ?: "Bakım ayarları kaydedilemedi"
+            }
+        }
+    }
+
+    fun autoDisableExpiredMaintenanceIfNeeded(
+        config: MaintenanceConfig,
+        nowMillis: Long,
+        isOfficialAdmin: Boolean,
+        adminUsername: String
+    ) {
+        if (!isOfficialAdmin || !config.isExpiredAt(nowMillis)) return
+        val endMillis = config.endsAtMillis() ?: return
+        if (lastAutoDisabledEndsAt == endMillis) return
+        lastAutoDisabledEndsAt = endMillis
+        viewModelScope.launch {
+            val result = repository.autoDisableExpiredMaintenance(config, adminUsername)
+            result.onSuccess {
+                _feedback.value = "Bakım süresi doldu; bakım modu otomatik olarak kapatıldı."
+            }.onFailure {
+                lastAutoDisabledEndsAt = null
             }
         }
     }

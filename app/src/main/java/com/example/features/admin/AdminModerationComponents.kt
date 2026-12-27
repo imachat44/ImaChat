@@ -115,30 +115,6 @@ private enum class AdminModerationFilter(val label: String) {
     CHANNELS("Kanallar"),
     MODERATED("Engelli / Silinen"),
     USERS("Tüm Kullanıcılar")
-    pendingPostTarget?.let { target ->
-        PostModerationDialog(
-            post = target.post,
-            initialAction = target.initialAction,
-            isBusy = isBusy,
-            onDismiss = { pendingPostTarget = null },
-            onConfirmWarn = { reason ->
-                onWarnPost(target.post, reason)
-                pendingPostTarget = null
-            },
-            onConfirmRestrict = { days, label, reason ->
-                onRestrictPost(target.post, days, label, reason)
-                pendingPostTarget = null
-            },
-            onConfirmDelete = { reason ->
-                onDeletePost(target.post, reason)
-                pendingPostTarget = null
-            },
-            onClearModeration = {
-                onClearPostModeration(target.post)
-                pendingPostTarget = null
-            }
-        )
-    }
 }
 
 private data class ModerationDialogTarget(

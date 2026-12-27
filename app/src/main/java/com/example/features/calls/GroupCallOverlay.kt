@@ -1,8 +1,17 @@
 package com.example.features.calls
 
+import android.app.Activity
+import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,28 +36,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Headset
-import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.StopScreenShare
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Button
@@ -61,9 +68,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,11 +82,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -86,12 +96,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
 import com.example.core.model.AudioRouteOption
 import com.example.core.model.PublicProfile
 import com.example.ui.components.ModalSheetImeBackHandler
@@ -111,10 +115,15 @@ fun ActiveGroupCallMiniBanner(
 ) {
     val call = state.call
     val isVideo = state.isVideo
-    Surface(
-        color = if (isVideo) Color(0xFF4F46E5) else Color(0xFF059669),
+    val bannerColors = if (isVideo) {
+        listOf(Color(0xFF0E7490), Color(0xFF4338CA))
+    } else {
+        listOf(Color(0xFF047857), Color(0xFF0D9488))
+    }
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(Brush.horizontalGradient(bannerColors))
             .clickable(onClick = onExpand)
             .testTag("active_group_call_mini_banner")
     ) {
@@ -125,13 +134,11 @@ fun ActiveGroupCallMiniBanner(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Groups,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
+            CallLiveWaveIndicator(
+                color = Color.White,
+                active = state.phase == GroupCallPhase.CONNECTED
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = call?.groupName?.ifBlank { "Grup Araması" } ?: "Grup Araması",
@@ -145,7 +152,8 @@ fun ActiveGroupCallMiniBanner(
                     text = "${if (isVideo) "Görüntülü" else "Sesli"} • ${call?.joinedUids?.size ?: 1} kişi • ${formatCallDuration(state.durationSec)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.88f),
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             IconButton(
@@ -183,7 +191,6 @@ private data class GroupCallParticipantTile(
     val hasVideo: Boolean
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupCallOverlay(
     state: ActiveGroupCallState,
@@ -196,6 +203,8 @@ fun GroupCallOverlay(
     onToggleMute: () -> Unit,
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
+    onStartScreenShare: ((Intent) -> Unit)? = null,
+    onStopScreenShare: (() -> Unit)? = null,
     onToggleSpeakerQuick: () -> Unit,
     onSelectRoute: (AudioRouteOption) -> Unit,
     onMinimize: () -> Unit,
@@ -206,18 +215,28 @@ fun GroupCallOverlay(
     onDetachRemoteRenderer: (String, SurfaceViewRenderer) -> Unit
 ) {
     if (state.phase == GroupCallPhase.IDLE || state.isMinimized) return
+    val context = LocalContext.current
     val call = state.call
     val isVideo = state.isVideo
 
     var showAudioRouteSheet by remember { mutableStateOf(false) }
     var showAddParticipantsSheet by remember { mutableStateOf(false) }
+    var showScreenShareSheet by remember { mutableStateOf(false) }
     var isLocalMain by remember(call?.id) { mutableStateOf(false) }
     var showPipControls by remember { mutableStateOf(false) }
     var pipInteractionTick by remember { mutableIntStateOf(0) }
 
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            onStartScreenShare?.invoke(result.data!!)
+        }
+    }
+
     LaunchedEffect(showPipControls, pipInteractionTick) {
         if (showPipControls) {
-            delay(4000L)
+            delay(3800L)
             showPipControls = false
         }
     }
@@ -264,6 +283,12 @@ fun GroupCallOverlay(
         else call.participantUids.count { it !in call.joinedUids && it !in call.declinedUids }
     }
 
+    val statusPillText = when (state.phase) {
+        GroupCallPhase.INCOMING_RINGING -> if (isVideo) "Gelen Görüntülü Grup" else "Gelen Sesli Grup"
+        GroupCallPhase.ENDED -> state.endReason ?: "Sonlandı"
+        else -> "${activeTiles.size} kişi • ${formatCallDuration(state.durationSec)}"
+    }
+
     Dialog(
         onDismissRequest = {
             if (state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
@@ -281,6 +306,7 @@ fun GroupCallOverlay(
         SideEffect {
             val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
             if (dialogWindow != null) {
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 dialogWindow.setLayout(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -307,9 +333,9 @@ fun GroupCallOverlay(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF0A1120),
-                            Color(0xFF132238),
-                            Color(0xFF0D2E3D)
+                            Color(0xFF091221),
+                            Color(0xFF102138),
+                            Color(0xFF0B2F3E)
                         )
                     )
                 )
@@ -323,7 +349,8 @@ fun GroupCallOverlay(
                             .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Header
                 Row(
@@ -332,18 +359,23 @@ fun GroupCallOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     if (state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
-                        IconButton(
+                        Surface(
                             onClick = onMinimize,
+                            shape = CircleShape,
+                            color = Color(0xFF0A1424).copy(alpha = 0.56f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("group_call_minimize_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = "Aramayı küçült",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = "Aramayı küçült",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
                     } else {
                         Spacer(modifier = Modifier.size(48.dp))
@@ -351,7 +383,10 @@ fun GroupCallOverlay(
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f)
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
                     ) {
                         Text(
                             text = call?.groupName?.ifBlank { "Grup Araması" } ?: "Grup Araması",
@@ -361,52 +396,47 @@ fun GroupCallOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Groups,
-                                contentDescription = null,
-                                tint = Turquoise,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = when (state.phase) {
-                                    GroupCallPhase.INCOMING_RINGING -> if (isVideo) "Gelen görüntülü grup araması" else "Gelen sesli grup araması"
-                                    GroupCallPhase.ENDED -> state.endReason ?: "Sonlandı"
-                                    else -> "${activeTiles.size} katılımcı • ${formatCallDuration(state.durationSec)}"
-                                },
-                                color = Color.White.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                        CallStatusPill(
+                            isVideo = isVideo,
+                            isConnected = state.phase == GroupCallPhase.CONNECTED,
+                            title = statusPillText,
+                            quality = state.connectionQuality,
+                            rttMs = state.rttMs
+                        )
                     }
 
                     if (state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
-                        IconButton(
+                        Surface(
                             onClick = { showAddParticipantsSheet = true },
+                            shape = CircleShape,
+                            color = Color(0xFF0A1424).copy(alpha = 0.56f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("group_call_add_participant_button")
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PersonAdd,
-                                        contentDescription = "Kişi ekle",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PersonAdd,
+                                    contentDescription = "Kişi ekle",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     } else {
                         Spacer(modifier = Modifier.size(48.dp))
+                    }
+                }
+
+                if (state.isScreenSharing && onStopScreenShare != null && state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ScreenShareActivePill(onStop = onStopScreenShare)
                     }
                 }
 
@@ -419,22 +449,31 @@ fun GroupCallOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        UserAvatar(
-                            photoUrl = call?.groupPhotoUrl?.ifBlank { call.starterPhotoUrl }.orEmpty(),
-                            displayName = call?.groupName?.ifBlank { call.starterDisplayName } ?: "Grup",
-                            size = 112.dp
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.10f),
+                            border = BorderStroke(2.dp, Turquoise.copy(alpha = 0.55f)),
+                            modifier = Modifier.size(128.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                UserAvatar(
+                                    photoUrl = call?.groupPhotoUrl?.ifBlank { call.starterPhotoUrl }.orEmpty(),
+                                    displayName = call?.groupName?.ifBlank { call.starterDisplayName } ?: "Grup",
+                                    size = 114.dp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
                         Text(
                             text = call?.starterDisplayName?.ifBlank { "@${call.starterUsername}" } ?: "Grup Yöneticisi",
                             color = Color.White,
-                            fontSize = 22.sp,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (isVideo) "seni görüntülü grup aramasına davet ediyor..." else "seni sesli grup aramasına davet ediyor...",
-                            color = Color.White.copy(alpha = 0.8f),
+                            text = if (isVideo) "seni görüntülü grup aramasına davet ediyor" else "seni sesli grup aramasına davet ediyor",
+                            color = Color.White.copy(alpha = 0.78f),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -454,94 +493,99 @@ fun GroupCallOverlay(
                                 tile = mainTile,
                                 isVideoCall = isVideo,
                                 isPip = false,
-                                avatarSize = 92.dp,
+                                avatarSize = 96.dp,
                                 onAttachLocalRenderer = onAttachLocalRenderer,
                                 onDetachLocalRenderer = onDetachLocalRenderer,
                                 onAttachRemoteRenderer = onAttachRemoteRenderer,
                                 onDetachRemoteRenderer = onDetachRemoteRenderer,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = 12.dp, bottom = 12.dp)
-                                    .size(width = 128.dp, height = 176.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable(enabled = isVideo) {
-                                        showPipControls = !showPipControls
-                                        pipInteractionTick++
-                                    }
-                                    .testTag("group_local_video_pip")
+                            DraggableCornerPip(
+                                pipWidth = 118.dp,
+                                pipHeight = 162.dp,
+                                margin = 10.dp,
+                                bottomExtraPadding = 12.dp
                             ) {
-                                GroupParticipantTileCard(
-                                    tile = pipTile,
-                                    isVideoCall = isVideo,
-                                    isPip = true,
-                                    avatarSize = 48.dp,
-                                    onAttachLocalRenderer = onAttachLocalRenderer,
-                                    onDetachLocalRenderer = onDetachLocalRenderer,
-                                    onAttachRemoteRenderer = onAttachRemoteRenderer,
-                                    onDetachRemoteRenderer = onDetachRemoteRenderer,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (isVideo) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = showPipControls,
-                                        enter = fadeIn(),
-                                        exit = fadeOut(),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .clickable(enabled = isVideo) {
+                                            showPipControls = !showPipControls
+                                            pipInteractionTick++
+                                        }
+                                        .testTag("group_local_video_pip")
+                                ) {
+                                    GroupParticipantTileCard(
+                                        tile = pipTile,
+                                        isVideoCall = isVideo,
+                                        isPip = true,
+                                        avatarSize = 48.dp,
+                                        onAttachLocalRenderer = onAttachLocalRenderer,
+                                        onDetachLocalRenderer = onDetachLocalRenderer,
+                                        onAttachRemoteRenderer = onAttachRemoteRenderer,
+                                        onDetachRemoteRenderer = onDetachRemoteRenderer,
                                         modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.56f))
-                                                .clickable { showPipControls = false },
-                                            contentAlignment = Alignment.Center
+                                    )
+                                    if (isVideo) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = showPipControls,
+                                            enter = fadeIn(tween(160)),
+                                            exit = fadeOut(tween(160)),
+                                            modifier = Modifier.fillMaxSize()
                                         ) {
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.56f))
+                                                    .clickable { showPipControls = false },
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Surface(
-                                                    onClick = {
-                                                        pipInteractionTick++
-                                                        onSwitchCamera()
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = Color.White.copy(alpha = 0.22f),
-                                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .testTag("group_pip_flip_camera_button")
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Cameraswitch,
-                                                            contentDescription = "Kamerayı çevir",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
+                                                    Surface(
+                                                        onClick = {
+                                                            pipInteractionTick++
+                                                            onSwitchCamera()
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = Color.White.copy(alpha = 0.22f),
+                                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("group_pip_flip_camera_button")
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Cameraswitch,
+                                                                contentDescription = "Kamerayı çevir",
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(21.dp)
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                Surface(
-                                                    onClick = {
-                                                        isLocalMain = !isLocalMain
-                                                        showPipControls = false
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = Color.White.copy(alpha = 0.22f),
-                                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .testTag("group_pip_swap_view_button")
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.SwapHoriz,
-                                                            contentDescription = "Ekranı değiştir",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
+                                                    Surface(
+                                                        onClick = {
+                                                            isLocalMain = !isLocalMain
+                                                            showPipControls = false
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = Color.White.copy(alpha = 0.22f),
+                                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("group_pip_swap_view_button")
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.SwapHoriz,
+                                                                contentDescription = "Ekranı değiştir",
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(21.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -577,12 +621,12 @@ fun GroupCallOverlay(
                             }
                             val rows = remember(activeTiles, columns) { activeTiles.chunked(columns) }
                             val avatarSize = when {
-                                rows.size <= 1 -> 92.dp
-                                rows.size == 2 -> 60.dp
-                                rows.size == 3 -> 46.dp
-                                else -> 36.dp
+                                rows.size <= 1 -> 96.dp
+                                rows.size == 2 -> 64.dp
+                                rows.size == 3 -> 48.dp
+                                else -> 38.dp
                             }
-                            val gap = if (rows.size >= 4) 6.dp else 8.dp
+                            val gap = if (rows.size >= 4) 6.dp else 9.dp
                             Column(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(gap)
@@ -616,42 +660,42 @@ fun GroupCallOverlay(
                     }
 
                     if (invitedPendingCount > 0 && state.phase != GroupCallPhase.ENDED) {
-                        Text(
-                            text = "$invitedPendingCount kişi daha davet edildi (çalıyor)...",
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .padding(bottom = 8.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.10f),
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "$invitedPendingCount kişi daha çalıyor...",
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
 
                 // Controls
                 when (state.phase) {
                     GroupCallPhase.INCOMING_RINGING -> {
-                        Row(
+                        CallControlDock(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 20.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
+                                .widthIn(max = 360.dp)
+                                .padding(bottom = 14.dp)
                         ) {
-                            GroupActionCircle(
+                            CallDockButton(
                                 icon = Icons.Rounded.CallEnd,
                                 label = "Reddet",
-                                containerColor = ErrorRed,
-                                iconTint = Color.White,
-                                size = 70.dp,
+                                destructive = true,
+                                buttonSize = 66.dp,
                                 onClick = onDecline,
                                 testTag = "group_incoming_reject_button"
                             )
-                            GroupActionCircle(
+                            CallDockButton(
                                 icon = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
                                 label = "Katıl",
-                                containerColor = Color(0xFF10B981),
-                                iconTint = Color.White,
-                                size = 70.dp,
+                                confirmGreen = true,
+                                buttonSize = 66.dp,
                                 onClick = onAccept,
                                 testTag = "group_incoming_accept_button"
                             )
@@ -664,67 +708,71 @@ fun GroupCallOverlay(
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 14.dp)
+                                .padding(bottom = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             val isNarrow = maxWidth < 360.dp
                             val controlSize = if (isNarrow) 48.dp else 54.dp
                             val leaveSize = if (isNarrow) 52.dp else 58.dp
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GroupActionCircle(
+                            CallControlDock(modifier = Modifier.widthIn(max = 460.dp)) {
+                                CallDockButton(
                                     icon = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                     label = if (state.isMuted) "Kapalı" else "Mikrofon",
-                                    containerColor = if (state.isMuted) Color.White else Color.White.copy(alpha = 0.16f),
-                                    iconTint = if (state.isMuted) Color(0xFF0F172A) else Color.White,
-                                    size = controlSize,
+                                    active = state.isMuted,
+                                    buttonSize = controlSize,
                                     onClick = onToggleMute,
                                     testTag = "group_call_mute_button"
                                 )
                                 if (isVideo) {
-                                    GroupActionCircle(
+                                    CallDockButton(
                                         icon = if (state.isCameraOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
                                         label = "Kamera",
-                                        containerColor = if (state.isCameraOn) Color.White.copy(alpha = 0.16f) else Color.White,
-                                        iconTint = if (state.isCameraOn) Color.White else Color(0xFF0F172A),
-                                        size = controlSize,
+                                        active = !state.isCameraOn,
+                                        buttonSize = controlSize,
                                         onClick = onToggleCamera,
                                         testTag = "group_call_camera_toggle_button"
                                     )
-                                    GroupActionCircle(
+                                    CallDockButton(
                                         icon = Icons.Rounded.Cameraswitch,
                                         label = "Çevir",
-                                        containerColor = Color.White.copy(alpha = 0.16f),
-                                        iconTint = Color.White,
-                                        size = controlSize,
+                                        buttonSize = controlSize,
                                         onClick = onSwitchCamera,
                                         testTag = "group_call_camera_switch_button"
                                     )
+                                    if (onStartScreenShare != null && onStopScreenShare != null) {
+                                        CallDockButton(
+                                            icon = if (state.isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                                            label = if (state.isScreenSharing) "Durdur" else "Ekran",
+                                            active = state.isScreenSharing,
+                                            buttonSize = controlSize,
+                                            onClick = {
+                                                if (state.isScreenSharing) {
+                                                    onStopScreenShare()
+                                                } else {
+                                                    showScreenShareSheet = true
+                                                }
+                                            },
+                                            testTag = "group_call_screen_share_button"
+                                        )
+                                    }
                                 }
-                                GroupActionCircle(
-                                    icon = groupRouteIcon(state.currentRoute),
+                                CallDockButton(
+                                    icon = callRouteIcon(state.currentRoute),
                                     label = state.currentRoute.label,
-                                    containerColor = if (state.currentRoute == AudioRouteOption.SPEAKER ||
-                                        state.currentRoute == AudioRouteOption.BLUETOOTH
-                                    ) Color.White else Color.White.copy(alpha = 0.16f),
-                                    iconTint = if (state.currentRoute == AudioRouteOption.SPEAKER ||
-                                        state.currentRoute == AudioRouteOption.BLUETOOTH
-                                    ) Color(0xFF0F172A) else Color.White,
-                                    size = controlSize,
+                                    active = state.currentRoute == AudioRouteOption.SPEAKER ||
+                                        state.currentRoute == AudioRouteOption.BLUETOOTH,
+                                    buttonSize = controlSize,
                                     onClick = {
                                         if (state.availableRoutes.size > 2) showAudioRouteSheet = true
                                         else onToggleSpeakerQuick()
                                     },
                                     testTag = "group_call_speaker_button"
                                 )
-                                GroupActionCircle(
+                                CallDockButton(
                                     icon = Icons.Rounded.CallEnd,
                                     label = "Ayrıl",
-                                    containerColor = ErrorRed,
-                                    iconTint = Color.White,
-                                    size = leaveSize,
+                                    destructive = true,
+                                    buttonSize = leaveSize,
                                     onClick = onLeave,
                                     testTag = "group_call_leave_button"
                                 )
@@ -737,65 +785,28 @@ fun GroupCallOverlay(
     }
 
     if (showAudioRouteSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showAudioRouteSheet = false },
-            properties = nonDismissingModalSheetProperties()
-        ) {
-            ModalSheetImeBackHandler(onDismiss = { showAudioRouteSheet = false })
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Ses Çıkışı Seçin",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                state.availableRoutes.forEach { route ->
-                    val selected = route == state.currentRoute
-                    Surface(
-                        onClick = {
-                            onSelectRoute(route)
-                            showAudioRouteSheet = false
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = groupRouteIcon(route),
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = route.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Seçili",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
+        CallAudioRouteSheet(
+            availableRoutes = state.availableRoutes,
+            currentRoute = state.currentRoute,
+            onSelectRoute = onSelectRoute,
+            onDismiss = { showAudioRouteSheet = false }
+        )
+    }
+
+    if (showScreenShareSheet) {
+        ScreenSharePickerSheet(
+            onShareEntireScreen = {
+                ScreenShareServiceController.createCaptureIntent(context, preferAppChoice = false)?.let {
+                    screenShareLauncher.launch(it)
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-        }
+            },
+            onShareSelectedApp = {
+                ScreenShareServiceController.createCaptureIntent(context, preferAppChoice = true)?.let {
+                    screenShareLauncher.launch(it)
+                }
+            },
+            onDismiss = { showScreenShareSheet = false }
+        )
     }
 
     if (showAddParticipantsSheet) {
@@ -817,24 +828,26 @@ private fun GroupParticipantTileCard(
     tile: GroupCallParticipantTile,
     isVideoCall: Boolean,
     isPip: Boolean,
-    avatarSize: androidx.compose.ui.unit.Dp,
+    avatarSize: Dp,
     onAttachLocalRenderer: (SurfaceViewRenderer, Boolean) -> Unit,
     onDetachLocalRenderer: (SurfaceViewRenderer) -> Unit,
     onAttachRemoteRenderer: (String, SurfaceViewRenderer, Boolean) -> Unit,
     onDetachRemoteRenderer: (String, SurfaceViewRenderer) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cornerRadius = if (isPip) 18.dp else 18.dp
+    val cornerRadius = 20.dp
     Surface(
         shape = RoundedCornerShape(cornerRadius),
-        color = Color(0xFF1E293B),
+        color = Color(0xFF162235),
         border = BorderStroke(
-            width = if (isPip) 1.5.dp else if (tile.isConnected) 1.5.dp else 1.dp,
-            color = if (isPip) Color.White.copy(alpha = 0.35f)
-            else if (tile.isConnected) Turquoise.copy(alpha = 0.65f)
-            else Color.White.copy(alpha = 0.12f)
+            width = if (isPip || tile.isConnected) 1.5.dp else 1.dp,
+            color = when {
+                isPip -> Color.White.copy(alpha = 0.34f)
+                tile.isConnected -> Turquoise.copy(alpha = 0.62f)
+                else -> Color.White.copy(alpha = 0.14f)
+            }
         ),
-        shadowElevation = if (isPip) 8.dp else 0.dp,
+        shadowElevation = if (isPip) 10.dp else 2.dp,
         modifier = modifier.clip(RoundedCornerShape(cornerRadius))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -865,7 +878,7 @@ private fun GroupParticipantTileCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                                listOf(Color(0xFF1A2940), Color(0xFF0E1A2B))
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -888,22 +901,30 @@ private fun GroupParticipantTileCard(
                     }
                 }
             }
-            // Bottom name pill
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
                         )
                     )
                     .padding(
-                        horizontal = if (isPip || avatarSize <= 40.dp) 7.dp else 10.dp,
-                        vertical = if (isPip || avatarSize <= 40.dp) 5.dp else 8.dp
+                        horizontal = if (isPip || avatarSize <= 40.dp) 8.dp else 11.dp,
+                        vertical = if (isPip || avatarSize <= 40.dp) 6.dp else 8.dp
                     )
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (tile.isConnected) Color(0xFF10B981) else Color(0xFFF59E0B))
+                    )
                     Text(
                         text = if (tile.isLocal) "Sen" else tile.displayName,
                         color = Color.White,
@@ -1067,55 +1088,5 @@ fun AddCallParticipantsSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
-    }
-}
-
-private fun groupRouteIcon(route: AudioRouteOption): ImageVector = when (route) {
-    AudioRouteOption.EARPIECE -> Icons.Rounded.Hearing
-    AudioRouteOption.SPEAKER -> Icons.AutoMirrored.Rounded.VolumeUp
-    AudioRouteOption.WIRED_HEADSET -> Icons.Rounded.Headset
-    AudioRouteOption.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-}
-
-@Composable
-private fun GroupActionCircle(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    iconTint: Color,
-    size: androidx.compose.ui.unit.Dp,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = containerColor,
-            modifier = Modifier
-                .size(size)
-                .testTag(testTag)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = iconTint,
-                    modifier = Modifier.size(size * 0.44f)
-                )
-            }
-        }
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.88f),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
