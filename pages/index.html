@@ -69,13 +69,17 @@
     (function () {
       var PACKAGE = 'com.aistudio.imachat.qrxmtv';
       var path = window.location.pathname || '';
-      // GitHub project pages: /REPO/post/ID or /REPO/join/CODE
+      // GitHub project pages: /REPO/(post|join|call|channel)/ID
       var postMatch = path.match(/\/post\/([A-Za-z0-9_-]{1,128})\/?$/i);
       var joinMatch = path.match(/\/join\/([A-Za-z0-9_-]{8,32})\/?$/i);
+      var callMatch = path.match(/\/call\/([A-Za-z0-9_-]{8,32})\/?$/i);
+      var channelMatch = path.match(/\/channel\/([A-Za-z0-9_-]{8,32})\/?$/i);
       var type = null;
       var value = null;
       if (postMatch) { type = 'post'; value = postMatch[1]; }
       else if (joinMatch) { type = 'join'; value = joinMatch[1]; }
+      else if (callMatch) { type = 'call'; value = callMatch[1]; }
+      else if (channelMatch) { type = 'channel'; value = channelMatch[1]; }
 
       var badge = document.getElementById('badge');
       var title = document.getElementById('title');
@@ -85,30 +89,20 @@
       var downloadBtn = document.getElementById('downloadBtn');
 
       function deepLinks() {
-        if (type === 'post') {
-          return {
-            custom: 'imachat://post/' + value,
-            intent: 'intent://post/' + value + '#Intent;scheme=imachat;package=' + PACKAGE + ';S.browser_fallback_url=' + encodeURIComponent(window.location.href.split('#')[0]) + ';end',
-            httpsIntent: 'intent://imachat.app/post/' + value + '#Intent;scheme=https;package=' + PACKAGE + ';S.browser_fallback_url=' + encodeURIComponent(window.location.href.split('#')[0]) + ';end'
-          };
-        }
-        if (type === 'join') {
-          return {
-            custom: 'imachat://join/' + value,
-            intent: 'intent://join/' + value + '#Intent;scheme=imachat;package=' + PACKAGE + ';S.browser_fallback_url=' + encodeURIComponent(window.location.href.split('#')[0]) + ';end',
-            httpsIntent: 'intent://imachat.app/join/' + value + '#Intent;scheme=https;package=' + PACKAGE + ';S.browser_fallback_url=' + encodeURIComponent(window.location.href.split('#')[0]) + ';end'
-          };
-        }
-        return null;
+        if (!type || !value) return null;
+        var fallback = encodeURIComponent(window.location.href.split('#')[0]);
+        return {
+          custom: 'imachat://' + type + '/' + value,
+          intent: 'intent://' + type + '/' + value + '#Intent;scheme=imachat;package=' + PACKAGE + ';S.browser_fallback_url=' + fallback + ';end',
+          httpsIntent: 'intent://imachat.app/' + type + '/' + value + '#Intent;scheme=https;package=' + PACKAGE + ';S.browser_fallback_url=' + fallback + ';end'
+        };
       }
 
       function tryOpenApp() {
         var links = deepLinks();
         if (!links) return;
-        // Prefer Android intent URL, then custom scheme
-        var tried = false;
         function go(url) {
-          try { window.location.href = url; tried = true; } catch (e) {}
+          try { window.location.href = url; } catch (e) {}
         }
         go(links.intent);
         setTimeout(function () { go(links.custom); }, 400);
@@ -118,7 +112,7 @@
       if (type === 'post') {
         badge.textContent = 'Gönderi bağlantısı';
         title.textContent = 'İmaChat Gönderisi';
-        desc.textContent = 'Uygulama yüklüyse gönderi doğrudan açılır. Değilse en son sürümü indirin.';
+        desc.textContent = 'Uygulama yüklüyse gönderi doğrudan açılır. Yüklü değilse en son sürümü indirin.';
         meta.textContent = 'Gönderi: ' + value;
         openBtn.style.display = 'block';
         openBtn.onclick = tryOpenApp;
@@ -126,8 +120,26 @@
       } else if (type === 'join') {
         badge.textContent = 'Grup daveti';
         title.textContent = 'İmaChat Grup Daveti';
-        desc.textContent = 'Uygulama yüklüyse davet doğrudan açılır. Değilse en son sürümü indirin.';
+        desc.textContent = 'Uygulama yüklüyse grup daveti doğrudan açılır ve isterseniz katılabilirsiniz. Yüklü değilse en son sürümü indirin.';
         meta.textContent = 'Davet kodu: ' + value;
+        openBtn.style.display = 'block';
+        openBtn.onclick = tryOpenApp;
+        setTimeout(tryOpenApp, 250);
+      } else if (type === 'call') {
+        badge.textContent = 'Arama bağlantısı';
+        title.textContent = 'İmaChat Arama Daveti';
+        desc.textContent = 'Uygulama yüklüyse arama ekranı doğrudan açılır ve isterseniz katılabilirsiniz. Yüklü değilse en son sürümü indirin.';
+        meta.textContent = 'Arama kodu: ' + value;
+        openBtn.textContent = 'Uygulamada Aç ve Katıl';
+        openBtn.style.display = 'block';
+        openBtn.onclick = tryOpenApp;
+        setTimeout(tryOpenApp, 250);
+      } else if (type === 'channel') {
+        badge.textContent = 'Kanal bağlantısı';
+        title.textContent = 'İmaChat Kanal Daveti';
+        desc.textContent = 'Uygulama yüklüyse kanal önizlemesi açılır ve isterseniz katılabilirsiniz. Yüklü değilse en son sürümü indirin.';
+        meta.textContent = 'Kanal kodu: ' + value;
+        openBtn.textContent = 'Uygulamada Aç ve Katıl';
         openBtn.style.display = 'block';
         openBtn.onclick = tryOpenApp;
         setTimeout(tryOpenApp, 250);
@@ -140,11 +152,9 @@
 
       // Resolve version.json relative to this site (works for project pages)
       var versionUrl = new URL('updates/version.json', window.location.href).toString();
-      // If we are on /post/x or /join/x under project pages, version.json is still at site root/updates
       if (type) {
-        var root = window.location.pathname.replace(/\/(post|join)\/[^/]+\/?$/, '/');
+        var root = window.location.pathname.replace(/\/(post|join|call|channel)\/[^/]+\/?$/, '/');
         versionUrl = window.location.origin + root + (root.endsWith('/') ? '' : '/') + 'updates/version.json';
-        // strip double slashes in path carefully
         versionUrl = versionUrl.replace(/([^:]\/)\/+/g, '$1');
       }
       versionUrl += (versionUrl.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
@@ -155,6 +165,12 @@
           return res.json();
         })
         .then(function (data) {
+          var labelMap = {
+            post: 'Gönderi: ',
+            join: 'Davet: ',
+            call: 'Arama kodu: ',
+            channel: 'Kanal kodu: '
+          };
           if (!type) {
             meta.textContent = '';
             var titleEl = document.createElement('strong');
@@ -173,8 +189,16 @@
               meta.appendChild(shaEl);
             }
           } else {
-            meta.textContent = (type === 'post' ? 'Gönderi: ' : 'Davet: ') + value +
-              ' · Güncel sürüm v' + (data.versionName || '?');
+            meta.textContent = '';
+            var line = document.createElement('strong');
+            line.textContent = (labelMap[type] || 'Bağlantı: ') + value + ' · Güncel sürüm v' + (data.versionName || '?');
+            meta.appendChild(line);
+            if (data.releaseNotes) {
+              var nEl = document.createElement('div');
+              nEl.className = 'notes';
+              nEl.textContent = data.releaseNotes;
+              meta.appendChild(nEl);
+            }
           }
           if (typeof data.apkUrl === 'string' && data.apkUrl.indexOf('https://') === 0) {
             downloadBtn.href = data.apkUrl;

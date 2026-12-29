@@ -1,6 +1,10 @@
 package com.example.features.profile
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,44 +22,66 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TabletMac
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.core.firebase.FirestoreProvider
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.PrimaryBlue
-import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
-import com.example.ui.theme.WarningAmber
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +91,99 @@ fun LinkedDevicesScreen(
     modifier: Modifier = Modifier
 ) {
     ImeAwareBackHandler { onBack() }
+
+    val context = LocalContext.current
+    val db = remember(context) { FirestoreProvider.get(context) }
+    val auth = remember { Firebase.auth }
+    val repo = remember(db, auth) { LinkedDevicesRepository(db, auth) }
+    val uid = auth.currentUser?.uid.orEmpty()
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var linkedDevices by remember { mutableStateOf<List<LinkedDeviceRecord>>(emptyList()) }
+    var isLoadingDevices by remember { mutableStateOf(true) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    var showScanner by remember { mutableStateOf(false) }
+    var showManualCodeDialog by remember { mutableStateOf(false) }
+    var manualCodeInput by remember { mutableStateOf("") }
+    var manualCodeError by remember { mutableStateOf<String?>(null) }
+
+    var pendingApprovalSession by remember { mutableStateOf<Pair<WebLinkSessionRecord, String>?>(null) }
+    var devicePendingRevoke by remember { mutableStateOf<LinkedDeviceRecord?>(null) }
+    var showRevokeAllConfirm by remember { mutableStateOf(false) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showScanner = true
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("QR taramak için kamera izni gerekli. Dilerseniz kodu elle girebilirsiniz.")
+            }
+        }
+    }
+
+    LaunchedEffect(uid, repo) {
+        if (uid.isBlank()) {
+            isLoadingDevices = false
+            return@LaunchedEffect
+        }
+        isLoadingDevices = true
+        try {
+            repo.observeLinkedDevices(uid).collect { list ->
+                linkedDevices = list
+                isLoadingDevices = false
+            }
+        } catch (_: Exception) {
+            isLoadingDevices = false
+        }
+    }
+
+    fun handleLinkPayload(raw: String, sourceMethod: String) {
+        val parsed = WebLinkPayloadParser.parse(raw)
+        if (parsed == null) {
+            if (showManualCodeDialog) {
+                manualCodeError = "Lütfen 8 karakterli geçerli bir bağlantı kodu girin."
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Geçersiz İmaChat Web QR kodu.")
+                }
+            }
+            return
+        }
+        isBusy = true
+        manualCodeError = null
+        scope.launch {
+            val result = repo.findPendingSession(parsed)
+            isBusy = false
+            result.onSuccess { session ->
+                showManualCodeDialog = false
+                manualCodeInput = ""
+                pendingApprovalSession = session to sourceMethod
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Bağlantı oturumu doğrulanamadı."
+                if (showManualCodeDialog) {
+                    manualCodeError = message
+                } else {
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+    }
+
+    val openScannerWithPermission = {
+        val hasCamera = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCamera) {
+            showScanner = true
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     val deviceDisplayName = remember {
         val manufacturer = Build.MANUFACTURER.orEmpty()
@@ -83,6 +202,7 @@ fun LinkedDevicesScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -97,29 +217,11 @@ fun LinkedDevicesScreen(
                     }
                 },
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Cihazlar",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = WarningAmber.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f))
-                        ) {
-                            Text(
-                                text = "Yakında",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningAmber,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Bağlı Cihazlar",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -140,25 +242,18 @@ fun LinkedDevicesScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Hero card: İmaChat Web & QR pairing coming soon
+                // Hero card: Real QR & Pairing Code actions
                 item(key = "web_qr_hero") {
                     Surface(
-                        shape = RoundedCornerShape(26.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             width = 1.dp,
-                            brush = Brush.linearGradient(
-                                listOf(
-                                    PrimaryBlue.copy(alpha = 0.55f),
-                                    Turquoise.copy(alpha = 0.45f),
-                                    PurpleAccent.copy(alpha = 0.4f)
-                                )
-                            )
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                         ),
-                        tonalElevation = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("devices_web_coming_soon_card")
+                            .testTag("devices_web_hero_card")
                     ) {
                         Column(
                             modifier = Modifier
@@ -171,66 +266,35 @@ fun LinkedDevicesScreen(
                                         )
                                     )
                                 )
-                                .padding(horizontal = 20.dp, vertical = 24.dp),
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            // Prominent "Çok Yakında Yayında" pill
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = WarningAmber.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.48f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = WarningAmber,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "ÇOK YAKINDA YAYINDA",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = WarningAmber
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(22.dp))
-
-                            // Visual pairing graphic: Laptop <-> QR Frame <-> Phone
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(PrimaryBlue.copy(alpha = 0.14f))
-                                        .border(1.dp, PrimaryBlue.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(PrimaryBlue.copy(alpha = 0.12f))
+                                        .border(1.dp, PrimaryBlue.copy(alpha = 0.3f), RoundedCornerShape(16.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.LaptopMac,
                                         contentDescription = "İmaChat Web",
                                         tint = PrimaryBlue,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(26.dp)
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(74.dp)
-                                        .clip(RoundedCornerShape(22.dp))
+                                        .size(66.dp)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(
-                                            Brush.linearGradient(
-                                                listOf(PrimaryBlue, Turquoise)
-                                            )
+                                            Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -238,40 +302,44 @@ fun LinkedDevicesScreen(
                                         imageVector = Icons.Rounded.QrCodeScanner,
                                         contentDescription = "QR kod tarayıcı",
                                         tint = Color.White,
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier.size(34.dp)
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(Turquoise.copy(alpha = 0.14f))
-                                        .border(1.dp, Turquoise.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            RoundedCornerShape(16.dp)
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Smartphone,
                                         contentDescription = "Telefon",
-                                        tint = Turquoise,
-                                        modifier = Modifier.size(28.dp)
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(26.dp)
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
-                                text = "İmaChat Web ile Bağlan",
-                                style = MaterialTheme.typography.headlineSmall,
+                                text = "İmaChat Web'e Bağlan",
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
 
                             Text(
-                                text = "Bilgisayarınızdan veya tarayıcınızdan İmaChat Web'i açıp QR kod okutarak sohbetlerinizi büyük ekrandan kesintisiz kullanabileceksiniz.",
+                                text = "Bilgisayar veya tablet tarayıcınızda İmaChat Web'i açıp QR kodu taratarak ya da 8 haneli bağlantı kodunu girerek cihazınızı eşleştirin.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -279,96 +347,181 @@ fun LinkedDevicesScreen(
 
                             Spacer(modifier = Modifier.height(18.dp))
 
-                            // Non-interactive preview status pill (no dead-end button)
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                            Button(
+                                onClick = openScannerWithPermission,
+                                enabled = !isBusy && uid.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PrimaryBlue,
+                                    contentColor = Color.White
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("devices_qr_coming_soon_banner")
+                                    .height(48.dp)
+                                    .testTag("devices_scan_qr_button")
                             ) {
-                                Row(
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "QR Kodu Tara",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    manualCodeError = null
+                                    showManualCodeDialog = true
+                                },
+                                enabled = !isBusy && uid.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("devices_manual_code_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Keyboard,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Bağlantı Kodu ile Bağla",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Linked devices list (real Firestore records)
+                item(key = "linked_devices_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bağlı Web ve Masaüstü Cihazları",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (linkedDevices.size > 1) {
+                            TextButton(
+                                onClick = { showRevokeAllConfirm = true },
+                                modifier = Modifier.testTag("devices_revoke_all_button")
+                            ) {
+                                Text(
+                                    text = "Tümünü Çıkar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLoadingDevices) {
+                    item(key = "linked_devices_loading") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = PrimaryBlue
+                                )
+                            }
+                        }
+                    }
+                } else if (linkedDevices.isEmpty()) {
+                    item(key = "linked_devices_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("devices_empty_state")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Schedule,
+                                        imageVector = Icons.Rounded.Devices,
                                         contentDescription = null,
-                                        tint = WarningAmber,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "QR Kod Okuyucu • Çok yakında yayında",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        text = "Bağlı cihaz yok",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "İmaChat Web'e giriş yaptığınızda veya QR kodu onayladığınızda cihazlar burada görünür.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
                     }
-                }
-
-                // How it will work steps
-                item(key = "web_qr_steps") {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Devices,
-                                    contentDescription = null,
-                                    tint = PrimaryBlue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Nasıl Çalışacak?",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            DeviceLinkStepRow(
-                                stepNumber = "1",
-                                title = "Web sürümünü açın",
-                                description = "Bilgisayar veya tablet tarayıcınızdan İmaChat Web adresine gidin.",
-                                accent = PrimaryBlue
-                            )
-                            DeviceLinkStepRow(
-                                stepNumber = "2",
-                                title = "QR kodu okutun",
-                                description = "Bu ekranda açılacak QR kod tarayıcı ile webdeki kodu kameraya gösterin.",
-                                accent = Turquoise
-                            )
-                            DeviceLinkStepRow(
-                                stepNumber = "3",
-                                title = "Anında senkronize kullanın",
-                                description = "Mesajlarınız, gruplarınız ve durumlarınız güvenle webde açılsın.",
-                                accent = PurpleAccent
-                            )
-                        }
+                } else {
+                    items(
+                        items = linkedDevices,
+                        key = { it.deviceId }
+                    ) { device ->
+                        LinkedDeviceRowCard(
+                            device = device,
+                            onRevokeClick = { devicePendingRevoke = device }
+                        )
                     }
                 }
 
-                // Current active device card (real hardware info)
+                // Current active phone card
                 item(key = "current_device") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -379,7 +532,7 @@ fun LinkedDevicesScreen(
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                             modifier = Modifier
@@ -396,13 +549,13 @@ fun LinkedDevicesScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(OnlineGreen.copy(alpha = 0.14f)),
+                                        .background(PrimaryBlue.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Smartphone,
                                         contentDescription = null,
-                                        tint = OnlineGreen,
+                                        tint = PrimaryBlue,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -414,27 +567,16 @@ fun LinkedDevicesScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(OnlineGreen)
-                                        )
-                                        Text(
-                                            text = "Aktif oturum • $androidVersionLabel",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Text(
+                                        text = "Aktif oturum • $androidVersionLabel",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 Icon(
                                     imageVector = Icons.Rounded.VerifiedUser,
                                     contentDescription = "Doğrulanmış cihaz",
-                                    tint = OnlineGreen,
+                                    tint = PrimaryBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -442,11 +584,11 @@ fun LinkedDevicesScreen(
                     }
                 }
 
-                // Subtle security note
+                // Sync & security note
                 item(key = "web_security_note") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -457,11 +599,11 @@ fun LinkedDevicesScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Sync,
                                 contentDescription = null,
-                                tint = Turquoise,
+                                tint = PrimaryBlue,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "İmaChat Web yayınlandığında bağlı cihazlarınızı buradan görebilecek ve dilediğiniz an çıkış yaptırabileceksiniz.",
+                                text = "Bir cihazın bağlantısını kestiğinizde web oturumu anında sonlandırılır.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -473,47 +615,326 @@ fun LinkedDevicesScreen(
             }
         }
     }
+
+    if (showScanner) {
+        QrCodeScannerDialog(
+            onCodeScanned = { decoded ->
+                showScanner = false
+                handleLinkPayload(decoded, "QR")
+            },
+            onEnterCodeManually = {
+                showScanner = false
+                manualCodeError = null
+                showManualCodeDialog = true
+            },
+            onDismiss = { showScanner = false }
+        )
+    }
+
+    if (showManualCodeDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showManualCodeDialog = false },
+            title = {
+                Text(
+                    text = "Bağlantı Kodu Gir",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "İmaChat Web ekranında gösterilen 8 karakterli kodu yazın.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = manualCodeInput,
+                        onValueChange = { raw ->
+                            manualCodeInput = WebLinkPayloadParser.normalizeCode(raw).take(8)
+                            manualCodeError = null
+                        },
+                        label = { Text("8 haneli kod") },
+                        placeholder = { Text("ABCD2345") },
+                        singleLine = true,
+                        isError = manualCodeError != null,
+                        supportingText = manualCodeError?.let { err -> { Text(err) } },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("devices_manual_code_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { handleLinkPayload(manualCodeInput, "PAIRING_CODE") },
+                    enabled = !isBusy && manualCodeInput.length == 8,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.testTag("devices_manual_code_confirm_button")
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                    } else {
+                        Text("Doğrula")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showManualCodeDialog = false },
+                    enabled = !isBusy
+                ) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    pendingApprovalSession?.let { (session, sourceMethod) ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingApprovalSession = null },
+            title = {
+                Text(
+                    text = "Cihaz Bağlansın mı?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Aşağıdaki cihazın İmaChat hesabınıza erişmesini onaylıyor musunuz?",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = session.deviceName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${session.browser} • ${session.os}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Kod: ${session.pairingCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isBusy = true
+                        scope.launch {
+                            val result = repo.approveSession(session, sourceMethod)
+                            isBusy = false
+                            pendingApprovalSession = null
+                            result.onSuccess {
+                                snackbarHostState.showSnackbar("Cihaz onaylandı ve listeye eklendi.")
+                            }.onFailure { err ->
+                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Onaylama başarısız.")
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.testTag("devices_approve_session_button")
+                ) {
+                    Text("Onayla")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingApprovalSession = null },
+                    enabled = !isBusy
+                ) {
+                    Text("Reddet")
+                }
+            }
+        )
+    }
+
+    devicePendingRevoke?.let { device ->
+        AlertDialog(
+            onDismissRequest = { devicePendingRevoke = null },
+            title = {
+                Text(
+                    text = "Bağlantıyı Kes",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("${device.deviceName} cihazındaki İmaChat oturumu kapatılacak. Devam edilsin mi?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = device
+                        devicePendingRevoke = null
+                        scope.launch {
+                            repo.revokeDevice(target)
+                                .onSuccess { snackbarHostState.showSnackbar("Cihaz bağlantısı kesildi.") }
+                                .onFailure { snackbarHostState.showSnackbar(it.localizedMessage ?: "İşlem başarısız.") }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("devices_confirm_revoke_button")
+                ) {
+                    Text("Bağlantıyı Kes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { devicePendingRevoke = null }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    if (showRevokeAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRevokeAllConfirm = false },
+            title = {
+                Text(
+                    text = "Tüm Cihazlardan Çık",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Bağlı ${linkedDevices.size} cihazın tamamındaki web oturumları kapatılacak.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targets = linkedDevices.toList()
+                        showRevokeAllConfirm = false
+                        scope.launch {
+                            repo.revokeAllDevices(targets)
+                                .onSuccess { snackbarHostState.showSnackbar("Tüm cihaz bağlantıları kesildi.") }
+                                .onFailure { snackbarHostState.showSnackbar(it.localizedMessage ?: "İşlem başarısız.") }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Tümünü Kapat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRevokeAllConfirm = false }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun DeviceLinkStepRow(
-    stepNumber: String,
-    title: String,
-    description: String,
-    accent: Color
+private fun LinkedDeviceRowCard(
+    device: LinkedDeviceRecord,
+    onRevokeClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.16f))
-                .border(1.dp, accent.copy(alpha = 0.4f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = stepNumber,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = accent
-            )
+    val icon = when (device.platform) {
+        "TABLET" -> Icons.Rounded.TabletMac
+        "MOBILE_WEB" -> Icons.Rounded.Smartphone
+        else -> Icons.Rounded.LaptopMac
+    }
+    val methodLabel = when (device.linkMethod) {
+        "QR" -> "QR Kod"
+        "PAIRING_CODE" -> "Bağlantı Kodu"
+        else -> "Şifre ile Giriş"
+    }
+    val lastActiveLabel = remember(device.lastActiveAt, device.updatedAt) {
+        val ts = device.lastActiveAt ?: device.updatedAt
+        val ms = ts?.toDate()?.time
+        if (ms == null) "Az önce"
+        else {
+            val diffMin = ((System.currentTimeMillis() - ms) / 60_000L).coerceAtLeast(0L)
+            when {
+                diffMin < 2L -> "Şimdi aktif"
+                diffMin < 60L -> "$diffMin dk önce"
+                diffMin < 1440L -> "${diffMin / 60L} sa önce"
+                else -> SimpleDateFormat("dd MMM HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(ms))
+            }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("linked_device_card_${device.deviceId}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(PrimaryBlue.copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = device.browser,
+                    tint = PrimaryBlue,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = device.deviceName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${device.browser} • ${device.os}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$lastActiveLabel • $methodLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
+            }
+            IconButton(
+                onClick = onRevokeClick,
+                modifier = Modifier.testTag("revoke_device_${device.deviceId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LinkOff,
+                    contentDescription = "Bağlantıyı kes",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }

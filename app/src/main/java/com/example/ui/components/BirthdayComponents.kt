@@ -96,9 +96,9 @@ import kotlin.random.Random
 private val FestivePink = Color(0xFFFF4D8D)
 private val FestiveGold = Color(0xFFFFC83D)
 private val FestiveCoral = Color(0xFFFF7A59)
-private val FestiveMint = Color(0xFF10B981)
+private val FestiveMint = Turquoise
 private val FestiveSky = Color(0xFF38BDF8)
-private val FestiveViolet = Color(0xFF8B5CF6)
+private val FestiveViolet = PrimaryBlue
 
 private val CelebrationRingColors = listOf(
     FestivePink,

@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
 import com.example.core.model.AudioRouteOption
+import com.example.core.model.CallInvite
 import com.example.core.model.CallMediaType
 import com.example.core.model.ChatRoom
 import com.example.core.model.GroupCallStatus
@@ -472,6 +473,107 @@ class GroupCallsViewModel(
                 ignoredIncomingCallIds.remove(match.id)
                 inspectIncomingGroupCalls(listOf(match))
             }
+        }
+    }
+
+    fun createCallLink(
+        starter: PublicProfile,
+        title: String,
+        mediaType: CallMediaType,
+        onCreated: (CallInvite, GroupVoiceCall) -> Unit,
+        onError: (String) -> Unit = { _feedback.value = it }
+    ) {
+        viewModelScope.launch {
+            repository.createCallLinkInvite(starter, title, mediaType)
+                .onSuccess { (invite, call) ->
+                    ignoredIncomingCallIds.add(call.id)
+                    onCreated(invite, call)
+                }
+                .onFailure { err ->
+                    onError(unwrapFirestoreMessage(err, err.message ?: "Arama bağlantısı oluşturulamadı."))
+                }
+        }
+    }
+
+    fun lookupCallInvite(
+        rawInput: String,
+        onFound: (CallInvite) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.lookupCallInvite(rawInput)
+                .onSuccess { onFound(it) }
+                .onFailure { err ->
+                    onError(unwrapFirestoreMessage(err, err.message ?: "Arama bağlantısı kontrol edilemedi."))
+                }
+        }
+    }
+
+    fun joinCallByInvite(
+        invite: CallInvite,
+        joiner: PublicProfile,
+        onJoined: () -> Unit = {},
+        onError: (String) -> Unit = { _feedback.value = it }
+    ) {
+        if (_state.value.phase != GroupCallPhase.IDLE &&
+            _state.value.phase != GroupCallPhase.ENDED &&
+            _state.value.call?.id != invite.callId
+        ) {
+            onError("Zaten aktif bir grup aramasındasınız.")
+            return
+        }
+        engine.stopRingFeedback()
+        autoCloseJob?.cancel()
+        resetSignalingSets()
+        val isVideo = invite.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+
+        _state.value = ActiveGroupCallState(
+            call = null,
+            phase = GroupCallPhase.JOINING,
+            statusText = "Arama bağlantısıyla katılınıyor...",
+            isVideo = isVideo,
+            isCameraOn = isVideo,
+            availableRoutes = engine.queryAvailableAudioRoutes(),
+            currentRoute = AudioRouteOption.SPEAKER,
+            isMinimized = false
+        )
+
+        viewModelScope.launch {
+            repository.joinGroupCallByInvite(invite, joiner)
+                .onSuccess { joinedCall ->
+                    ignoredIncomingCallIds.add(joinedCall.id)
+                    _state.update {
+                        it.copy(
+                            call = joinedCall,
+                            phase = GroupCallPhase.CONNECTED,
+                            statusText = if (joinedCall.joinedUids.size <= 1) {
+                                "Katılımcılar bekleniyor..."
+                            } else {
+                                "Bağlandı"
+                            }
+                        )
+                    }
+                    startMediaAndObserve(joinedCall, isStarter = joinedCall.joinedUids.size <= 1)
+                    onJoined()
+                }
+                .onFailure { err ->
+                    val msg = unwrapFirestoreMessage(err, err.message ?: "Aramaya katılınamadı.")
+                    finishUi(msg)
+                    onError(msg)
+                }
+        }
+    }
+
+    fun revokeCallInvite(inviteCode: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.revokeCallInvite(inviteCode)
+                .onSuccess {
+                    _feedback.value = "Arama bağlantısı iptal edildi."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, err.message ?: "Arama bağlantısı iptal edilemedi.")
+                }
         }
     }
 

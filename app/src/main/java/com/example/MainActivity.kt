@@ -33,6 +33,7 @@ import com.example.core.util.AuthActionPayload
 import com.example.core.util.DataUriFetcher
 import com.example.core.util.GroupInviteUtils
 import com.example.core.util.ImaChatNotificationHelper
+import com.example.core.util.InviteLinkUtils
 import com.example.core.util.LocalAppearanceState
 import com.example.core.util.PostShareLinkUtils
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
     private var pendingNotificationChatId by mutableStateOf<String?>(null)
     private var pendingOpenNotifications by mutableStateOf(false)
     private var pendingGroupInviteCode by mutableStateOf<String?>(null)
+    private var pendingCallInviteCode by mutableStateOf<String?>(null)
+    private var pendingChannelInviteCode by mutableStateOf<String?>(null)
     private var pendingOpenPostId by mutableStateOf<String?>(null)
     private var pendingAuthActionPayload by mutableStateOf<AuthActionPayload?>(null)
     private var pendingOpenCallId by mutableStateOf<String?>(null)
@@ -131,6 +134,10 @@ class MainActivity : ComponentActivity() {
                             onConsumePendingOpenNotifications = { pendingOpenNotifications = false },
                             pendingGroupInviteCode = pendingGroupInviteCode,
                             onConsumePendingGroupInviteCode = { pendingGroupInviteCode = null },
+                            pendingCallInviteCode = pendingCallInviteCode,
+                            onConsumePendingCallInviteCode = { pendingCallInviteCode = null },
+                            pendingChannelInviteCode = pendingChannelInviteCode,
+                            onConsumePendingChannelInviteCode = { pendingChannelInviteCode = null },
                             pendingOpenPostId = pendingOpenPostId,
                             onConsumePendingOpenPostId = { pendingOpenPostId = null },
                             pendingAuthActionPayload = pendingAuthActionPayload,
@@ -184,6 +191,12 @@ class MainActivity : ComponentActivity() {
         }
         GroupInviteUtils.extractInviteCode(intent.dataString)?.let { code ->
             pendingGroupInviteCode = code
+        }
+        InviteLinkUtils.extractCallInviteCode(intent.dataString)?.let { code ->
+            pendingCallInviteCode = code
+        }
+        InviteLinkUtils.extractChannelInviteCode(intent.dataString)?.let { code ->
+            pendingChannelInviteCode = code
         }
         PostShareLinkUtils.extractPostId(intent.dataString)?.let { postId ->
             pendingOpenPostId = postId

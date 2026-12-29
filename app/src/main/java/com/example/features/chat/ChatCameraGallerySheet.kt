@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -566,6 +567,7 @@ fun CameraExpandedGalleryPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             // Draggable header
             Column(
@@ -615,7 +617,9 @@ fun CameraExpandedGalleryPanel(
                         Text(
                             text = "${filteredItems.size} fotoğraf ve video",
                             color = Color.White.copy(alpha = 0.65f),
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (selectedIds.isNotEmpty()) {
@@ -636,7 +640,7 @@ fun CameraExpandedGalleryPanel(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PhotoLibrary,
@@ -644,12 +648,15 @@ fun CameraExpandedGalleryPanel(
                                 tint = Color(0xFF8AB4FF),
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Tüm Galeri",
                                 color = Color.White,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -851,7 +858,10 @@ fun CameraExpandedGalleryPanel(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isSending) "..." else "Gönder (${selectedIds.size})",
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

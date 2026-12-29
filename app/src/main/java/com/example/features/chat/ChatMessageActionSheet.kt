@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -154,7 +154,7 @@ fun ChatMessageActionSheet(
             add(
                 MessageQuickActionItem(
                     label = strings.forward,
-                    icon = Icons.AutoMirrored.Rounded.Forward,
+                    icon = Icons.AutoMirrored.Rounded.Shortcut,
                     tint = PrimaryBlue,
                     containerColor = PrimaryBlue.copy(alpha = 0.12f),
                     testTag = "message_forward_menu_item",
@@ -179,8 +179,8 @@ fun ChatMessageActionSheet(
                 MessageQuickActionItem(
                     label = if (isStarred) "Yıldızı Kaldır" else "Yıldızla",
                     icon = if (isStarred) Icons.Rounded.StarOutline else Icons.Rounded.Star,
-                    tint = Color(0xFFD97706),
-                    containerColor = Color(0xFFF59E0B).copy(alpha = 0.15f),
+                    tint = PrimaryBlue,
+                    containerColor = PrimaryBlue.copy(alpha = 0.14f),
                     testTag = "message_star_menu_item",
                     onClick = onToggleStar
                 )

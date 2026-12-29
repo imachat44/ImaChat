@@ -16,7 +16,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import com.example.core.i18n.LocalAppStrings
+import com.example.core.i18n.applyLiveTextOverrides
 import com.example.core.model.FontScaleOption
+import com.example.core.model.LiveCustomizationConfig
 import com.example.core.model.ThemeMode
 import com.example.core.util.SpecialDayResolver
 
@@ -199,3 +205,99 @@ fun ImaChatTheme(
         )
     }
 }
+
+val LocalLiveCustomizationConfig = staticCompositionLocalOf { LiveCustomizationConfig() }
+
+fun parseLiveHexColorOrNull(raw: String): Color? {
+    val clean = raw.trim().removePrefix("#").uppercase()
+    if (clean.length != 6 || !clean.all { it in '0'..'9' || it in 'A'..'F' }) return null
+    val rgb = clean.toLongOrNull(16) ?: return null
+    return Color(0xFF000000L or rgb)
+}
+
+private fun contrastingOnColor(bg: Color): Color =
+    if (bg.luminance() > 0.45f) Color(0xFF0F172A) else Color.White
+
+fun applyLiveColorSchemeOverrides(
+    base: ColorScheme,
+    config: LiveCustomizationConfig
+): ColorScheme {
+    if (!config.enabled) return base
+    val isDark = base.background.luminance() < 0.5f
+
+    val primary = parseLiveHexColorOrNull(config.primaryColorHex) ?: base.primary
+    val secondary = parseLiveHexColorOrNull(config.secondaryColorHex) ?: base.secondary
+    val bgHex = if (isDark) config.backgroundColorDarkHex else config.backgroundColorLightHex
+    val surfaceHex = if (isDark) config.surfaceColorDarkHex else config.surfaceColorLightHex
+    val background = parseLiveHexColorOrNull(bgHex) ?: base.background
+    val surface = parseLiveHexColorOrNull(surfaceHex) ?: base.surface
+
+    val onPrimary = if (primary != base.primary) contrastingOnColor(primary) else base.onPrimary
+    val onSecondary = if (secondary != base.secondary) contrastingOnColor(secondary) else base.onSecondary
+    val onBackground = if (background != base.background) contrastingOnColor(background) else base.onBackground
+    val onSurface = if (surface != base.surface) contrastingOnColor(surface) else base.onSurface
+
+    val primaryContainer = if (primary != base.primary) {
+        if (isDark) lerp(surface, primary, 0.30f) else lerp(Color.White, primary, 0.16f)
+    } else base.primaryContainer
+    val onPrimaryContainer = if (primary != base.primary) contrastingOnColor(primaryContainer) else base.onPrimaryContainer
+
+    val secondaryContainer = if (secondary != base.secondary) {
+        if (isDark) lerp(surface, secondary, 0.28f) else lerp(Color.White, secondary, 0.16f)
+    } else base.secondaryContainer
+    val onSecondaryContainer = if (secondary != base.secondary) contrastingOnColor(secondaryContainer) else base.onSecondaryContainer
+
+    val surfaceVariant = if (surface != base.surface) {
+        if (isDark) lerp(surface, Color.White, 0.08f) else lerp(surface, Color.Black, 0.05f)
+    } else base.surfaceVariant
+
+    return base.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        surfaceContainerLowest = if (surface != base.surface) lerp(background, surface, 0.4f) else base.surfaceContainerLowest,
+        surfaceContainerLow = if (surface != base.surface) lerp(background, surface, 0.7f) else base.surfaceContainerLow,
+        surfaceContainer = surface,
+        surfaceContainerHigh = if (surface != base.surface) lerp(surface, if (isDark) Color.White else Color.Black, 0.06f) else base.surfaceContainerHigh,
+        surfaceContainerHighest = if (surface != base.surface) lerp(surface, if (isDark) Color.White else Color.Black, 0.11f) else base.surfaceContainerHighest
+    )
+}
+
+@Composable
+fun ImaChatLiveCustomizationProvider(
+    config: LiveCustomizationConfig,
+    content: @Composable () -> Unit
+) {
+    val baseColors = MaterialTheme.colorScheme
+    val baseStrings = LocalAppStrings.current
+
+    val effectiveColors = remember(baseColors, config) {
+        applyLiveColorSchemeOverrides(baseColors, config)
+    }
+    val effectiveStrings = remember(baseStrings, config.enabled, config.textOverrides) {
+        if (config.enabled) applyLiveTextOverrides(baseStrings, config.textOverrides) else baseStrings
+    }
+
+    CompositionLocalProvider(
+        LocalLiveCustomizationConfig provides config,
+        LocalAppStrings provides effectiveStrings
+    ) {
+        MaterialTheme(
+            colorScheme = effectiveColors,
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes,
+            content = content
+        )
+    }
+}
+

@@ -57,6 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.i18n.AppStrings
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.OnlineGreen
@@ -144,19 +146,35 @@ fun ImaChatBottomNavBar(
             ) {
                 visibleTabs.forEach { tab ->
                     val isSelected = currentTab == tab
-                    BottomNavDockItem(
-                        tab = tab,
-                        label = tab.title(strings),
-                        selected = isSelected,
-                        unreadCount = if (tab == MainTab.CHAT) totalUnreadChats else 0,
-                        showDot = tab == MainTab.STATUS && hasUnseenStatuses,
-                        profilePhotoUrl = profilePhotoUrl,
-                        profileDisplayName = profileDisplayName,
-                        isDark = isDark,
-                        dockSurfaceColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
-                        onClick = { onTabSelected(tab) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    val tabEditKey = when (tab) {
+                        MainTab.CHAT -> "tabChat"
+                        MainTab.STATUS -> "tabStatus"
+                        MainTab.CHANNELS -> "tabChannels"
+                        MainTab.PROFILE -> "tabProfile"
+                        MainTab.CALLS -> null
+                    }
+                    LiveEditableSpot(
+                        key = tabEditKey,
+                        label = if (tab == MainTab.CALLS) "Aramalar Sekmesi" else null,
+                        group = "Alt Sekmeler",
+                        colorRole = LiveColorRole.PRIMARY,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    ) {
+                        BottomNavDockItem(
+                            tab = tab,
+                            label = tab.title(strings),
+                            selected = isSelected,
+                            unreadCount = if (tab == MainTab.CHAT) totalUnreadChats else 0,
+                            showDot = tab == MainTab.STATUS && hasUnseenStatuses,
+                            profilePhotoUrl = profilePhotoUrl,
+                            profileDisplayName = profileDisplayName,
+                            isDark = isDark,
+                            dockSurfaceColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
+                            onClick = { onTabSelected(tab) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
@@ -184,8 +202,8 @@ private fun BottomNavDockItem(
     val accentColor = when (tab) {
         MainTab.CHAT -> colorScheme.primary
         MainTab.STATUS -> Turquoise
-        MainTab.CHANNELS -> PurpleAccent
-        MainTab.CALLS -> OnlineGreen
+        MainTab.CHANNELS -> PrimaryBlue
+        MainTab.CALLS -> Turquoise
         MainTab.PROFILE -> colorScheme.primary
     }
 

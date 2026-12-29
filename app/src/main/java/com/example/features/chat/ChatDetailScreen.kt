@@ -17,6 +17,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -24,12 +27,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -56,6 +64,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,9 +79,11 @@ import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
-import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.AddReaction
@@ -167,7 +179,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -232,6 +246,7 @@ import com.example.core.util.LocalAppearanceState
 import com.example.core.util.MediaAlbumMeta
 import com.example.core.util.MediaUtils
 import com.example.core.util.MentionAndPresenceUtils
+import com.example.core.util.RecordedVoiceDraft
 import com.example.core.util.ThemePreferences
 import com.example.core.util.VoicePlayerHelper
 import com.example.core.util.VoiceRecorderHelper
@@ -309,13 +324,45 @@ fun ChatDetailScreen(
 
     val voiceRecorder = remember { VoiceRecorderHelper(context) }
     val voicePlayer = remember { VoicePlayerHelper(context) }
+    val voicePlaybackState by voicePlayer.playbackState.collectAsStateWithLifecycle()
     var isRecordingAudio by remember { mutableStateOf(false) }
-    var playingMessageId by remember { mutableStateOf<String?>(null) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    val recordingAmplitudes = remember { mutableStateListOf<Float>() }
+    var pendingVoiceDraft by remember { mutableStateOf<RecordedVoiceDraft?>(null) }
+    var voiceTrimStartMs by remember { mutableLongStateOf(0L) }
+    var voiceTrimEndMs by remember { mutableLongStateOf(0L) }
+    var isSendingVoiceDraft by remember { mutableStateOf(false) }
+    var voiceDraftError by remember { mutableStateOf<String?>(null) }
+    val pendingVoiceSeekMap = remember { mutableStateMapOf<String, Long>() }
+
+    LaunchedEffect(isRecordingAudio) {
+        if (isRecordingAudio) {
+            while (isRecordingAudio) {
+                recordingElapsedMs = voiceRecorder.elapsedMs()
+                val amp = voiceRecorder.sampleAmplitude()
+                recordingAmplitudes.add(amp)
+                if (recordingAmplitudes.size > 160) {
+                    recordingAmplitudes.removeAt(0)
+                }
+                delay(80L)
+            }
+        }
+    }
+
+    LaunchedEffect(voicePlaybackState.isPlaying, voicePlaybackState.activeKey) {
+        if (voicePlaybackState.isPlaying) {
+            while (voicePlaybackState.isPlaying) {
+                voicePlayer.refreshProgress()
+                delay(60L)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             voiceRecorder.stopAndRelease()
             voicePlayer.stop()
+            runCatching { pendingVoiceDraft?.file?.delete() }
         }
     }
 
@@ -370,6 +417,8 @@ fun ChatDetailScreen(
     var showGifSheet by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var showGroupMembersSheet by remember { mutableStateOf(false) }
+    var showDetailsAndMediaDialog by remember { mutableStateOf(false) }
+    var detailsMediaInitialTab by remember { mutableStateOf(0) }
     var showBackgroundSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var reportTargetId by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -379,6 +428,7 @@ fun ChatDetailScreen(
     var showLeaveGroupConfirm by remember { mutableStateOf(false) }
     var previewImageState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
     var previewVideoState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
+    var trimmingVideoState by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var viewerAlbumState by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var selectedPhotoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var addCameraPhotoToAlbum by remember { mutableStateOf(false) }
@@ -461,6 +511,10 @@ fun ChatDetailScreen(
     val starredMessages = remember(allMessages, uid) {
         allMessages.filter { uid in it.starredByUids && !it.deletedForEveryone }
     }
+    val sharedPhotos = remember(allMessages) { extractSharedPhotos(allMessages) }
+    val sharedVideos = remember(allMessages) { extractSharedVideos(allMessages) }
+    val sharedFiles = remember(allMessages) { extractSharedFiles(allMessages) }
+    val totalSharedMediaCount = sharedPhotos.size + sharedVideos.size + sharedFiles.size
     val activeMyLiveLocations = remember(allMessages, uid) {
         val now = System.currentTimeMillis()
         allMessages.filter {
@@ -476,6 +530,8 @@ fun ChatDetailScreen(
     ImeAwareBackHandler {
         when {
             isSelectionMode -> selectedMessageIds = emptySet()
+            showDetailsAndMediaDialog -> showDetailsAndMediaDialog = false
+            showTopMenu -> showTopMenu = false
             showEmojiPanel -> showEmojiPanel = false
             showSearchBar -> {
                 showSearchBar = false
@@ -582,7 +638,7 @@ fun ChatDetailScreen(
                 if (prepared.first == "TOO_LARGE") {
                     Toast.makeText(
                         context,
-                        "Dosya çok büyük. Lütfen 200 KB altındaki dosyaları gönderin.",
+                        "Dosya çok büyük. Lütfen 650 KB altındaki dosyaları gönderin.",
                         Toast.LENGTH_LONG
                     ).show()
                     return@launch
@@ -605,6 +661,10 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            voicePlayer.stop()
+            recordingAmplitudes.clear()
+            recordingElapsedMs = 0L
+            voiceDraftError = null
             isRecordingAudio = voiceRecorder.startRecording()
         }
     }
@@ -645,7 +705,13 @@ fun ChatDetailScreen(
     val sendImageUriToChat: (Uri, String) -> Unit = { uri, caption ->
         scope.launch {
             val dataUrl = withContext(Dispatchers.IO) {
-                MediaUtils.compressImageUriToDataUrl(context, uri)
+                MediaUtils.compressImageUriToDataUrl(
+                    context = context,
+                    uri = uri,
+                    maxDimension = 1280,
+                    quality = 82,
+                    maxBytes = 600_000
+                )
             }
             if (dataUrl == null) {
                 Toast.makeText(context, "Fotoğraf yüklenemedi.", Toast.LENGTH_SHORT).show()
@@ -927,7 +993,7 @@ fun ChatDetailScreen(
                                 modifier = Modifier.testTag("selection_forward_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                     contentDescription = strings.forward,
                                     tint = PrimaryBlue
                                 )
@@ -958,7 +1024,7 @@ fun ChatDetailScreen(
                             Icon(
                                 imageVector = if (allSelectedStarred) Icons.Rounded.StarOutline else Icons.Rounded.Star,
                                 contentDescription = if (allSelectedStarred) strings.unstarMessage else strings.starMessage,
-                                tint = Color(0xFFF59E0B)
+                                tint = PrimaryBlue
                             )
                         }
                         IconButton(
@@ -1067,8 +1133,10 @@ fun ChatDetailScreen(
                                     .clickable {
                                         when {
                                             room?.chatType == ChatType.GROUP.name -> showGroupMembersSheet = true
-                                            isSelfChat -> showEditSelfChatSheet = true
-                                            otherUid != null -> onOpenUserProfile(otherUid)
+                                            isSelfChat || otherUid != null -> {
+                                                detailsMediaInitialTab = 0
+                                                showDetailsAndMediaDialog = true
+                                            }
                                         }
                                     }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -1130,8 +1198,8 @@ fun ChatDetailScreen(
                                 TonalActionIconButton(
                                     icon = Icons.Rounded.Videocam,
                                     contentDescription = "Görüntülü Arama",
-                                    tint = PurpleAccent,
-                                    containerColor = PurpleAccent.copy(alpha = 0.12f),
+                                    tint = Turquoise,
+                                    containerColor = Turquoise.copy(alpha = 0.12f),
                                     onClick = { onStartVideoCall(otherProfile) },
                                     modifier = Modifier.testTag("chat_video_call_button")
                                 )
@@ -1155,8 +1223,8 @@ fun ChatDetailScreen(
                             TonalActionIconButton(
                                 icon = Icons.Rounded.Videocam,
                                 contentDescription = "Grup Görüntülü Arama",
-                                tint = if (canStartGroupCall) PurpleAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                containerColor = if (canStartGroupCall) PurpleAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                tint = if (canStartGroupCall) Turquoise else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                containerColor = if (canStartGroupCall) Turquoise.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 onClick = {
                                     if (canStartGroupCall) {
                                         onStartGroupCall(room, CallMediaType.VIDEO)
@@ -1181,7 +1249,7 @@ fun ChatDetailScreen(
                             DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("${strings.starredMessages} (${starredMessages.size})") },
-                                    leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = PrimaryBlue) },
                                     onClick = { showTopMenu = false; showStarredSheet = true }
                                 )
                                 if (allMessages.isNotEmpty()) {
@@ -1194,6 +1262,15 @@ fun ChatDetailScreen(
                                         }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("Medya, Video ve Dosyalar ($totalSharedMediaCount)") },
+                                    leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = PrimaryBlue) },
+                                    onClick = {
+                                        showTopMenu = false
+                                        detailsMediaInitialTab = 0
+                                        showDetailsAndMediaDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Arka Plan Rengi / Fotoğrafı") },
                                     leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = PrimaryBlue) },
@@ -1243,6 +1320,15 @@ fun ChatDetailScreen(
                                         )
                                     }
                                 } else if (isDirectChat && otherProfile != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Sohbet Ayrıntıları") },
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = PrimaryBlue) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            detailsMediaInitialTab = 0
+                                            showDetailsAndMediaDialog = true
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Profili Görüntüle") },
                                         leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = PrimaryBlue) },
@@ -1436,9 +1522,9 @@ fun ChatDetailScreen(
             if (isGroupChat && activeGroupCall != null && onJoinGroupCall != null && !isLeftGroupMember) {
                 val isGroupVideo = activeGroupCall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                 val callGradient = if (isGroupVideo) {
-                    listOf(Color(0xFF4F46E5), Color(0xFF7C3AED))
+                    listOf(Color(0xFF0284C7), PrimaryBlue)
                 } else {
-                    listOf(Color(0xFF059669), Color(0xFF0D9488))
+                    listOf(Color(0xFF0F766E), Turquoise)
                 }
                 Surface(
                     color = Color.Transparent,
@@ -1521,7 +1607,7 @@ fun ChatDetailScreen(
             }
 
             if (isDirectChat && (isPrivateDirectNotice || isDirectMessagingBlocked)) {
-                val noticeTint = if (isDirectMessagingBlocked) ErrorRed else PurpleAccent
+                val noticeTint = if (isDirectMessagingBlocked) ErrorRed else PrimaryBlue
                 Surface(
                     color = noticeTint.copy(alpha = 0.11f),
                     border = BorderStroke(1.dp, noticeTint.copy(alpha = 0.25f)),
@@ -1780,7 +1866,7 @@ fun ChatDetailScreen(
                                     val rowBgColor by animateColorAsState(
                                         targetValue = when {
                                             isSelected -> PrimaryBlue.copy(alpha = 0.14f)
-                                            isHighlighted -> Color(0xFFF59E0B).copy(alpha = 0.18f)
+                                            isHighlighted -> PrimaryBlue.copy(alpha = 0.22f)
                                             else -> Color.Transparent
                                         },
                                         label = "msg_row_bg"
@@ -1842,20 +1928,48 @@ fun ChatDetailScreen(
                                                         senderUsername = senderUsername,
                                                         senderOnline = senderOnline,
                                                         isStarred = isStarred,
-                                                        isPlayingAudio = playingMessageId == msg.id,
+                                                        isPlayingAudio = voicePlaybackState.activeKey == msg.id && voicePlaybackState.isPlaying,
+                                                        isAudioActive = voicePlaybackState.activeKey == msg.id,
+                                                        audioPositionMs = if (voicePlaybackState.activeKey == msg.id) {
+                                                            voicePlaybackState.positionMs
+                                                        } else {
+                                                            pendingVoiceSeekMap[msg.id] ?: 0L
+                                                        },
+                                                        audioTotalDurationMs = if (voicePlaybackState.activeKey == msg.id && voicePlaybackState.durationMs > 0L) {
+                                                            voicePlaybackState.durationMs
+                                                        } else {
+                                                            (msg.mediaDurationSec * 1000L).coerceAtLeast(1000L)
+                                                        },
+                                                        audioSpeed = voicePlaybackState.speed,
                                                         onSenderAvatarClick = {
                                                             if (!isMine && msg.senderId.isNotBlank()) {
                                                                 onOpenUserProfile(msg.senderId)
                                                             }
                                                         },
                                                         onPlayToggle = {
-                                                            val isNowPlaying = voicePlayer.togglePlay(
+                                                            pendingVoiceSeekMap.remove(msg.id)
+                                                            voicePlayer.togglePlay(
                                                                 key = msg.id,
                                                                 mediaUrl = msg.mediaUrl,
-                                                                onCompletion = { playingMessageId = null },
-                                                                onError = { playingMessageId = null }
+                                                                fallbackDurationMs = (msg.mediaDurationSec * 1000L).coerceAtLeast(1000L),
+                                                                onCompletion = {
+                                                                    pendingVoiceSeekMap.remove(msg.id)
+                                                                },
+                                                                onError = {
+                                                                    Toast.makeText(context, "Sesli mesaj oynatılamadı.", Toast.LENGTH_SHORT).show()
+                                                                }
                                                             )
-                                                            playingMessageId = if (isNowPlaying) msg.id else null
+                                                        },
+                                                        onAudioSeekMs = { targetMs ->
+                                                            if (voicePlaybackState.activeKey == msg.id) {
+                                                                voicePlayer.seekTo(msg.id, targetMs, (msg.mediaDurationSec * 1000L).coerceAtLeast(1000L))
+                                                            } else {
+                                                                pendingVoiceSeekMap[msg.id] = targetMs
+                                                                voicePlayer.seekTo(msg.id, targetMs, (msg.mediaDurationSec * 1000L).coerceAtLeast(1000L))
+                                                            }
+                                                        },
+                                                        onAudioCycleSpeed = {
+                                                            voicePlayer.cycleSpeed()
                                                         },
                                                         onVotePoll = { optIndex ->
                                                             if (!isLeftGroupMember) {
@@ -2292,6 +2406,154 @@ fun ChatDetailScreen(
                             thickness = 0.8.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
                         )
+                        val currentVoiceDraft = pendingVoiceDraft
+                        if (isRecordingAudio) {
+                            VoiceRecordingBar(
+                                elapsedMs = recordingElapsedMs,
+                                amplitudes = recordingAmplitudes,
+                                onCancel = {
+                                    isRecordingAudio = false
+                                    voiceRecorder.cancelRecording()
+                                    recordingAmplitudes.clear()
+                                    recordingElapsedMs = 0L
+                                },
+                                onStopForPreview = {
+                                    isRecordingAudio = false
+                                    val draft = voiceRecorder.stopRecordingDetailed()
+                                    recordingAmplitudes.clear()
+                                    recordingElapsedMs = 0L
+                                    if (draft != null) {
+                                        voicePlayer.stop()
+                                        pendingVoiceDraft = draft
+                                        voiceTrimStartMs = 0L
+                                        voiceTrimEndMs = draft.durationMs
+                                        voiceDraftError = null
+                                    } else {
+                                        Toast.makeText(context, "Ses kaydı oluşturulamadı, tekrar deneyin.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        } else if (currentVoiceDraft != null) {
+                            val draftKey = "voice_draft_${currentVoiceDraft.file.absolutePath}"
+                            val isDraftActive = voicePlaybackState.activeKey == draftKey
+                            val draftPlayPos = if (isDraftActive) {
+                                voicePlaybackState.positionMs.coerceIn(voiceTrimStartMs, voiceTrimEndMs)
+                            } else {
+                                voiceTrimStartMs
+                            }
+                            VoicePreviewTrimCard(
+                                draft = currentVoiceDraft,
+                                trimStartMs = voiceTrimStartMs,
+                                trimEndMs = voiceTrimEndMs,
+                                isPlaying = isDraftActive && voicePlaybackState.isPlaying,
+                                playPositionMs = draftPlayPos,
+                                playbackSpeed = voicePlaybackState.speed,
+                                isSending = isSendingVoiceDraft,
+                                errorMessage = voiceDraftError,
+                                onTrimChanged = { nextStart, nextEnd ->
+                                    voiceTrimStartMs = nextStart
+                                    voiceTrimEndMs = nextEnd
+                                    voiceDraftError = null
+                                    if (isDraftActive) {
+                                        val clampedPos = voicePlaybackState.positionMs.coerceIn(nextStart, nextEnd)
+                                        if (clampedPos != voicePlaybackState.positionMs) {
+                                            voicePlayer.seekTo(draftKey, clampedPos, currentVoiceDraft.durationMs)
+                                        }
+                                    } else {
+                                        voicePlayer.seekTo(draftKey, nextStart, currentVoiceDraft.durationMs)
+                                    }
+                                },
+                                onSeek = { targetMs ->
+                                    voicePlayer.seekTo(draftKey, targetMs, currentVoiceDraft.durationMs)
+                                },
+                                onPlayToggle = {
+                                    voiceDraftError = null
+                                    voicePlayer.togglePlay(
+                                        key = draftKey,
+                                        mediaUrl = currentVoiceDraft.file.toURI().toString(),
+                                        fallbackDurationMs = currentVoiceDraft.durationMs,
+                                        rangeStartMs = voiceTrimStartMs,
+                                        rangeEndMs = voiceTrimEndMs,
+                                        onCompletion = {},
+                                        onError = {
+                                            voiceDraftError = "Ses önizlemesi oynatılamadı."
+                                        }
+                                    )
+                                },
+                                onCycleSpeed = { voicePlayer.cycleSpeed() },
+                                onResetTrim = {
+                                    voiceTrimStartMs = 0L
+                                    voiceTrimEndMs = currentVoiceDraft.durationMs
+                                    voiceDraftError = null
+                                    voicePlayer.seekTo(draftKey, 0L, currentVoiceDraft.durationMs)
+                                },
+                                onDiscard = {
+                                    voicePlayer.stop()
+                                    runCatching { currentVoiceDraft.file.delete() }
+                                    pendingVoiceDraft = null
+                                    voiceDraftError = null
+                                },
+                                onReRecord = {
+                                    voicePlayer.stop()
+                                    runCatching { currentVoiceDraft.file.delete() }
+                                    pendingVoiceDraft = null
+                                    voiceDraftError = null
+                                    val hasPerm = ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) {
+                                        recordingAmplitudes.clear()
+                                        recordingElapsedMs = 0L
+                                        isRecordingAudio = voiceRecorder.startRecording()
+                                    } else {
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                onSend = {
+                                    val r = room ?: return@VoicePreviewTrimCard
+                                    val me = myProfile ?: return@VoicePreviewTrimCard
+                                    if (isSendingVoiceDraft) return@VoicePreviewTrimCard
+                                    isSendingVoiceDraft = true
+                                    voiceDraftError = null
+                                    voicePlayer.stop()
+                                    val startSnap = voiceTrimStartMs
+                                    val endSnap = voiceTrimEndMs
+                                    scope.launch {
+                                        val sendPrep = withContext(Dispatchers.IO) {
+                                            val trimmedFile = AudioTrimHelper.trimM4a(
+                                                context = context,
+                                                inputFile = currentVoiceDraft.file,
+                                                startMs = startSnap,
+                                                endMs = endSnap,
+                                                totalDurationMs = currentVoiceDraft.durationMs
+                                            ) ?: return@withContext null
+                                            val encoded = MediaUtils.encodeAudioFileToDataUrl(trimmedFile)
+                                            if (trimmedFile != currentVoiceDraft.file) {
+                                                runCatching { trimmedFile.delete() }
+                                            }
+                                            encoded
+                                        }
+                                        isSendingVoiceDraft = false
+                                        if (sendPrep == null) {
+                                            voiceDraftError = "Ses dosyası 650 KB sınırını aşıyor veya kırpılamadı. Aralığı kısaltıp tekrar deneyin."
+                                        } else {
+                                            val outDurationSec = ((endSnap - startSnap) / 1000L).coerceAtLeast(1L)
+                                            chatViewModel.sendMediaOrFileMessage(
+                                                chatRoom = r,
+                                                sender = me,
+                                                type = MessageType.AUDIO,
+                                                caption = "",
+                                                mediaUrl = sendPrep,
+                                                mediaName = "Sesli Mesaj",
+                                                durationSec = outDurationSec
+                                            )
+                                            runCatching { currentVoiceDraft.file.delete() }
+                                            pendingVoiceDraft = null
+                                        }
+                                    }
+                                }
+                            )
+                        } else {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2389,7 +2651,6 @@ fun ChatDetailScreen(
                                         if (inputText.isEmpty()) {
                                             Text(
                                                 text = when {
-                                                    isRecordingAudio -> strings.recordingVoice
                                                     selectedPhotoUris.isNotEmpty() -> "Açıklama ekle..."
                                                     else -> strings.writeMessage
                                                 },
@@ -2481,33 +2742,17 @@ fun ChatDetailScreen(
                             if (inputText.isBlank() && selectedPhotoUris.isEmpty()) {
                                 Surface(
                                     onClick = {
-                                        val r = room ?: return@Surface
-                                        val me = myProfile ?: return@Surface
-                                        if (isRecordingAudio) {
-                                            isRecordingAudio = false
-                                            val result = voiceRecorder.stopRecording()
-                                            if (result != null) {
-                                                val (file, durationSec) = result
-                                                val encoded = MediaUtils.encodeAudioFileToDataUrl(file) ?: file.toURI().toString()
-                                                chatViewModel.sendMediaOrFileMessage(
-                                                    chatRoom = r,
-                                                    sender = me,
-                                                    type = MessageType.AUDIO,
-                                                    caption = "",
-                                                    mediaUrl = encoded,
-                                                    mediaName = "Sesli Mesaj",
-                                                    durationSec = durationSec
-                                                )
-                                            }
+                                        val hasPerm = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasPerm) {
+                                            voicePlayer.stop()
+                                            recordingAmplitudes.clear()
+                                            recordingElapsedMs = 0L
+                                            voiceDraftError = null
+                                            isRecordingAudio = voiceRecorder.startRecording()
                                         } else {
-                                            val hasPerm = ContextCompat.checkSelfPermission(
-                                                context, Manifest.permission.RECORD_AUDIO
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (hasPerm) {
-                                                isRecordingAudio = voiceRecorder.startRecording()
-                                            } else {
-                                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                            }
+                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
                                     },
                                     shape = CircleShape,
@@ -2521,17 +2766,12 @@ fun ChatDetailScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(
-                                                Brush.linearGradient(
-                                                    if (isRecordingAudio) listOf(ErrorRed, PurpleAccent)
-                                                    else listOf(Turquoise, PrimaryBlue)
-                                                )
-                                            ),
+                                            .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (isRecordingAudio) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                            contentDescription = if (isRecordingAudio) "Kaydı Durdur" else "Ses Kaydet",
+                                            imageVector = Icons.Rounded.Mic,
+                                            contentDescription = "Ses Kaydet",
                                             tint = Color.White,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -2592,6 +2832,7 @@ fun ChatDetailScreen(
                                     }
                                 }
                             }
+                        }
                         }
                         AnimatedVisibility(visible = showEmojiPanel) {
                             ChatEmojiPanel(
@@ -2738,7 +2979,7 @@ fun ChatDetailScreen(
                     AttachmentOption(
                         icon = Icons.Rounded.VideoLibrary,
                         label = strings.video,
-                        accentColor = PurpleAccent,
+                        accentColor = Color(0xFF0284C7),
                         modifier = Modifier.weight(1f)
                     ) {
                         showAttachmentSheet = false
@@ -2761,7 +3002,7 @@ fun ChatDetailScreen(
                     AttachmentOption(
                         icon = Icons.Rounded.GifBox,
                         label = "GIF",
-                        accentColor = Color(0xFF5468D4),
+                        accentColor = Color(0xFF475569),
                         modifier = Modifier.weight(1f)
                     ) {
                         showAttachmentSheet = false
@@ -2779,7 +3020,7 @@ fun ChatDetailScreen(
                     AttachmentOption(
                         icon = Icons.Rounded.Poll,
                         label = strings.poll,
-                        accentColor = Color(0xFF6366F1),
+                        accentColor = PrimaryBlue,
                         modifier = Modifier.weight(1f)
                     ) {
                         showAttachmentSheet = false
@@ -3397,6 +3638,18 @@ fun ChatDetailScreen(
                     }
                 }
 
+                // Shared Media, Videos & Files preview card
+                ChatSharedMediaSummaryCard(
+                    photos = sharedPhotos,
+                    videos = sharedVideos,
+                    files = sharedFiles,
+                    onOpenTab = { tabIdx ->
+                        showGroupMembersSheet = false
+                        detailsMediaInitialTab = tabIdx
+                        showDetailsAndMediaDialog = true
+                    }
+                )
+
                 AnimatedVisibility(visible = isAdmin && isEditingInfo) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -3749,14 +4002,14 @@ fun ChatDetailScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(PurpleAccent.copy(alpha = 0.13f))
-                                    .border(0.8.dp, PurpleAccent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                                    .background(PrimaryBlue.copy(alpha = 0.12f))
+                                    .border(0.8.dp, PrimaryBlue.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Wallpaper,
                                     contentDescription = null,
-                                    tint = PurpleAccent,
+                                    tint = PrimaryBlue,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -4391,9 +4644,168 @@ fun ChatDetailScreen(
         )
     }
 
+    if (showDetailsAndMediaDialog) {
+        val detailsAvatarUrl = when {
+            isGroupChat -> room?.groupPhotoUrl.orEmpty()
+            isSelfChat -> myProfile?.photoUrl.orEmpty()
+            else -> otherProfile?.photoUrl.orEmpty()
+        }
+        val detailsTitle = when {
+            isGroupChat -> room?.groupName?.ifBlank { "Grup Sohbeti" } ?: "Grup Sohbeti"
+            isSelfChat -> room?.groupName?.ifBlank { "Siz (Notlar)" } ?: "Siz (Notlar)"
+            else -> otherProfile?.displayName?.ifBlank { otherProfile.username } ?: "Sohbet"
+        }
+        val detailsSubtitle = when {
+            isGroupChat -> "${room?.memberUids?.size ?: 0} üye"
+            isSelfChat -> "Kişisel notlar ve dosyalar"
+            otherProfile?.onlineNow == true -> "Çevrimiçi"
+            otherProfile?.username?.isNotBlank() == true -> "@${otherProfile.username}"
+            else -> ""
+        }
+        val detailsDescription = when {
+            isGroupChat -> com.example.core.util.ChatPinUtils.cleanGroupDescription(room?.groupDescription.orEmpty())
+            isDirectChat -> otherProfile?.bio.orEmpty()
+            else -> ""
+        }
+
+        ChatDetailsAndMediaDialog(
+            title = detailsTitle,
+            subtitle = detailsSubtitle,
+            avatarUrl = detailsAvatarUrl,
+            isGroup = isGroupChat,
+            isOnline = isDirectChat && otherProfile?.onlineNow == true,
+            verifiedUsername = if (isDirectChat) otherProfile?.username.orEmpty() else "",
+            description = detailsDescription,
+            initialTab = detailsMediaInitialTab,
+            allMessages = allMessages,
+            onDismiss = { showDetailsAndMediaDialog = false },
+            onOpenPhoto = { msg ->
+                showDetailsAndMediaDialog = false
+                if (msg.messageType == MessageType.IMAGE.name) {
+                    val albumEntry = allGroupedMessages.firstOrNull { entry ->
+                        entry is MediaAlbumMeta.GroupedMediaItem.Album &&
+                            entry.items.any { it.id == msg.id }
+                    } as? MediaAlbumMeta.GroupedMediaItem.Album
+                    if (albumEntry != null) {
+                        val idx = albumEntry.items.indexOfFirst { it.id == msg.id }.coerceAtLeast(0)
+                        viewerAlbumState = "album:${albumEntry.albumId}" to idx
+                    } else {
+                        viewerAlbumState = "single:${msg.id}" to 0
+                    }
+                } else {
+                    val url = if (msg.messageType == MessageType.POST_SHARE.name) msg.sharedPostImageUrl else msg.mediaUrl
+                    val name = if (msg.messageType == MessageType.POST_SHARE.name) msg.sharedPostTitle else msg.mediaName
+                    previewImageState = Triple(url, name, msg)
+                }
+            },
+            onOpenVideo = { msg ->
+                showDetailsAndMediaDialog = false
+                previewVideoState = Triple(
+                    msg.mediaUrl,
+                    MediaAlbumMeta.displayLabel(msg.mediaName, "Video"),
+                    msg
+                )
+            },
+            onOpenFile = { msg ->
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, msg.mediaUrl.toUri()))
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Dosya açılamadı.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDownloadFile = { msg ->
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, msg.mediaUrl.toUri()))
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Dosya indirilemedi.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenProfile = if (isDirectChat && otherProfile != null) {
+                {
+                    showDetailsAndMediaDialog = false
+                    onOpenUserProfile(otherProfile.uid)
+                }
+            } else null,
+            onOpenGroupMembers = if (isGroupChat) {
+                {
+                    showDetailsAndMediaDialog = false
+                    showGroupMembersSheet = true
+                }
+            } else null,
+            onVoiceCall = when {
+                isDirectChat && otherProfile != null && onStartVoiceCall != null -> {
+                    {
+                        showDetailsAndMediaDialog = false
+                        onStartVoiceCall(otherProfile)
+                    }
+                }
+                isGroupChat && room != null && !isLeftGroupMember && onStartGroupCall != null -> {
+                    {
+                        showDetailsAndMediaDialog = false
+                        onStartGroupCall(room, CallMediaType.AUDIO)
+                    }
+                }
+                else -> null
+            },
+            onVideoCall = when {
+                isDirectChat && otherProfile != null && onStartVideoCall != null -> {
+                    {
+                        showDetailsAndMediaDialog = false
+                        onStartVideoCall(otherProfile)
+                    }
+                }
+                isGroupChat && room != null && !isLeftGroupMember && onStartGroupCall != null -> {
+                    {
+                        showDetailsAndMediaDialog = false
+                        onStartGroupCall(room, CallMediaType.VIDEO)
+                    }
+                }
+                else -> null
+            },
+            onSearchChat = {
+                showDetailsAndMediaDialog = false
+                showSearchBar = true
+            }
+        )
+    }
+
     previewImageState?.let { (imageUrl, imageName, sourceMessage) ->
-        var zoomScale by remember(imageUrl) { mutableFloatStateOf(1f) }
-        var panOffset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
+        val galleryItems = remember(allMessages, imageUrl, imageName, sourceMessage) {
+            val collected = allMessages.mapNotNull { msg ->
+                if (msg.deletedForEveryone) return@mapNotNull null
+                when (msg.messageType) {
+                    MessageType.IMAGE.name, MessageType.GIF.name -> {
+                        if (msg.mediaUrl.isBlank()) null
+                        else Triple(msg.mediaUrl, msg.mediaName, msg)
+                    }
+                    MessageType.POST_SHARE.name -> {
+                        if (msg.sharedPostImageUrl.isBlank()) null
+                        else Triple(msg.sharedPostImageUrl, msg.sharedPostTitle.ifBlank { "Gönderi Fotoğrafı" }, msg)
+                    }
+                    else -> null
+                }
+            }
+            if (collected.any { it.first == imageUrl && (sourceMessage == null || it.third.id == sourceMessage.id) }) {
+                collected
+            } else {
+                listOf(Triple(imageUrl, imageName, sourceMessage))
+            }
+        }
+        val initialGalleryIndex = remember(galleryItems, imageUrl, sourceMessage?.id) {
+            val exact = galleryItems.indexOfFirst {
+                it.first == imageUrl && (sourceMessage == null || it.third?.id == sourceMessage.id)
+            }
+            if (exact >= 0) exact else galleryItems.indexOfFirst { it.first == imageUrl }.coerceAtLeast(0)
+        }
+        val previewPagerState = rememberPagerState(
+            initialPage = initialGalleryIndex,
+            pageCount = { galleryItems.size }
+        )
+        val previewScope = rememberCoroutineScope()
+        val currentPageIndex = previewPagerState.currentPage.coerceIn(0, (galleryItems.size - 1).coerceAtLeast(0))
+        val (activeUrl, activeName, activeMessage) = galleryItems[currentPageIndex]
+        var activePageZoomed by remember(activeUrl, currentPageIndex) { mutableStateOf(false) }
+
         Dialog(
             onDismissRequest = { previewImageState = null },
             properties = nonDismissingDialogProperties(
@@ -4406,45 +4818,202 @@ fun ChatDetailScreen(
                 lightNavigationBars = false
             )
             DialogImeBackHandler(onDismiss = { previewImageState = null })
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.94f))
                     .safeDrawingPadding()
-                    .pointerInput(imageUrl) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val (nextScale, nextX, nextY) = ChatMediaControlsHelper.applyManualPhotoTransform(
-                                currentScale = zoomScale,
-                                currentOffsetX = panOffset.x,
-                                currentOffsetY = panOffset.y,
-                                zoomChange = zoom,
-                                panX = pan.x,
-                                panY = pan.y
-                            )
-                            zoomScale = nextScale
-                            panOffset = Offset(nextX, nextY)
-                        }
-                    }
                     .testTag("image_preview_dialog"),
                 contentAlignment = Alignment.Center
             ) {
-                val previewModel = remember(imageUrl) {
-                    GifStudioUtils.toCoilGifModel(imageUrl)
-                }
-                AsyncImage(
-                    model = previewModel,
-                    contentDescription = strings.photo,
-                    contentScale = ContentScale.Fit,
+                val isWideScreen = maxWidth >= 600.dp
+
+                HorizontalPager(
+                    state = previewPagerState,
+                    userScrollEnabled = !activePageZoomed,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp)
-                        .graphicsLayer {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
+                        .testTag("image_preview_pager")
+                ) { page ->
+                    val pageUrl = galleryItems[page].first
+                    var zoomScale by remember(page, pageUrl) { mutableFloatStateOf(1f) }
+                    var panOffset by remember(page, pageUrl) { mutableStateOf(Offset.Zero) }
+                    val zoomAnim = remember(page, pageUrl) { Animatable(1f) }
+
+                    LaunchedEffect(previewPagerState.currentPage) {
+                        if (page != previewPagerState.currentPage && (zoomScale != 1f || panOffset != Offset.Zero)) {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
                         }
-                )
+                        if (page == previewPagerState.currentPage) {
+                            activePageZoomed = zoomScale > 1.04f
+                        }
+                    }
+
+                    LaunchedEffect(zoomScale) {
+                        if (page == previewPagerState.currentPage) {
+                            activePageZoomed = zoomScale > 1.04f
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(page, pageUrl) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        val target = if (zoomScale > 1.25f) 1f else 2.5f
+                                        previewScope.launch {
+                                            zoomAnim.snapTo(zoomScale)
+                                            zoomAnim.animateTo(target, tween(200)) {
+                                                zoomScale = value
+                                                if (value <= 1.04f) {
+                                                    panOffset = Offset.Zero
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(page, pageUrl) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val activePointers = event.changes.count { it.pressed }
+                                        val isPinching = activePointers >= 2
+                                        val isZoomed = zoomScale > 1.04f
+                                        if (isPinching || isZoomed) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val (nextScale, nextX, nextY) = ChatMediaControlsHelper.applyManualPhotoTransform(
+                                                currentScale = zoomScale,
+                                                currentOffsetX = panOffset.x,
+                                                currentOffsetY = panOffset.y,
+                                                zoomChange = zoomChange,
+                                                panX = panChange.x,
+                                                panY = panChange.y
+                                            )
+                                            zoomScale = nextScale
+                                            panOffset = Offset(nextX, nextY)
+                                            if (isPinching || panChange != Offset.Zero) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val previewModel = remember(pageUrl) {
+                            GifStudioUtils.toCoilGifModel(pageUrl)
+                        }
+                        AsyncImage(
+                            model = previewModel,
+                            contentDescription = "${strings.photo} ${page + 1}/${galleryItems.size}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    horizontal = if (isWideScreen) 72.dp else 16.dp,
+                                    vertical = 72.dp
+                                )
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
+                        )
+                    }
+                }
+
+                if (isWideScreen && galleryItems.size > 1) {
+                    AnimatedVisibility(
+                        visible = currentPageIndex > 0,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                previewScope.launch {
+                                    previewPagerState.animateScrollToPage((currentPageIndex - 1).coerceAtLeast(0))
+                                }
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("image_preview_prev_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Önceki fotoğraf",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = currentPageIndex < galleryItems.lastIndex,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 16.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                previewScope.launch {
+                                    previewPagerState.animateScrollToPage((currentPageIndex + 1).coerceAtMost(galleryItems.lastIndex))
+                                }
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("image_preview_next_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Sonraki fotoğraf",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (galleryItems.size > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .testTag("image_preview_counter")
+                    ) {
+                        Text(
+                            text = "${currentPageIndex + 1}/${galleryItems.size}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -4452,11 +5021,11 @@ fun ChatDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (sourceMessage != null && !sourceMessage.deletedForEveryone) {
+                    if (activeMessage != null && !activeMessage.deletedForEveryone) {
                         Surface(
                             onClick = {
                                 previewImageState = null
-                                forwardMessageTargets = listOf(sourceMessage)
+                                forwardMessageTargets = listOf(activeMessage)
                             },
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.58f),
@@ -4467,7 +5036,7 @@ fun ChatDetailScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                     contentDescription = strings.forward,
                                     tint = Color.White
                                 )
@@ -4477,7 +5046,7 @@ fun ChatDetailScreen(
                     Surface(
                         onClick = {
                             if (!isDownloadingMedia) {
-                                triggerGalleryDownload(imageUrl, false, imageName)
+                                triggerGalleryDownload(activeUrl, false, activeName)
                             }
                         },
                         enabled = !isDownloadingMedia,
@@ -4527,36 +5096,86 @@ fun ChatDetailScreen(
     }
 
     viewerAlbumState?.let { (viewerKey, initialIndex) ->
-        val liveEntry = when {
-            viewerKey.startsWith("album:") -> {
-                val targetAlbumId = viewerKey.removePrefix("album:")
-                allGroupedMessages.firstOrNull {
-                    it is MediaAlbumMeta.GroupedMediaItem.Album && it.albumId == targetAlbumId
-                } as? MediaAlbumMeta.GroupedMediaItem.Album
+        data class ChatPhotoEntry(
+            val message: ChatMessage,
+            val albumId: String?,
+            val albumCaption: String,
+            val owningGroup: List<ChatMessage>
+        )
+
+        // Expand all non-deleted IMAGE messages (both single photos and albums) in chat order
+        // so swiping moves smoothly across every photo shared in this conversation.
+        val allChatPhotoEntries = remember(allGroupedMessages) {
+            buildList {
+                allGroupedMessages.forEach { entry ->
+                    when (entry) {
+                        is MediaAlbumMeta.GroupedMediaItem.Album -> {
+                            val validItems = entry.items.filter {
+                                !it.deletedForEveryone &&
+                                    it.messageType == MessageType.IMAGE.name &&
+                                    it.mediaUrl.isNotBlank()
+                            }
+                            validItems.forEach { itemMsg ->
+                                add(
+                                    ChatPhotoEntry(
+                                        message = itemMsg,
+                                        albumId = entry.albumId,
+                                        albumCaption = entry.caption,
+                                        owningGroup = validItems
+                                    )
+                                )
+                            }
+                        }
+                        is MediaAlbumMeta.GroupedMediaItem.Single -> {
+                            val itemMsg = entry.item
+                            if (!itemMsg.deletedForEveryone &&
+                                itemMsg.messageType == MessageType.IMAGE.name &&
+                                itemMsg.mediaUrl.isNotBlank()
+                            ) {
+                                add(
+                                    ChatPhotoEntry(
+                                        message = itemMsg,
+                                        albumId = null,
+                                        albumCaption = "",
+                                        owningGroup = listOf(itemMsg)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            else -> null
         }
-        val liveAlbumMessages: List<ChatMessage> = when {
-            liveEntry != null -> liveEntry.items
-            viewerKey.startsWith("single:") -> {
-                val targetId = viewerKey.removePrefix("single:")
-                allMessages.firstOrNull { it.id == targetId && !it.deletedForEveryone && it.mediaUrl.isNotBlank() }
-                    ?.let { listOf(it) }
-                    .orEmpty()
+
+        val resolvedInitialIndex = remember(viewerKey, initialIndex) {
+            when {
+                viewerKey.startsWith("album:") -> {
+                    val targetAlbumId = viewerKey.removePrefix("album:")
+                    val albumIndices = allChatPhotoEntries.indices.filter {
+                        allChatPhotoEntries[it].albumId == targetAlbumId
+                    }
+                    if (albumIndices.isEmpty()) 0
+                    else albumIndices[initialIndex.coerceIn(0, albumIndices.lastIndex)]
+                }
+                viewerKey.startsWith("single:") -> {
+                    val targetId = viewerKey.removePrefix("single:")
+                    allChatPhotoEntries.indexOfFirst { it.message.id == targetId }.coerceAtLeast(0)
+                }
+                else -> initialIndex.coerceIn(0, (allChatPhotoEntries.size - 1).coerceAtLeast(0))
             }
-            else -> emptyList()
         }
-        val liveAlbumCaption = liveEntry?.caption.orEmpty()
-        if (liveAlbumMessages.isEmpty()) {
+
+        if (allChatPhotoEntries.isEmpty()) {
             viewerAlbumState = null
         } else {
-            val viewerItems = remember(liveAlbumMessages, uid) {
-                liveAlbumMessages.map { itemMsg ->
+            val viewerItems = remember(allChatPhotoEntries, uid) {
+                allChatPhotoEntries.map { entry ->
+                    val itemMsg = entry.message
                     PhotoAlbumViewerItem(
                         id = itemMsg.id,
                         mediaUrl = itemMsg.mediaUrl,
                         mediaName = MediaAlbumMeta.displayLabel(itemMsg.mediaName, "Fotoğraf"),
-                        caption = itemMsg.text,
+                        caption = itemMsg.text.ifBlank { entry.albumCaption },
                         aspectRatio = MediaAlbumMeta.parse(itemMsg.mediaName)?.aspectRatio ?: 1f,
                         canDelete = itemMsg.senderId == uid && !itemMsg.deletedForEveryone
                     )
@@ -4564,15 +5183,15 @@ fun ChatDetailScreen(
             }
             PhotoAlbumFullscreenViewerDialog(
                 photos = viewerItems,
-                initialIndex = initialIndex,
-                albumCaption = liveAlbumCaption,
+                initialIndex = resolvedInitialIndex,
+                albumCaption = "",
                 isDownloading = isDownloadingMedia,
                 onDismiss = { viewerAlbumState = null },
                 onDeletePhoto = { viewerItem ->
-                    val targetMsg = liveAlbumMessages.firstOrNull { it.id == viewerItem.id }
-                    if (targetMsg != null) {
-                        chatViewModel.deleteAlbumPhoto(chatId, targetMsg, liveAlbumMessages)
-                        if (liveAlbumMessages.size <= 1) {
+                    val targetEntry = allChatPhotoEntries.firstOrNull { it.message.id == viewerItem.id }
+                    if (targetEntry != null) {
+                        chatViewModel.deleteAlbumPhoto(chatId, targetEntry.message, targetEntry.owningGroup)
+                        if (allChatPhotoEntries.size <= 1) {
                             viewerAlbumState = null
                         }
                     }
@@ -4581,10 +5200,10 @@ fun ChatDetailScreen(
                     triggerGalleryDownload(viewerItem.mediaUrl, false, viewerItem.mediaName)
                 },
                 onForwardPhoto = { viewerItem ->
-                    val targetMsg = liveAlbumMessages.firstOrNull { it.id == viewerItem.id }
-                    if (targetMsg != null && !targetMsg.deletedForEveryone) {
+                    val targetEntry = allChatPhotoEntries.firstOrNull { it.message.id == viewerItem.id }
+                    if (targetEntry != null && !targetEntry.message.deletedForEveryone) {
                         viewerAlbumState = null
-                        forwardMessageTargets = listOf(targetMsg)
+                        forwardMessageTargets = listOf(targetEntry.message)
                     }
                 }
             )
@@ -4603,7 +5222,28 @@ fun ChatDetailScreen(
                     forwardMessageTargets = listOf(sourceMessage)
                 }
             } else null,
+            onTrimAndSendClick = {
+                val resolved = MediaUtils.resolvePlayableVideoUri(context, videoUrl)
+                if (resolved != null) {
+                    previewVideoState = null
+                    trimmingVideoState = resolved to videoTitle
+                } else {
+                    Toast.makeText(context, "Video düzenleme için açılamadı.", Toast.LENGTH_SHORT).show()
+                }
+            },
             isDownloading = isDownloadingMedia
+        )
+    }
+
+    trimmingVideoState?.let { (sourceUri, videoTitle) ->
+        VideoTrimAndSendDialog(
+            sourceUri = sourceUri,
+            videoTitle = videoTitle,
+            onDismiss = { trimmingVideoState = null },
+            onSendTrimmed = { trimmedUri, caption ->
+                trimmingVideoState = null
+                sendVideoUriToChat(trimmedUri, caption)
+            }
         )
     }
 
@@ -4850,8 +5490,14 @@ private fun MessageBubble(
     senderOnline: Boolean,
     isStarred: Boolean,
     isPlayingAudio: Boolean,
+    isAudioActive: Boolean = false,
+    audioPositionMs: Long = 0L,
+    audioTotalDurationMs: Long = 0L,
+    audioSpeed: Float = 1.0f,
     onSenderAvatarClick: () -> Unit,
     onPlayToggle: () -> Unit,
+    onAudioSeekMs: (Long) -> Unit = {},
+    onAudioCycleSpeed: () -> Unit = {},
     onVotePoll: (Int) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenAlbumPhoto: (Int) -> Unit = { onOpenImage(message.mediaUrl) },
@@ -4978,7 +5624,7 @@ private fun MessageBubble(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                        imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                         contentDescription = "İletildi",
                                         tint = if (isMine) Color.White.copy(alpha = 0.92f) else PrimaryBlue,
                                         modifier = Modifier.size(13.dp)
@@ -5161,41 +5807,20 @@ private fun MessageBubble(
                                     }
                                 }
                                 MessageType.AUDIO.name -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = onPlayToggle,
-                                            shape = CircleShape,
-                                            color = contentColor.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (isPlayingAudio) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                    contentDescription = "Sesli mesajı oynat",
-                                                    tint = contentColor
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        LinearProgressIndicator(
-                                            progress = { if (isPlayingAudio) 0.65f else 0.0f },
-                                            color = if (isMine) Color.White else PrimaryBlue,
-                                            trackColor = contentColor.copy(alpha = 0.25f),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(5.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = DateFormatUtils.formatDuration(message.mediaDurationSec),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = contentColor
-                                        )
-                                    }
+                                    ChatVoiceMessageBubble(
+                                        messageId = message.id,
+                                        durationSec = message.mediaDurationSec,
+                                        isMine = isMine,
+                                        contentColor = contentColor,
+                                        isActive = isAudioActive,
+                                        isPlaying = isPlayingAudio,
+                                        positionMs = audioPositionMs,
+                                        totalDurationMs = audioTotalDurationMs,
+                                        speed = audioSpeed,
+                                        onPlayToggle = onPlayToggle,
+                                        onSeekMs = onAudioSeekMs,
+                                        onCycleSpeed = onAudioCycleSpeed
+                                    )
                                 }
                                 MessageType.FILE.name -> {
                                     Surface(
@@ -5328,13 +5953,13 @@ private fun MessageBubble(
                                     else -> PrimaryBlue
                                 }
                                 val mentionColor = when {
-                                    isMine -> Color(0xFFFEF08A)
+                                    isMine -> Color(0xFFBFDBFE)
                                     contentColor.luminance() > 0.5f -> Color(0xFF93C5FD)
                                     else -> PrimaryBlue
                                 }
                                 val everyoneMentionColor = when {
-                                    isMine -> Color(0xFFFDE047)
-                                    contentColor.luminance() > 0.5f -> Color(0xFFFBBF24)
+                                    isMine -> Color.White
+                                    contentColor.luminance() > 0.5f -> Turquoise
                                     else -> PurpleAccent
                                 }
                                 val linkedText = remember(displayMessageText, linkColor, mentionColor, everyoneMentionColor) {
@@ -5417,7 +6042,7 @@ private fun MessageBubble(
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = "Yıldızlı",
-                                    tint = if (isMine) Color(0xFFFDE047) else Color(0xFFF59E0B),
+                                    tint = if (isMine) Color.White else PrimaryBlue,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -6319,15 +6944,15 @@ private fun CallLogMessageCard(
     val iconTint = when {
         isMine -> Color.White
         isMissedOrDeclined -> ErrorRed
-        isActiveOrRinging -> Color(0xFF059669)
-        isVideo -> PurpleAccent
+        isActiveOrRinging -> Turquoise
+        isVideo -> PrimaryBlue
         else -> PrimaryBlue
     }
     val badgeBg = when {
         isMine -> Color.White.copy(alpha = 0.2f)
         isMissedOrDeclined -> ErrorRed.copy(alpha = 0.14f)
-        isActiveOrRinging -> Color(0xFF059669).copy(alpha = 0.14f)
-        isVideo -> PurpleAccent.copy(alpha = 0.14f)
+        isActiveOrRinging -> Turquoise.copy(alpha = 0.14f)
+        isVideo -> PrimaryBlue.copy(alpha = 0.14f)
         else -> PrimaryBlue.copy(alpha = 0.12f)
     }
 
@@ -6409,7 +7034,7 @@ private fun CallLogMessageCard(
                     Icon(
                         imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
                         contentDescription = "Geri ara",
-                        tint = if (isMine) Color.White else if (isVideo) PurpleAccent else Color(0xFF059669),
+                        tint = if (isMine) Color.White else if (isVideo) PrimaryBlue else Turquoise,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -6600,7 +7225,7 @@ private fun ForwardMessageSheet(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                         contentDescription = "İlet",
                                         tint = PrimaryBlue,
                                         modifier = Modifier.size(18.dp)
@@ -6661,7 +7286,7 @@ private fun ForwardMessageSheet(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                         contentDescription = "İlet",
                                         tint = PrimaryBlue,
                                         modifier = Modifier.size(18.dp)

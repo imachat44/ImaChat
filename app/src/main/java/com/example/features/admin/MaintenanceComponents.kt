@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -58,8 +61,8 @@ import com.example.ui.theme.Turquoise
 import java.util.Calendar
 import java.util.Locale
 
-private val MaintenanceAmber = Color(0xFFD97706)
-private val MaintenanceAmberBright = Color(0xFFF59E0B)
+private val MaintenanceAmber = PrimaryBlue
+private val MaintenanceAmberBright = Turquoise
 
 @Composable
 fun MaintenanceCountdownTimerCard(
@@ -109,15 +112,31 @@ fun MaintenanceCountdownTimerCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (parts.days > 0) {
-                    CountdownUnitTile(value = parts.days, unit = "GÜN")
+                    CountdownUnitTile(
+                        value = parts.days,
+                        unit = "GÜN",
+                        modifier = Modifier.weight(1f).widthIn(max = 72.dp)
+                    )
                 }
-                CountdownUnitTile(value = parts.hours, unit = "SAAT")
-                CountdownUnitTile(value = parts.minutes, unit = "DAKİKA")
-                CountdownUnitTile(value = parts.seconds, unit = "SANİYE")
+                CountdownUnitTile(
+                    value = parts.hours,
+                    unit = "SAAT",
+                    modifier = Modifier.weight(1f).widthIn(max = 72.dp)
+                )
+                CountdownUnitTile(
+                    value = parts.minutes,
+                    unit = "DAKİKA",
+                    modifier = Modifier.weight(1f).widthIn(max = 72.dp)
+                )
+                CountdownUnitTile(
+                    value = parts.seconds,
+                    unit = "SANİYE",
+                    modifier = Modifier.weight(1f).widthIn(max = 72.dp)
+                )
             }
 
             if (progress != null) {
@@ -164,32 +183,38 @@ fun MaintenanceCountdownTimerCard(
 @Composable
 private fun CountdownUnitTile(
     value: Long,
-    unit: String
+    unit: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaintenanceAmberBright.copy(alpha = 0.35f)),
-        modifier = Modifier.width(66.dp)
+        modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = String.format(Locale.US, "%02d", value),
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontFeatureSettings = "tnum",
-                    fontSize = 22.sp
+                    fontSize = 20.sp
                 ),
                 fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = unit,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                 fontWeight = FontWeight.SemiBold,
-                color = MaintenanceAmber
+                color = MaintenanceAmber,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -347,7 +372,10 @@ fun MaintenanceScheduleDetailsDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
                     text = config.message.ifBlank {
                         "İmaChat planlı bakım çalışması nedeniyle belirtilen tarihlerde geçici olarak kapalı olacaktır."

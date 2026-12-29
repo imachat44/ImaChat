@@ -501,6 +501,26 @@ class ProfileViewModel(
 
     fun respondToRequest(request: FollowRequest, accept: Boolean, onResult: (Boolean) -> Unit = {}) {
         val me = myPublicProfile.value
+            ?: (myAccountState.value as? UiState.Success)?.data?.let { acc ->
+                PublicProfile(
+                    uid = acc.uid,
+                    username = acc.username,
+                    usernameLower = acc.username.lowercase(),
+                    displayName = acc.displayName,
+                    bio = acc.bio,
+                    photoUrl = acc.photoUrl,
+                    photoUrls = acc.photoUrls,
+                    coverUrl = acc.coverUrl,
+                    city = acc.city,
+                    website = acc.website,
+                    privateAccount = acc.privateAccount,
+                    allowMessageWithoutFollow = acc.allowMessageWithoutFollow,
+                    onlineNow = acc.onlineNow,
+                    followersCount = acc.followersCount,
+                    followingCount = acc.followingCount,
+                    accountFrozen = acc.accountFrozen
+                )
+            }
         if (me == null) {
             _feedback.value = "Profil bilgisi yükleniyor, tekrar deneyin."
             onResult(false)

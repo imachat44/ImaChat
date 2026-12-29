@@ -4602,6 +4602,122 @@ test("@imachat can warn, restrict, clear, and delete posts while enforcing secur
   await assertSucceeds(batch.commit());
 });
 
+test("linked_devices is strictly owner-only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const now = pastDate(1000);
+  const deviceDoc = {
+    deviceId: "web_device_abc123456",
+    uid: ALICE_UID,
+    deviceName: "Chrome • Windows",
+    browser: "Chrome",
+    os: "Windows",
+    platform: "WEB",
+    linkMethod: "PASSWORD",
+    revoked: false,
+    createdAt: now,
+    lastActiveAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("linked_devices").doc(deviceDoc.deviceId).set(deviceDoc)
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("linked_devices").doc(deviceDoc.deviceId).get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("linked_devices").doc(deviceDoc.deviceId).update({ revoked: true, updatedAt: now })
+  );
+  await assertFails(
+    anonDb.collection("users").doc(ALICE_UID).collection("linked_devices").doc(deviceDoc.deviceId).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("linked_devices").doc(deviceDoc.deviceId).update({ revoked: true, updatedAt: now })
+  );
+});
+
+test("web_link_sessions enforces pairing rules and blocks unauthenticated listing or token spoofing", async () => {
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const sessionId = "sess_1234567890abcdefghij";
+  const now = pastDate(1000);
+  const expiresAt = futureDate(5 * 60 * 1000);
+
+  const validSession = {
+    sessionId,
+    pairingCode: "ABCD2345",
+    deviceName: "Chrome • macOS",
+    browser: "Chrome",
+    os: "macOS",
+    platform: "WEB",
+    status: "PENDING",
+    approvedByUid: "",
+    deviceId: "web_dev_0011223344",
+    createdAt: now,
+    expiresAt,
+    updatedAt: now,
+  };
+
+  // Unauthenticated client can create a PENDING session with secret id
+  await assertSucceeds(anonDb.collection("web_link_sessions").doc(sessionId).set(validSession));
+
+  // Unauthenticated client cannot list sessions
+  await assertFails(anonDb.collection("web_link_sessions").where("pairingCode", "==", "ABCD2345").get());
+
+  // Cannot inject customToken field from client
+  await assertFails(
+    anonDb.collection("web_link_sessions").doc("sess_badtoken1234567890ab").set({
+      ...validSession,
+      sessionId: "sess_badtoken1234567890ab",
+      customToken: "spoofed",
+    })
+  );
+
+  // Unauthenticated client cannot approve its own session
+  await assertFails(
+    anonDb.collection("web_link_sessions").doc(sessionId).update({
+      status: "APPROVED",
+      approvedByUid: ALICE_UID,
+      updatedAt: now,
+    })
+  );
+
+  // Authenticated Alice can query by pairingCode & status PENDING and approve it
+  await assertSucceeds(
+    aliceDb.collection("web_link_sessions").where("status", "==", "PENDING").where("pairingCode", "==", "ABCD2345").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("web_link_sessions").doc(sessionId).update({
+      status: "APPROVED",
+      approvedByUid: ALICE_UID,
+      approvedByUsername: "alice",
+      approvedByDisplayName: "Alice",
+      approvedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob cannot revoke Alice's approved session
+  await assertFails(
+    bobDb.collection("web_link_sessions").doc(sessionId).update({
+      status: "REVOKED",
+      updatedAt: now,
+    })
+  );
+
+  // Alice can revoke her own approved session
+  await assertSucceeds(
+    aliceDb.collection("web_link_sessions").doc(sessionId).update({
+      status: "REVOKED",
+      updatedAt: now,
+    })
+  );
+});
+
+
 
 
 

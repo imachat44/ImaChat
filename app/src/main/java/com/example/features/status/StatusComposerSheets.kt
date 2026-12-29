@@ -15,12 +15,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -945,7 +950,7 @@ internal fun StatusStudioSettingsSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Arka Plan Teması", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
@@ -1166,7 +1171,7 @@ internal fun StatusStickerTemplateSheet(
                     .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.horizontalGradient(
-                            listOf(PrimaryBlue.copy(alpha = 0.16f), PurpleAccent.copy(alpha = 0.16f))
+                            listOf(PrimaryBlue.copy(alpha = 0.14f), Turquoise.copy(alpha = 0.14f))
                         )
                     )
                     .testTag("sticker_add_question_box_button")
@@ -1180,7 +1185,7 @@ internal fun StatusStickerTemplateSheet(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(Brush.linearGradient(listOf(PrimaryBlue, PurpleAccent))),
+                            .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1345,7 +1350,7 @@ internal fun StatusStickerTemplateSheet(
                                 }
                             },
                             enabled = customTag.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.height(50.dp)
                         ) {
@@ -1603,12 +1608,14 @@ internal fun StatusDesignTemplateSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { WindowInsets(0) },
         properties = nonDismissingModalSheetProperties()
     ) {
         ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1618,19 +1625,26 @@ internal fun StatusDesignTemplateSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = PrimaryBlue)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Hazır Tasarım Şablonları",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Tek dokunuşla uyumlu gradyan ve düzen uygula",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1791,12 +1805,14 @@ internal fun StatusLayersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { WindowInsets(0) },
         properties = nonDismissingModalSheetProperties()
     ) {
         ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1806,19 +1822,26 @@ internal fun StatusLayersSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(Icons.Rounded.Layers, contentDescription = null, tint = PrimaryBlue)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Tasarım Katmanları",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Öğeleri seçin, düzenleyin veya öne getirin",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1864,10 +1887,10 @@ internal fun StatusLayersSheet(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(PurpleAccent.copy(alpha = 0.16f)),
+                                .background(PrimaryBlue.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -1948,10 +1971,10 @@ internal fun StatusLayersSheet(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFA855F7).copy(alpha = 0.16f)),
+                                .background(Turquoise.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Quiz, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Quiz, contentDescription = null, tint = Turquoise, modifier = Modifier.size(18.dp))
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {

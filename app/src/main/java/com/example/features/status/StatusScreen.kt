@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.MusicDisplayStyle
 import com.example.core.model.PublicProfile
@@ -304,11 +306,18 @@ fun StatusScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(
-                                text = strings.statusTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            LiveEditableSpot(
+                                key = "statusTitle",
+                                colorRole = LiveColorRole.PRIMARY,
+                                shape = RoundedCornerShape(8.dp),
+                                showBadge = false
+                            ) {
+                                Text(
+                                    text = strings.statusTitle,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Text(
                                 text = "Anlarını paylaş ve keşfet",
                                 style = MaterialTheme.typography.labelSmall,
@@ -497,11 +506,19 @@ fun StatusScreen(
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (myGroup == null) strings.myStatus else "${strings.myStatus} (${myGroup.stories.size})",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        LiveEditableSpot(
+                                            key = "myStatus",
+                                            shape = RoundedCornerShape(8.dp),
+                                            showBadge = false
+                                        ) {
+                                            Text(
+                                                text = if (myGroup == null) strings.myStatus else "${strings.myStatus} (${myGroup.stories.size})",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = when {
@@ -571,12 +588,18 @@ fun StatusScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = strings.recentStories,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    LiveEditableSpot(
+                                        key = "recentStories",
+                                        shape = RoundedCornerShape(8.dp),
+                                        showBadge = false
+                                    ) {
+                                        Text(
+                                            text = strings.recentStories,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                     if (otherGroups.isNotEmpty()) {
                                         val unseenAuthorCount = otherGroups.count { it.hasUnseen }
                                         Surface(
@@ -990,14 +1013,14 @@ private fun StatusGroupPreviewCard(
                             Icon(
                                 imageVector = if (isMusicHidden) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = PurpleAccent,
+                                tint = PrimaryBlue,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = if (isMusicHidden) "Sesli durum" else latestStory.musicTitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PurpleAccent,
+                                color = PrimaryBlue,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

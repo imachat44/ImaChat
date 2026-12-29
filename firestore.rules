@@ -212,10 +212,10 @@ service cloud.firestore {
              isValidId(data.followerUid) &&
              isValidId(data.targetUid) &&
              data.followerUid != data.targetUid &&
-             data.followerUsername is string && data.followerUsername.size() >= 1 && data.followerUsername.size() <= 30 &&
+             data.followerUsername is string && data.followerUsername.size() >= 1 && data.followerUsername.size() <= 60 &&
              isValidOptionalString(data, 'followerDisplayName', 60) &&
              isValidOptionalString(data, 'followerPhotoUrl', 350000) &&
-             data.targetUsername is string && data.targetUsername.size() >= 1 && data.targetUsername.size() <= 30 &&
+             data.targetUsername is string && data.targetUsername.size() >= 1 && data.targetUsername.size() <= 60 &&
              isValidOptionalString(data, 'targetDisplayName', 60) &&
              isValidOptionalString(data, 'targetPhotoUrl', 350000) &&
              data.targetPrivate is bool &&
@@ -231,10 +231,10 @@ service cloud.firestore {
              isValidId(data.fromUid) &&
              isValidId(data.toUid) &&
              data.fromUid != data.toUid &&
-             data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 30 &&
+             data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 60 &&
              isValidOptionalString(data, 'fromDisplayName', 60) &&
              isValidOptionalString(data, 'fromPhotoUrl', 350000) &&
-             data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 30 &&
+             data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 60 &&
              isValidOptionalString(data, 'toDisplayName', 60) &&
              data.status in ['PENDING', 'ACCEPTED', 'REJECTED'] &&
              isValidTimestamp(data.createdAt) &&
@@ -311,6 +311,53 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCallInvite(data) {
+      return data.keys().hasAll([
+               'inviteCode', 'callId', 'title', 'mediaType', 'hostUid',
+               'active', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'inviteCode', 'callId', 'title', 'mediaType', 'hostUid',
+               'hostUsername', 'hostDisplayName', 'hostPhotoUrl', 'active',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.inviteCode) &&
+             data.inviteCode.size() >= 8 && data.inviteCode.size() <= 32 &&
+             isValidId(data.callId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.mediaType in ['AUDIO', 'VIDEO'] &&
+             isValidId(data.hostUid) &&
+             isValidOptionalString(data, 'hostUsername', 60) &&
+             isValidOptionalString(data, 'hostDisplayName', 60) &&
+             isValidOptionalString(data, 'hostPhotoUrl', 350000) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChannelInvite(data) {
+      return data.keys().hasAll([
+               'inviteCode', 'channelId', 'channelName', 'createdBy',
+               'subscribersCount', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'inviteCode', 'channelId', 'channelName', 'channelDescription',
+               'channelPhotoUrl', 'subscribersCount', 'createdBy', 'active',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.inviteCode) &&
+             data.inviteCode.size() >= 8 && data.inviteCode.size() <= 32 &&
+             isValidId(data.channelId) &&
+             data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 80 &&
+             isValidOptionalString(data, 'channelDescription', 400) &&
+             isValidOptionalString(data, 'channelPhotoUrl', 350000) &&
+             isValidId(data.createdBy) &&
+             data.subscribersCount is int && data.subscribersCount >= 0 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidMessageTypeFields(data) {
       let t = data.messageType;
       return (t == 'TEXT' || t == 'STATUS_REPLY') ? true :
@@ -354,7 +401,7 @@ service cloud.firestore {
           (!('locationActive' in data) || data.locationActive == null || data.locationActive is bool) &&
           (!('locationExpiresAt' in data) || data.locationExpiresAt == null || data.locationExpiresAt is timestamp)
         ) : (
-          isValidOptionalString(data, 'mediaUrl', 350000) &&
+          isValidOptionalString(data, 'mediaUrl', 900000) &&
           isValidOptionalString(data, 'mediaName', 150) &&
           (!('mediaDurationSec' in data) || data.mediaDurationSec == null || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 3600))
         ))))));
@@ -583,6 +630,27 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidLiveCustomizationConfig(data) {
+      return data.keys().hasAll(['enabled', 'updatedByUid', 'updatedByUsername', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'enabled', 'primaryColorHex', 'secondaryColorHex',
+               'backgroundColorLightHex', 'backgroundColorDarkHex',
+               'surfaceColorLightHex', 'surfaceColorDarkHex',
+               'textOverrides', 'updatedByUid', 'updatedByUsername', 'updatedAt'
+             ]) &&
+             data.enabled is bool &&
+             isValidOptionalString(data, 'primaryColorHex', 16) &&
+             isValidOptionalString(data, 'secondaryColorHex', 16) &&
+             isValidOptionalString(data, 'backgroundColorLightHex', 16) &&
+             isValidOptionalString(data, 'backgroundColorDarkHex', 16) &&
+             isValidOptionalString(data, 'surfaceColorLightHex', 16) &&
+             isValidOptionalString(data, 'surfaceColorDarkHex', 16) &&
+             (!('textOverrides' in data) || (data.textOverrides is map && data.textOverrides.size() <= 60)) &&
+             isValidId(data.updatedByUid) &&
+             data.updatedByUsername is string && data.updatedByUsername.size() >= 1 && data.updatedByUsername.size() <= 40 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidAppUpdateConfig(data) {
       return data.keys().hasAll(['versionCode', 'versionName', 'updatedByUid', 'updatedAt']) &&
              data.keys().hasOnly([
@@ -778,7 +846,7 @@ service cloud.firestore {
                'showInSuggestions', 'senderDisplayMode', 'customSenderName',
                'subscribersCount', 'lastMessageText', 'lastMessageAt',
                'moderationStatus', 'moderationReason', 'moderationDurationLabel',
-               'moderatedUntil', 'moderatedByUid', 'moderatedAt',
+               'moderatedUntil', 'moderatedByUid', 'moderatedAt', 'inviteCode',
                'createdAt', 'updatedAt'
              ]) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
@@ -806,6 +874,7 @@ service cloud.firestore {
                 data.moderatedUntil > request.time &&
                 data.get('moderationDurationLabel', '') in ['1 Gün', '3 Gün', '7 Gün', '1 Ay'])
              )) &&
+             isValidOptionalString(data, 'inviteCode', 32) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -827,7 +896,7 @@ service cloud.firestore {
              isValidId(data.senderUid) &&
              isValidOptionalString(data, 'senderDisplayLabel', 60) &&
              data.text is string && data.text.size() <= 4000 &&
-             isValidOptionalString(data, 'mediaUrl', 350000) &&
+             isValidOptionalString(data, 'mediaUrl', 900000) &&
              isValidOptionalString(data, 'mediaName', 200) &&
              data.reactionCounts is map &&
              (!('edited' in data) || data.edited is bool) &&
@@ -929,6 +998,22 @@ service cloud.firestore {
                          incoming().postId == existing().postId;
         allow delete: if isOwner(userId) && isValidId(postId);
       }
+
+      match /linked_devices/{deviceId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidLinkedDevice(incoming()) &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().deviceId == deviceId;
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidLinkedDevice(incoming()) &&
+                         incoming().uid == existing().uid &&
+                         incoming().deviceId == existing().deviceId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
     }
 
     match /public_profiles/{userId} {
@@ -999,13 +1084,13 @@ service cloud.firestore {
                        incoming().status == 'PENDING';
       allow update: if isSignedIn() &&
                        isValidId(requestId) &&
-                       isValidFollowRequest(incoming()) &&
                        existing().toUid == request.auth.uid &&
                        existing().status == 'PENDING' &&
                        incoming().fromUid == existing().fromUid &&
                        incoming().toUid == existing().toUid &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                       incoming().status in ['ACCEPTED', 'REJECTED'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       isValidTimestamp(incoming().updatedAt);
       allow delete: if isSignedIn() &&
                        isValidId(requestId) &&
                        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
@@ -1036,6 +1121,51 @@ service cloud.firestore {
                        exists(/databases/$(database)/documents/chats/$(existing().chatId)) &&
                        get(/databases/$(database)/documents/chats/$(existing().chatId)).data.chatType == 'GROUP' &&
                        request.auth.uid in get(/databases/$(database)/documents/chats/$(existing().chatId)).data.adminUids;
+    }
+
+    match /call_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode) && inviteCode.size() >= 8 && inviteCode.size() <= 32;
+      allow list: if isSignedIn() && existing().hostUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidCallInvite(incoming()) &&
+                       incoming().inviteCode == inviteCode &&
+                       incoming().hostUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidCallInvite(incoming()) &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().callId == existing().callId &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().hostUid == request.auth.uid;
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       existing().hostUid == request.auth.uid;
+    }
+
+    match /channel_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode) && inviteCode.size() >= 8 && inviteCode.size() <= 32;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidChannelInvite(incoming()) &&
+                       incoming().inviteCode == inviteCode &&
+                       incoming().createdBy == request.auth.uid &&
+                       exists(/databases/$(database)/documents/channels/$(incoming().channelId)) &&
+                       request.auth.uid in get(/databases/$(database)/documents/channels/$(incoming().channelId)).data.adminUids;
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidChannelInvite(incoming()) &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().channelId == existing().channelId &&
+                       incoming().createdAt == existing().createdAt &&
+                       exists(/databases/$(database)/documents/channels/$(existing().channelId)) &&
+                       request.auth.uid in get(/databases/$(database)/documents/channels/$(existing().channelId)).data.adminUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       exists(/databases/$(database)/documents/channels/$(existing().channelId)) &&
+                       request.auth.uid in get(/databases/$(database)/documents/channels/$(existing().channelId)).data.adminUids;
     }
 
     match /chats/{chatId} {
@@ -1501,7 +1631,8 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'name', 'description', 'photoUrl', 'adminUids',
                             'showInSuggestions', 'senderDisplayMode', 'customSenderName',
-                            'subscribersCount', 'lastMessageText', 'lastMessageAt', 'updatedAt'
+                            'subscribersCount', 'lastMessageText', 'lastMessageAt',
+                            'inviteCode', 'updatedAt'
                           ])) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['subscribersCount', 'updatedAt']) &&
                           ((incoming().subscribersCount == existing().subscribersCount + 1 && isChannelUnrestricted(existing())) ||
@@ -1560,7 +1691,7 @@ service cloud.firestore {
 
     // App Configuration (Maintenance Mode, Error Mode & App Update Metadata — writable only by official @imachat)
     match /app_config/{configId} {
-      allow get: if isSignedIn() && configId in ['maintenance', 'app_update', 'error_mode'];
+      allow get: if isSignedIn() && configId in ['maintenance', 'app_update', 'error_mode', 'live_customization'];
       allow list: if false;
       allow create, update: if isOfficialImaChat() &&
                                (
@@ -1572,6 +1703,9 @@ service cloud.firestore {
                                   incoming().updatedByUid == request.auth.uid) ||
                                  (configId == 'error_mode' &&
                                   isValidErrorModeConfig(incoming()) &&
+                                  incoming().updatedByUid == request.auth.uid) ||
+                                 (configId == 'live_customization' &&
+                                  isValidLiveCustomizationConfig(incoming()) &&
                                   incoming().updatedByUid == request.auth.uid)
                                );
       allow delete: if false;
@@ -1714,6 +1848,7 @@ service cloud.firestore {
              data.declinedUids.size() <= 50 &&
              (!('memberSummaries' in data) || data.memberSummaries == null || data.memberSummaries is map) &&
              data.status in ['RINGING', 'ACTIVE', 'ENDED'] &&
+             isValidOptionalString(data, 'inviteCode', 32) &&
              (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400)) &&
              isValidTimestamp(data.createdAt) &&
              (!('endedAt' in data) || data.endedAt == null || isValidTimestamp(data.endedAt)) &&
@@ -1734,7 +1869,14 @@ service cloud.firestore {
     match /group_calls/{callId} {
       allow get: if isSignedIn() &&
                     isValidId(callId) &&
-                    (resource == null || request.auth.uid in existing().participantUids);
+                    (
+                      resource == null ||
+                      request.auth.uid in existing().participantUids ||
+                      (existing().get('inviteCode', '') != '' &&
+                       exists(/databases/$(database)/documents/call_invites/$(existing().inviteCode)) &&
+                       get(/databases/$(database)/documents/call_invites/$(existing().inviteCode)).data.active == true &&
+                       get(/databases/$(database)/documents/call_invites/$(existing().inviteCode)).data.callId == callId)
+                    );
       allow list: if isSignedIn() &&
                      request.auth.uid in existing().get('participantUids', []);
       allow create: if isSignedIn() &&
@@ -1756,15 +1898,28 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(callId) &&
                        isValidGroupVoiceCall(incoming()) &&
-                       request.auth.uid in existing().participantUids &&
                        incoming().chatId == existing().chatId &&
                        incoming().starterUid == existing().starterUid &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().participantUids.hasAll(existing().participantUids) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'participantUids', 'memberSummaries', 'joinedUids', 'declinedUids',
-                         'mediaType', 'status', 'durationSec', 'endedAt', 'updatedAt'
-                       ]);
+                       (
+                         (request.auth.uid in existing().participantUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'participantUids', 'memberSummaries', 'joinedUids', 'declinedUids',
+                            'mediaType', 'status', 'durationSec', 'endedAt', 'inviteCode', 'updatedAt'
+                          ])) ||
+                         (existing().get('inviteCode', '') != '' &&
+                          existing().status in ['RINGING', 'ACTIVE'] &&
+                          exists(/databases/$(database)/documents/call_invites/$(existing().inviteCode)) &&
+                          get(/databases/$(database)/documents/call_invites/$(existing().inviteCode)).data.active == true &&
+                          get(/databases/$(database)/documents/call_invites/$(existing().inviteCode)).data.callId == callId &&
+                          request.auth.uid in incoming().participantUids &&
+                          incoming().participantUids.size() <= existing().participantUids.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'participantUids', 'memberSummaries', 'joinedUids', 'declinedUids',
+                            'status', 'updatedAt'
+                          ]))
+                       );
       allow delete: if isSignedIn() &&
                        isValidId(callId) &&
                        existing().starterUid == request.auth.uid;
@@ -1805,6 +1960,110 @@ service cloud.firestore {
                          exists(/databases/$(database)/documents/group_calls/$(callId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
       }
+    }
+
+    function isValidLinkedDevice(data) {
+      return data.keys().hasAll([
+               'deviceId', 'uid', 'deviceName', 'browser', 'os',
+               'platform', 'linkMethod', 'revoked', 'createdAt', 'lastActiveAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'deviceId', 'uid', 'deviceName', 'browser', 'os',
+               'platform', 'linkMethod', 'sessionId', 'revoked',
+               'createdAt', 'lastActiveAt', 'updatedAt'
+             ]) &&
+             isValidId(data.deviceId) &&
+             isValidId(data.uid) &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.browser is string && data.browser.size() >= 1 && data.browser.size() <= 60 &&
+             data.os is string && data.os.size() >= 1 && data.os.size() <= 60 &&
+             data.platform in ['WEB', 'DESKTOP', 'TABLET', 'MOBILE_WEB', 'ANDROID'] &&
+             data.linkMethod in ['QR', 'PAIRING_CODE', 'PASSWORD'] &&
+             isValidOptionalString(data, 'sessionId', 64) &&
+             data.revoked is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.lastActiveAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWebLinkSession(data) {
+      return data.keys().hasAll([
+               'sessionId', 'pairingCode', 'deviceName', 'browser', 'os',
+               'platform', 'status', 'approvedByUid', 'deviceId',
+               'createdAt', 'expiresAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'sessionId', 'pairingCode', 'deviceName', 'browser', 'os',
+               'platform', 'status', 'approvedByUid', 'approvedByUsername',
+               'approvedByDisplayName', 'deviceId', 'createdAt', 'expiresAt',
+               'approvedAt', 'updatedAt'
+             ]) &&
+             isValidId(data.sessionId) &&
+             data.sessionId.size() >= 20 &&
+             data.sessionId.size() <= 64 &&
+             data.pairingCode is string &&
+             data.pairingCode.matches('^[A-Z2-9]{8}$') &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.browser is string && data.browser.size() >= 1 && data.browser.size() <= 60 &&
+             data.os is string && data.os.size() >= 1 && data.os.size() <= 60 &&
+             data.platform in ['WEB', 'DESKTOP', 'TABLET', 'MOBILE_WEB'] &&
+             data.status in ['PENDING', 'APPROVED', 'COMPLETED', 'REVOKED', 'EXPIRED'] &&
+             (data.approvedByUid == '' || isValidId(data.approvedByUid)) &&
+             isValidOptionalString(data, 'approvedByUsername', 60) &&
+             isValidOptionalString(data, 'approvedByDisplayName', 60) &&
+             isValidId(data.deviceId) &&
+             isValidTimestamp(data.createdAt) &&
+             data.expiresAt is timestamp &&
+             (!('approvedAt' in data) || data.approvedAt == null || isValidTimestamp(data.approvedAt)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Real-time QR / Pairing-Code Device Linking Sessions (no customToken stored in Firestore)
+    match /web_link_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) &&
+                    sessionId.size() >= 20 &&
+                    sessionId.size() <= 64 &&
+                    (resource == null ||
+                     existing().status in ['PENDING', 'APPROVED', 'COMPLETED', 'REVOKED', 'EXPIRED'] ||
+                     (isSignedIn() && existing().approvedByUid == request.auth.uid));
+      allow list: if isSignedIn() && existing().status == 'PENDING';
+      allow create: if isValidId(sessionId) &&
+                       sessionId.size() >= 20 &&
+                       sessionId.size() <= 64 &&
+                       isValidWebLinkSession(incoming()) &&
+                       incoming().sessionId == sessionId &&
+                       incoming().status == 'PENDING' &&
+                       incoming().approvedByUid == '' &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(10, 'm');
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       sessionId.size() >= 20 &&
+                       sessionId.size() <= 64 &&
+                       isValidWebLinkSession(incoming()) &&
+                       incoming().sessionId == existing().sessionId &&
+                       incoming().pairingCode == existing().pairingCode &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       (
+                         (existing().status == 'PENDING' &&
+                          existing().expiresAt > request.time &&
+                          incoming().status == 'APPROVED' &&
+                          incoming().approvedByUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'approvedByUid', 'approvedByUsername',
+                            'approvedByDisplayName', 'approvedAt', 'updatedAt'
+                          ])) ||
+                         (existing().approvedByUid == request.auth.uid &&
+                          incoming().status in ['REVOKED', 'EXPIRED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'updatedAt'
+                          ]))
+                       );
+      allow delete: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       existing().approvedByUid == request.auth.uid;
     }
   }
 }

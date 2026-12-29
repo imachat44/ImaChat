@@ -1774,3 +1774,87 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         resetToDefault = "إعادة للافتراضي"
     )
 }
+
+data class LiveTextFieldMeta(
+    val key: String,
+    val group: String,
+    val label: String,
+    val defaultValueProvider: (AppStrings) -> String
+)
+
+val LIVE_CUSTOMIZATION_TEXT_FIELDS: List<LiveTextFieldMeta> = listOf(
+    LiveTextFieldMeta("appName", "Marka & Genel", "Uygulama Adı") { it.appName },
+    LiveTextFieldMeta("splashTagline", "Marka & Genel", "Alt Slogan") { it.splashTagline },
+    LiveTextFieldMeta("tabChat", "Alt Sekmeler", "Sohbet Sekmesi") { it.tabChat },
+    LiveTextFieldMeta("tabStatus", "Alt Sekmeler", "Durum Sekmesi") { it.tabStatus },
+    LiveTextFieldMeta("tabChannels", "Alt Sekmeler", "Kanallar Sekmesi") { it.tabChannels },
+    LiveTextFieldMeta("tabProfile", "Alt Sekmeler", "Profil Sekmesi") { it.tabProfile },
+    LiveTextFieldMeta("tabSettings", "Alt Sekmeler", "Ayarlar Sekmesi") { it.tabSettings },
+    LiveTextFieldMeta("searchChatsHint", "Sohbetler", "Sohbet Arama İpucu") { it.searchChatsHint },
+    LiveTextFieldMeta("noChatsTitle", "Sohbetler", "Boş Sohbet Başlığı") { it.noChatsTitle },
+    LiveTextFieldMeta("noChatsSubtitle", "Sohbetler", "Boş Sohbet Açıklaması") { it.noChatsSubtitle },
+    LiveTextFieldMeta("startNewChat", "Sohbetler", "Yeni Sohbet Butonu") { it.startNewChat },
+    LiveTextFieldMeta("writeMessage", "Sohbetler", "Mesaj Yazma İpucu") { it.writeMessage },
+    LiveTextFieldMeta("archived", "Sohbetler", "Arşiv Başlığı") { it.archived },
+    LiveTextFieldMeta("statusTitle", "Durumlar", "Durum Ekranı Başlığı") { it.statusTitle },
+    LiveTextFieldMeta("myStatus", "Durumlar", "Durumum Başlığı") { it.myStatus },
+    LiveTextFieldMeta("recentStories", "Durumlar", "Son Hikayeler Başlığı") { it.recentStories },
+    LiveTextFieldMeta("shareStatus", "Durumlar", "Durum Paylaş Butonu") { it.shareStatus },
+    LiveTextFieldMeta("noStatusesTitle", "Durumlar", "Boş Durum Başlığı") { it.noStatusesTitle },
+    LiveTextFieldMeta("profileTitle", "Profil", "Profil Başlığı") { it.profileTitle },
+    LiveTextFieldMeta("editProfile", "Profil", "Profili Düzenle Butonu") { it.editProfile },
+    LiveTextFieldMeta("followers", "Profil", "Takipçiler Etiketi") { it.followers },
+    LiveTextFieldMeta("following", "Profil", "Takip Edilenler Etiketi") { it.following },
+    LiveTextFieldMeta("postsTitle", "Profil", "Gönderiler Başlığı") { it.postsTitle },
+    LiveTextFieldMeta("sharePost", "Profil", "Gönderi Paylaş Butonu") { it.sharePost },
+    LiveTextFieldMeta("noPostsTitle", "Profil", "Boş Gönderi Başlığı") { it.noPostsTitle },
+    LiveTextFieldMeta("discoverPeople", "Profil", "Kişi Keşfet Başlığı") { it.discoverPeople },
+    LiveTextFieldMeta("channelsTitle", "Kanallar", "Kanallar Başlığı") { it.channelsTitle },
+    LiveTextFieldMeta("notificationsTitle", "Bildirimler & Ayarlar", "Bildirimler Başlığı") { it.notificationsTitle },
+    LiveTextFieldMeta("noNotificationsTitle", "Bildirimler & Ayarlar", "Boş Bildirim Başlığı") { it.noNotificationsTitle },
+    LiveTextFieldMeta("settingsTitle", "Bildirimler & Ayarlar", "Ayarlar Başlığı") { it.settingsTitle },
+    LiveTextFieldMeta("loginSubtitle", "Giriş Ekranı", "Giriş Alt Başlığı") { it.loginSubtitle },
+    LiveTextFieldMeta("registerSubtitle", "Giriş Ekranı", "Kayıt Alt Başlığı") { it.registerSubtitle }
+)
+
+fun applyLiveTextOverrides(base: AppStrings, overrides: Map<String, String>): AppStrings {
+    if (overrides.isEmpty()) return base
+    fun pick(key: String, fallback: String): String =
+        overrides[key]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+
+    return base.copy(
+        appName = pick("appName", base.appName),
+        splashTagline = pick("splashTagline", base.splashTagline),
+        tabChat = pick("tabChat", base.tabChat),
+        tabStatus = pick("tabStatus", base.tabStatus),
+        tabChannels = pick("tabChannels", base.tabChannels),
+        tabProfile = pick("tabProfile", base.tabProfile),
+        tabSettings = pick("tabSettings", base.tabSettings),
+        searchChatsHint = pick("searchChatsHint", base.searchChatsHint),
+        noChatsTitle = pick("noChatsTitle", base.noChatsTitle),
+        noChatsSubtitle = pick("noChatsSubtitle", base.noChatsSubtitle),
+        startNewChat = pick("startNewChat", base.startNewChat),
+        writeMessage = pick("writeMessage", base.writeMessage),
+        archived = pick("archived", base.archived),
+        statusTitle = pick("statusTitle", base.statusTitle),
+        myStatus = pick("myStatus", base.myStatus),
+        recentStories = pick("recentStories", base.recentStories),
+        shareStatus = pick("shareStatus", base.shareStatus),
+        noStatusesTitle = pick("noStatusesTitle", base.noStatusesTitle),
+        profileTitle = pick("profileTitle", base.profileTitle),
+        editProfile = pick("editProfile", base.editProfile),
+        followers = pick("followers", base.followers),
+        following = pick("following", base.following),
+        postsTitle = pick("postsTitle", base.postsTitle),
+        sharePost = pick("sharePost", base.sharePost),
+        noPostsTitle = pick("noPostsTitle", base.noPostsTitle),
+        discoverPeople = pick("discoverPeople", base.discoverPeople),
+        channelsTitle = pick("channelsTitle", base.channelsTitle),
+        notificationsTitle = pick("notificationsTitle", base.notificationsTitle),
+        noNotificationsTitle = pick("noNotificationsTitle", base.noNotificationsTitle),
+        settingsTitle = pick("settingsTitle", base.settingsTitle),
+        loginSubtitle = pick("loginSubtitle", base.loginSubtitle),
+        registerSubtitle = pick("registerSubtitle", base.registerSubtitle)
+    )
+}
+

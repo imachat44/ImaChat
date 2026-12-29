@@ -870,83 +870,209 @@ class ProfileFollowRepository(
 
     suspend fun respondToFollowRequest(request: FollowRequest, accept: Boolean, me: PublicProfile): Result<Unit> {
         val uid = requireUid()
-        val reqRef = db.collection("follow_requests").document(request.id.ifBlank { "${request.fromUid}_${request.toUid}" })
+        val fromUid = request.fromUid.trim()
+        if (fromUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Geçersiz takip isteği."))
+        }
+        val primaryId = request.id.ifBlank { "${fromUid}_$uid" }
+        val fallbackId = "${fromUid}_$uid"
+        var reqRef = db.collection("follow_requests").document(primaryId)
         return try {
-            val batch = db.batch()
-            if (accept) {
-                batch.update(
-                    reqRef,
-                    mapOf(
-                        "status" to FollowRequestStatus.ACCEPTED.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.set(
-                    db.collection("follows").document("${request.fromUid}_$uid"),
-                    mapOf(
-                        "followerUid" to request.fromUid,
-                        "targetUid" to uid,
-                        "followerUsername" to request.fromUsername,
-                        "followerDisplayName" to request.fromDisplayName,
-                        "followerPhotoUrl" to request.fromPhotoUrl,
-                        "targetUsername" to me.username,
-                        "targetDisplayName" to me.displayName,
-                        "targetPhotoUrl" to me.photoUrl,
-                        "targetPrivate" to me.privateAccount,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.update(
-                    db.collection("public_profiles").document(uid),
-                    mapOf(
-                        "followersCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.update(
-                    db.collection("users").document(uid),
-                    mapOf(
-                        "followersCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.update(
-                    db.collection("public_profiles").document(request.fromUid),
-                    mapOf(
-                        "followingCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                val myPostsSnap = db.collection("posts").whereEqualTo("authorUid", uid).get().await()
-                myPostsSnap.documents.forEach { postDoc ->
-                    batch.update(
-                        postDoc.reference,
+            var reqSnap = reqRef.get().await()
+            if (!reqSnap.exists() && primaryId != fallbackId) {
+                val altRef = db.collection("follow_requests").document(fallbackId)
+                val altSnap = altRef.get().await()
+                if (altSnap.exists()) {
+                    reqRef = altRef
+                    reqSnap = altSnap
+                }
+            }
+
+            if (!reqSnap.exists()) {
+                val followExists = runCatching {
+                    db.collection("follows").document("${fromUid}_$uid").get().await().exists()
+                }.getOrDefault(false)
+                return if (accept && followExists) {
+                    Result.success(Unit)
+                } else if (!accept) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException("Bu takip isteği artık mevcut değil."))
+                }
+            }
+
+            val reqToUid = reqSnap.getString("toUid").orEmpty()
+            if (reqToUid.isNotBlank() && reqToUid != uid) {
+                return Result.failure(SecurityException("Bu işlem için yetkiniz bulunmuyor."))
+            }
+            val currentStatus = reqSnap.getString("status").orEmpty()
+            if (currentStatus == FollowRequestStatus.ACCEPTED.name && accept) {
+                return Result.success(Unit)
+            }
+            if (currentStatus == FollowRequestStatus.REJECTED.name && !accept) {
+                return Result.success(Unit)
+            }
+
+            if (!accept) {
+                try {
+                    reqRef.update(
                         mapOf(
-                            "audienceUids" to FieldValue.arrayUnion(request.fromUid),
+                            "status" to FollowRequestStatus.REJECTED.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } catch (updateErr: Exception) {
+                    if (updateErr is CancellationException) throw updateErr
+                    // Fallback to deleting legacy/non-PENDING request docs owned by recipient
+                    reqRef.delete().await()
+                }
+                return Result.success(Unit)
+            }
+
+            // Accept flow: verify existing follow doc & requester profile to avoid batch failures
+            val followRef = db.collection("follows").document("${fromUid}_$uid")
+            val followExists = runCatching { followRef.get().await().exists() }.getOrDefault(false)
+            val fromProfileSnap = runCatching {
+                db.collection("public_profiles").document(fromUid).get().await()
+            }.getOrNull()
+
+            val safeFollowerUsername = (
+                fromProfileSnap?.getString("username").orEmpty()
+                    .ifBlank { request.fromUsername }
+                    .ifBlank { "user" }
+                ).take(60)
+            val safeFollowerDisplayName = (
+                fromProfileSnap?.getString("displayName").orEmpty()
+                    .ifBlank { request.fromDisplayName }
+                    .ifBlank { safeFollowerUsername }
+                ).take(60)
+            val safeFollowerPhotoUrl = (
+                fromProfileSnap?.getString("photoUrl").orEmpty()
+                    .ifBlank { request.fromPhotoUrl }
+                ).takeIf { it.length <= 350000 }.orEmpty()
+            val safeTargetUsername = me.username.ifBlank { "user" }.take(60)
+            val safeTargetDisplayName = me.displayName.ifBlank { safeTargetUsername }.take(60)
+            val safeTargetPhotoUrl = me.photoUrl.takeIf { it.length <= 350000 }.orEmpty()
+
+            val commitCoreAccept = suspend { useDeleteForReq: Boolean ->
+                val batch = db.batch()
+                if (useDeleteForReq) {
+                    batch.delete(reqRef)
+                } else {
+                    batch.update(
+                        reqRef,
+                        mapOf(
+                            "status" to FollowRequestStatus.ACCEPTED.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
                 }
-                val myStatusesSnap = db.collection("statuses").whereEqualTo("authorUid", uid).get().await()
-                myStatusesSnap.documents.forEach { statusDoc ->
-                    val statusPrivacy = statusDoc.getString("privacy") ?: "PUBLIC"
-                    if (statusPrivacy != "CLOSE_FRIENDS") {
+                if (!followExists) {
+                    batch.set(
+                        followRef,
+                        mapOf(
+                            "followerUid" to fromUid,
+                            "targetUid" to uid,
+                            "followerUsername" to safeFollowerUsername,
+                            "followerDisplayName" to safeFollowerDisplayName,
+                            "followerPhotoUrl" to safeFollowerPhotoUrl,
+                            "targetUsername" to safeTargetUsername,
+                            "targetDisplayName" to safeTargetDisplayName,
+                            "targetPhotoUrl" to safeTargetPhotoUrl,
+                            "targetPrivate" to me.privateAccount,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.update(
+                        db.collection("public_profiles").document(uid),
+                        mapOf(
+                            "followersCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.update(
+                        db.collection("users").document(uid),
+                        mapOf(
+                            "followersCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    if (fromProfileSnap?.exists() == true) {
                         batch.update(
-                            statusDoc.reference,
-                            mapOf("audienceUids" to FieldValue.arrayUnion(request.fromUid))
+                            db.collection("public_profiles").document(fromUid),
+                            mapOf(
+                                "followingCount" to FieldValue.increment(1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
                     }
                 }
-            } else {
-                batch.update(
-                    reqRef,
-                    mapOf(
-                        "status" to FollowRequestStatus.REJECTED.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                batch.commit().await()
             }
-            batch.commit().await()
+
+            try {
+                commitCoreAccept(false)
+            } catch (coreErr: Exception) {
+                if (coreErr is CancellationException) throw coreErr
+                // Retry removing legacy request doc if status update failed on old schema
+                commitCoreAccept(true)
+            }
+
+            // Backfill posts/statuses audience in isolated best-effort batches so one legacy
+            // post/status or audience size cap never rolls back the follow acceptance.
+            runCatching {
+                val myPostsSnap = db.collection("posts").whereEqualTo("authorUid", uid).get().await()
+                val eligiblePosts = myPostsSnap.documents.filter { postDoc ->
+                    val existingAudience = (postDoc.get("audienceUids") as? List<*>).orEmpty()
+                    !existingAudience.contains(fromUid) && existingAudience.size < 200
+                }
+                eligiblePosts.chunked(350).forEach { chunk ->
+                    val postBatch = db.batch()
+                    chunk.forEach { postDoc ->
+                        postBatch.update(
+                            postDoc.reference,
+                            mapOf(
+                                "audienceUids" to FieldValue.arrayUnion(fromUid),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    postBatch.commit().await()
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.UPDATE, "posts")
+            }
+
+            runCatching {
+                val myStatusesSnap = db.collection("statuses").whereEqualTo("authorUid", uid).get().await()
+                val eligibleStatuses = myStatusesSnap.documents.filter { statusDoc ->
+                    val statusPrivacy = statusDoc.getString("privacy") ?: "PUBLIC"
+                    val existingAudience = (statusDoc.get("audienceUids") as? List<*>).orEmpty()
+                    val hasValidCounters =
+                        statusDoc.getLong("viewsCount") != null &&
+                            statusDoc.getLong("likesCount") != null &&
+                            statusDoc.getLong("commentsCount") != null
+                    statusPrivacy in setOf("PUBLIC", "FOLLOWERS") &&
+                        hasValidCounters &&
+                        !existingAudience.contains(fromUid) &&
+                        existingAudience.size < 100
+                }
+                eligibleStatuses.chunked(350).forEach { chunk ->
+                    val statusBatch = db.batch()
+                    chunk.forEach { statusDoc ->
+                        statusBatch.update(
+                            statusDoc.reference,
+                            mapOf("audienceUids" to FieldValue.arrayUnion(fromUid))
+                        )
+                    }
+                    statusBatch.commit().await()
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.UPDATE, "statuses")
+            }
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

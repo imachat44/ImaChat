@@ -84,6 +84,10 @@ private object ImeVisibilityTracker {
         lastVisibleElapsedMs = SystemClock.elapsedRealtime()
     }
 
+    fun clear() {
+        lastVisibleElapsedMs = 0L
+    }
+
     fun wasRecentlyVisible(windowMs: Long = ImeBackDecisionLogic.HIDE_GRACE_WINDOW_MS): Boolean {
         return ImeBackDecisionLogic.isWithinGraceWindow(
             lastVisibleElapsedMs = lastVisibleElapsedMs,
@@ -112,9 +116,13 @@ private fun Context.findActivity(): Activity? {
 
 private fun isSingleViewImeVisible(view: View): Boolean {
     val rootInsets = ViewCompat.getRootWindowInsets(view)
-    if (rootInsets?.isVisible(WindowInsetsCompat.Type.ime()) == true) return true
-    val imeBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-    if (imeBottom > 0) return true
+    if (rootInsets != null) {
+        val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
+        val imeBottom = rootInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val navBottom = rootInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        if (imeVisible || imeBottom > navBottom) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return false
+    }
     val rect = Rect()
     view.getWindowVisibleDisplayFrame(rect)
     val rootHeight = view.rootView?.height ?: 0
@@ -137,11 +145,16 @@ fun isSoftKeyboardVisible(view: View): Boolean {
 fun dismissImeAndFocus(
     view: View,
     keyboardController: SoftwareKeyboardController?,
-    focusManager: FocusManager
+    focusManager: FocusManager,
+    extendGraceWindow: Boolean = true
 ) {
-    // Keep the grace window active during the keyboard hide animation so bounced/queued Back
-    // events never fall through to dismissing the sheet, dialog, or underlying screen.
-    ImeVisibilityTracker.markVisible()
+    if (extendGraceWindow) {
+        // Keep the grace window active during the keyboard hide animation so bounced/queued Back
+        // events never fall through to dismissing the active sheet or dialog.
+        ImeVisibilityTracker.markVisible()
+    } else {
+        ImeVisibilityTracker.clear()
+    }
     keyboardController?.hide()
     val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     imm?.hideSoftInputFromWindow(view.windowToken, 0)
@@ -178,7 +191,10 @@ fun rememberIsImeVisible(): Boolean {
 
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             val visible = isSoftKeyboardVisible(view)
-            if (visible || viewImeOpen) {
+            if (visible) {
+                ImeVisibilityTracker.markVisible()
+            } else if (viewImeOpen) {
+                // Only record the exact visible -> hidden transition edge.
                 ImeVisibilityTracker.markVisible()
             }
             if (visible != viewImeOpen) {
@@ -232,6 +248,7 @@ fun rememberIsImeVisible(): Boolean {
 @Composable
 fun ImeAwareBackHandler(
     enabled: Boolean = true,
+    useGraceWindow: Boolean = false,
     onBack: () -> Unit
 ) {
     val view = LocalView.current
@@ -241,9 +258,22 @@ fun ImeAwareBackHandler(
 
     BackHandler(enabled = enabled) {
         val visibleNow = imeVisible || isSoftKeyboardVisible(view)
-        if (ImeVisibilityTracker.shouldConsumeBack(visibleNow)) {
-            dismissImeAndFocus(view, keyboardController, focusManager)
+        val shouldConsume = if (useGraceWindow) {
+            ImeVisibilityTracker.shouldConsumeBack(visibleNow)
         } else {
+            visibleNow
+        }
+        if (shouldConsume) {
+            // Only extend the grace window while the keyboard is actively closing; never re-arm it
+            // repeatedly when already hidden so a subsequent Back press always succeeds.
+            dismissImeAndFocus(
+                view = view,
+                keyboardController = keyboardController,
+                focusManager = focusManager,
+                extendGraceWindow = visibleNow && useGraceWindow
+            )
+        } else {
+            ImeVisibilityTracker.clear()
             onBack()
         }
     }
@@ -298,7 +328,7 @@ fun nonDismissingModalSheetProperties(): ModalBottomSheetProperties =
 
 @Composable
 fun ModalSheetImeBackHandler(onDismiss: () -> Unit) {
-    ImeAwareBackHandler(enabled = true, onBack = onDismiss)
+    ImeAwareBackHandler(enabled = true, useGraceWindow = true, onBack = onDismiss)
 }
 
 /**
@@ -321,7 +351,7 @@ fun DialogImeBackHandler(
     enabled: Boolean = true,
     onDismiss: () -> Unit
 ) {
-    ImeAwareBackHandler(enabled = enabled, onBack = onDismiss)
+    ImeAwareBackHandler(enabled = enabled, useGraceWindow = true, onBack = onDismiss)
 }
 
 @Composable

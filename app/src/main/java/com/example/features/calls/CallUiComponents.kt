@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -81,6 +82,7 @@ import com.example.core.model.AudioRouteOption
 import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -109,8 +111,8 @@ internal fun callRouteSubtitle(route: AudioRouteOption): String = when (route) {
 }
 
 internal fun connectionQualityColor(quality: CallConnectionQuality): Color = when (quality) {
-    CallConnectionQuality.EXCELLENT, CallConnectionQuality.GOOD -> Color(0xFF10B981)
-    CallConnectionQuality.FAIR -> Color(0xFFF59E0B)
+    CallConnectionQuality.EXCELLENT, CallConnectionQuality.GOOD -> Turquoise
+    CallConnectionQuality.FAIR -> PrimaryBlue
     CallConnectionQuality.POOR, CallConnectionQuality.RECONNECTING -> ErrorRed
     CallConnectionQuality.UNKNOWN -> Color.White.copy(alpha = 0.65f)
 }
@@ -281,6 +283,29 @@ fun CallControlDock(
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+    }
+}
+
+@Composable
+fun CallControlDockColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = Color(0xFF0A1424).copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 10.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             content = content
         )
     }

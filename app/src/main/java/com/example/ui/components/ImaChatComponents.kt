@@ -102,7 +102,7 @@ fun ImaChatLogo(
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                    listOf(Turquoise, PrimaryBlue, Color(0xFF0284C7))
                 )
             )
             .padding(2.5.dp),
@@ -119,7 +119,7 @@ fun ImaChatLogo(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                            listOf(Turquoise, PrimaryBlue, Color(0xFF0284C7))
                         )
                     )
                     .padding(size * 0.10f),
@@ -156,8 +156,8 @@ fun ImaChatHeaderLogo(
         listOf(
             Color(0xFF00E5FF),
             PrimaryBlue,
-            Color(0xFFA855F7),
-            Color(0xFFEC4899)
+            Color(0xFF0284C7),
+            Turquoise
         )
     }
 
@@ -210,17 +210,15 @@ fun ImaChatHeaderLogo(
             Color(0xFF38BDF8),
             Color(0xFF2DD4BF),
             Color(0xFFFFFFFF),
-            Color(0xFFA78BFA),
-            Color(0xFFF472B6),
+            Color(0xFF0EA5E9),
             Color(0xFF38BDF8)
         )
     } else {
         listOf(
             Color(0xFF0077FF),
             Color(0xFF00C2D1),
-            Color(0xFFE0F2FE),
-            Color(0xFF7C3AED),
-            Color(0xFFDB2777),
+            Color(0xFF0284C7),
+            Color(0xFF1D4ED8),
             Color(0xFF0077FF)
         )
     }
@@ -249,7 +247,7 @@ fun ImaChatHeaderLogo(
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                        listOf(Turquoise, PrimaryBlue, Color(0xFF0284C7))
                     )
                 )
                 .padding(3.dp),
@@ -271,7 +269,7 @@ fun ImaChatHeaderLogo(
                         brush = shimmeringTitleBrush,
                         letterSpacing = (-0.4).sp,
                         shadow = androidx.compose.ui.graphics.Shadow(
-                            color = (if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF6366F1))
+                            color = (if (isDarkTheme) Color(0xFF38BDF8) else PrimaryBlue)
                                 .copy(alpha = if (isDarkTheme) 0.42f else 0.18f),
                             offset = androidx.compose.ui.geometry.Offset(0f, 2f),
                             blurRadius = 10f
@@ -304,7 +302,7 @@ fun ImaChatHeaderLogo(
                 color = if (celebrationBadge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
                     Color(0xFFFBBF24).copy(alpha = 0.72f + 0.28f * sparklePulse)
                 } else {
-                    (if (isDarkTheme) Color(0xFF67E8F9) else Color(0xFF8B5CF6))
+                    (if (isDarkTheme) Color(0xFF67E8F9) else PrimaryBlue)
                         .copy(alpha = 0.70f + 0.30f * sparklePulse)
                 }
             )
@@ -446,7 +444,7 @@ fun ChannelAvatar(
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                        listOf(Turquoise, PrimaryBlue, Color(0xFF0284C7))
                     )
                 )
                 .border(
@@ -717,7 +715,7 @@ fun UserAvatar(
             .border(
                 width = 3.dp,
                 brush = Brush.linearGradient(
-                    listOf(Color(0xFF00E5FF), Color(0xFF10B981), PurpleAccent, Color(0xFFF43F5E))
+                    listOf(Color(0xFF00E5FF), PrimaryBlue, Turquoise)
                 ),
                 shape = CircleShape
             )
@@ -805,9 +803,8 @@ fun EmptyStateView(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            PrimaryBlue.copy(alpha = 0.16f),
-                            Turquoise.copy(alpha = 0.18f),
-                            PurpleAccent.copy(alpha = 0.16f)
+                            PrimaryBlue.copy(alpha = 0.14f),
+                            Turquoise.copy(alpha = 0.16f)
                         )
                     )
                 ),
@@ -815,7 +812,7 @@ fun EmptyStateView(
         ) {
             GradientIconBadge(
                 icon = icon,
-                gradientColors = listOf(PrimaryBlue, Turquoise, PurpleAccent),
+                gradientColors = listOf(PrimaryBlue, Turquoise),
                 size = 64.dp,
                 iconSize = 32.dp,
                 cornerRadius = 20.dp

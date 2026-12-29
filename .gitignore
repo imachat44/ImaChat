@@ -21,3 +21,8 @@ my-upload-key.jks
 *.jks
 dist/
 pages/updates/*.apk
+web/node_modules/
+web/dist/
+web/.env
+functions/node_modules/
+

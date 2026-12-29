@@ -110,6 +110,8 @@ fun AccountSwitcherSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp)
         ) {

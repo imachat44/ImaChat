@@ -89,6 +89,7 @@ import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
+import com.example.ui.theme.Turquoise
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -774,14 +775,14 @@ private fun ReportModerationCard(
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isResolved) OnlineGreen.copy(alpha = 0.14f)
-                        else Color(0xFFF59E0B).copy(alpha = 0.16f)
+                        color = if (isResolved) Turquoise.copy(alpha = 0.14f)
+                        else PrimaryBlue.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = if (isResolved) "İncelendi" else "Beklemede",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isResolved) OnlineGreen else Color(0xFFD97706),
+                            color = if (isResolved) Turquoise else PrimaryBlue,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -816,7 +817,7 @@ private fun ReportModerationCard(
                     Text(
                         text = "Karar Notu: ${report.resolutionNote}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = OnlineGreen,
+                        color = Turquoise,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -874,7 +875,7 @@ private fun ReportModerationCard(
                     Button(
                         onClick = onAcceptAppeal,
                         enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = OnlineGreen),
+                        colors = ButtonDefaults.buttonColors(containerColor = Turquoise),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("accept_appeal_${report.id}")
@@ -889,7 +890,7 @@ private fun ReportModerationCard(
                     Button(
                         onClick = { onSuspendClick(moderatableUid, targetDisplayName, targetUsername) },
                         enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -1014,7 +1015,7 @@ private fun ModeratedUserCard(
                     Button(
                         onClick = onSuspendClick,
                         enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Süreyi Değiştir")
@@ -1092,7 +1093,7 @@ private fun DirectoryUserModerationCard(
                     Button(
                         onClick = onSuspendClick,
                         enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -1145,7 +1146,7 @@ private fun ModerationStatusPill(moderation: UserModerationRecord) {
         isUnlimited -> "Erişim Engeli: Sınırsız"
         else -> "Erişim Engeli: ${moderation.durationLabel} (Bitiş: ${formatUntilDateTime(untilMs)})"
     }
-    val tint = if (isDeleted) ErrorRed else Color(0xFFD97706)
+    val tint = if (isDeleted) ErrorRed else PrimaryBlue
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = tint.copy(alpha = 0.14f)
@@ -1200,8 +1201,8 @@ private fun SuspendUserByAdminDialog(
                             onClick = { selectedDays = option.days },
                             label = { Text(option.label) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFD97706).copy(alpha = 0.18f),
-                                selectedLabelColor = Color(0xFFD97706)
+                                selectedContainerColor = PrimaryBlue.copy(alpha = 0.18f),
+                                selectedLabelColor = PrimaryBlue
                             ),
                             modifier = Modifier.testTag("suspend_duration_${option.days}")
                         )
@@ -1220,7 +1221,7 @@ private fun SuspendUserByAdminDialog(
             Button(
                 onClick = { onConfirmSuspend(selectedOption.days, selectedOption.label, reason) },
                 enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 modifier = Modifier.testTag("confirm_suspend_button")
             ) {
                 Text("${selectedOption.label} Engelle")
@@ -1336,7 +1337,7 @@ fun AccountModerationLockScreen(
                         .background(
                             Brush.linearGradient(
                                 if (isDeleted) listOf(ErrorRed, Color(0xFF991B1B))
-                                else listOf(Color(0xFFF59E0B), ErrorRed, PurpleAccent)
+                                else listOf(PrimaryBlue, ErrorRed, PurpleAccent)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -1382,13 +1383,13 @@ fun AccountModerationLockScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFD97706).copy(alpha = 0.15f)
+                        color = PrimaryBlue.copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = "Engel Süresi: ${record.durationLabel}",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFD97706),
+                            color = PrimaryBlue,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -1474,8 +1475,8 @@ fun AccountModerationLockScreen(
                         if (latestAppeal != null) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (hasOpenAppeal) Color(0xFFF59E0B).copy(alpha = 0.14f)
-                                else OnlineGreen.copy(alpha = 0.12f),
+                                color = if (hasOpenAppeal) PrimaryBlue.copy(alpha = 0.14f)
+                                else Turquoise.copy(alpha = 0.12f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1490,7 +1491,7 @@ fun AccountModerationLockScreen(
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (hasOpenAppeal) Color(0xFFD97706) else OnlineGreen
+                                        color = if (hasOpenAppeal) PrimaryBlue else Turquoise
                                     )
                                     Text(
                                         text = latestAppeal.details,
@@ -1535,7 +1536,7 @@ fun AccountModerationLockScreen(
                                 Text(
                                     text = msg,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (feedbackError) ErrorRed else OnlineGreen,
+                                    color = if (feedbackError) ErrorRed else Turquoise,
                                     fontWeight = FontWeight.Medium
                                 )
                             }

@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -10,7 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,14 +36,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -815,7 +822,14 @@ fun PhotoAlbumFullscreenViewerDialog(
         ) {
             val isWideScreen = maxWidth >= 600.dp
 
+            val thumbListState = rememberLazyListState()
             var currentPageZoomed by remember(currentPhoto.id) { mutableStateOf(false) }
+
+            LaunchedEffect(currentIndex, photos.size) {
+                if (photos.size > 1) {
+                    thumbListState.animateScrollToItem(currentIndex.coerceIn(0, photos.lastIndex))
+                }
+            }
 
             HorizontalPager(
                 state = pagerState,
@@ -827,8 +841,19 @@ fun PhotoAlbumFullscreenViewerDialog(
                 val item = photos[page]
                 var zoomScale by remember(item.id) { mutableFloatStateOf(1f) }
                 var panOffset by remember(item.id) { mutableStateOf(Offset.Zero) }
+                val zoomAnim = remember(item.id) { Animatable(1f) }
 
-                LaunchedEffect(pagerState.currentPage, zoomScale) {
+                LaunchedEffect(pagerState.currentPage) {
+                    if (page != pagerState.currentPage && (zoomScale != 1f || panOffset != Offset.Zero)) {
+                        zoomScale = 1f
+                        panOffset = Offset.Zero
+                    }
+                    if (page == pagerState.currentPage) {
+                        currentPageZoomed = zoomScale > 1.04f
+                    }
+                }
+
+                LaunchedEffect(zoomScale) {
                     if (page == pagerState.currentPage) {
                         currentPageZoomed = zoomScale > 1.04f
                     }
@@ -838,19 +863,52 @@ fun PhotoAlbumFullscreenViewerDialog(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(item.id) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                                if (nextScale > 1.02f) {
-                                    val maxOffset = (nextScale - 1f) * 600f
-                                    zoomScale = nextScale
-                                    panOffset = Offset(
-                                        x = (panOffset.x + pan.x).coerceIn(-maxOffset, maxOffset),
-                                        y = (panOffset.y + pan.y).coerceIn(-maxOffset, maxOffset)
-                                    )
-                                } else {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    val target = if (zoomScale > 1.25f) 1f else 2.5f
+                                    scope.launch {
+                                        zoomAnim.snapTo(zoomScale)
+                                        zoomAnim.animateTo(target, tween(200)) {
+                                            zoomScale = value
+                                            if (value <= 1.04f) {
+                                                panOffset = Offset.Zero
+                                            }
+                                        }
+                                    }
                                 }
+                            )
+                        }
+                        .pointerInput(item.id) {
+                            // Only consume drag/pinch when pinching (2+ pointers) or already zoomed,
+                            // so single-finger horizontal swipes pass directly to HorizontalPager.
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val activePointers = event.changes.count { it.pressed }
+                                    val isPinching = activePointers >= 2
+                                    val isZoomed = zoomScale > 1.04f
+                                    if (isPinching || isZoomed) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                        if (nextScale > 1.02f) {
+                                            val maxOffsetX = (size.width * (nextScale - 1f)) / 2f
+                                            val maxOffsetY = (size.height * (nextScale - 1f)) / 2f
+                                            zoomScale = nextScale
+                                            panOffset = Offset(
+                                                x = (panOffset.x + panChange.x).coerceIn(-maxOffsetX, maxOffsetX),
+                                                y = (panOffset.y + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
+                                            )
+                                        } else {
+                                            zoomScale = 1f
+                                            panOffset = Offset.Zero
+                                        }
+                                        if (isPinching || panChange != Offset.Zero) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -958,7 +1016,7 @@ fun PhotoAlbumFullscreenViewerDialog(
                             )
                         )
                     )
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -992,13 +1050,15 @@ fun PhotoAlbumFullscreenViewerDialog(
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (onForwardPhoto != null) {
                         Surface(
                             onClick = { onForwardPhoto(currentPhoto) },
@@ -1011,7 +1071,7 @@ fun PhotoAlbumFullscreenViewerDialog(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                     contentDescription = "İlet",
                                     tint = Color.White
                                 )
@@ -1102,13 +1162,16 @@ fun PhotoAlbumFullscreenViewerDialog(
 
                 if (photos.size > 1) {
                     LazyRow(
+                        state = thumbListState,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         itemsIndexed(photos, key = { _, p -> p.id }) { idx, p ->
                             val selected = idx == currentIndex
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(if (selected) 48.dp else 40.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(
@@ -1119,6 +1182,7 @@ fun PhotoAlbumFullscreenViewerDialog(
                                     .clickable {
                                         scope.launch { pagerState.animateScrollToPage(idx) }
                                     }
+                                    .testTag("photo_album_thumb_$idx")
                             ) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(LocalContext.current)

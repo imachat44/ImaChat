@@ -3,6 +3,7 @@ package com.example.features.channels
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.Channel
+import com.example.core.model.ChannelInvite
 import com.example.core.model.ChannelMessage
 import com.example.core.model.ChannelSenderMode
 import com.example.core.model.ChannelSubscription
@@ -12,6 +13,7 @@ import com.example.core.model.PublicProfile
 import com.example.core.model.isModerationRestricted
 import com.example.core.model.isOfficialImaChatChannel
 import com.example.core.model.safeEnum
+import com.example.core.util.InviteLinkUtils
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -785,6 +787,168 @@ class ChannelRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createOrGetChannelInvite(channel: Channel): Result<ChannelInvite> {
+        val cleanChannelId = channel.id.trim()
+        if (cleanChannelId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz kanal kimliği."))
+        }
+        val path = "channel_invites"
+        return try {
+            val uid = requireUid()
+            if (channel.isModerationRestricted()) {
+                return Result.failure(IllegalStateException("Bu kanal @imachat tarafından kısıtlandığı için bağlantı oluşturulamaz."))
+            }
+            val existingCode = channel.inviteCode.trim()
+            if (existingCode.length in 8..32) {
+                val existingSnap = db.collection("channel_invites").document(existingCode).get().await()
+                val existingInvite = existingSnap.toObject(ChannelInvite::class.java)?.copy(id = existingSnap.id)
+                if (existingInvite != null && existingInvite.active && existingInvite.channelId == cleanChannelId) {
+                    return Result.success(
+                        existingInvite.copy(
+                            channelName = channel.name.ifBlank { existingInvite.channelName },
+                            channelDescription = channel.description,
+                            channelPhotoUrl = channel.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+                            subscribersCount = channel.subscribersCount.coerceAtLeast(0L)
+                        )
+                    )
+                }
+            }
+            if (uid !in channel.adminUids && channel.ownerUid != uid) {
+                return Result.failure(IllegalStateException("Kanal bağlantısını yalnızca yöneticiler oluşturabilir."))
+            }
+            createNewChannelInviteInternal(channel, uid, oldCode = existingCode.takeIf { it.length in 8..32 })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetChannelInvite(channel: Channel): Result<ChannelInvite> {
+        val cleanChannelId = channel.id.trim()
+        if (cleanChannelId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz kanal kimliği."))
+        }
+        val path = "channel_invites"
+        return try {
+            val uid = requireUid()
+            if (channel.isModerationRestricted()) {
+                return Result.failure(IllegalStateException("Bu kanal @imachat tarafından kısıtlandığı için bağlantı yenilenemez."))
+            }
+            if (uid !in channel.adminUids && channel.ownerUid != uid) {
+                return Result.failure(IllegalStateException("Kanal bağlantısını yalnızca yöneticiler yenileyebilir."))
+            }
+            val oldCode = channel.inviteCode.trim().takeIf { it.length in 8..32 }
+            createNewChannelInviteInternal(channel, uid, oldCode = oldCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun createNewChannelInviteInternal(
+        channel: Channel,
+        uid: String,
+        oldCode: String?
+    ): Result<ChannelInvite> {
+        val newCode = InviteLinkUtils.generateCode(12)
+        val safeName = channel.name.trim().ifBlank { "İmaChat Kanalı" }.take(80)
+        val safeDesc = channel.description.trim().take(400)
+        val safePhoto = channel.photoUrl.takeIf { it.length <= 350000 }.orEmpty()
+        val safeSubs = channel.subscribersCount.coerceAtLeast(0L)
+
+        val inviteRef = db.collection("channel_invites").document(newCode)
+        val channelRef = db.collection("channels").document(channel.id)
+        val payload = hashMapOf<String, Any>(
+            "inviteCode" to newCode,
+            "channelId" to channel.id,
+            "channelName" to safeName,
+            "channelDescription" to safeDesc,
+            "channelPhotoUrl" to safePhoto,
+            "subscribersCount" to safeSubs,
+            "createdBy" to uid,
+            "active" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val batch = db.batch()
+        if (oldCode != null && oldCode != newCode) {
+            batch.update(
+                db.collection("channel_invites").document(oldCode),
+                mapOf(
+                    "active" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.set(inviteRef, payload)
+        batch.update(
+            channelRef,
+            mapOf(
+                "inviteCode" to newCode,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+        return Result.success(
+            ChannelInvite(
+                id = newCode,
+                inviteCode = newCode,
+                channelId = channel.id,
+                channelName = safeName,
+                channelDescription = safeDesc,
+                channelPhotoUrl = safePhoto,
+                subscribersCount = safeSubs,
+                createdBy = uid,
+                active = true
+            )
+        )
+    }
+
+    suspend fun lookupChannelInvite(rawInput: String): Result<ChannelInvite> {
+        val code = InviteLinkUtils.extractRawCodeOrFromUrl(rawInput, "channel")
+            ?: return Result.failure(IllegalArgumentException("Geçersiz kanal bağlantısı veya kodu."))
+        val path = "channel_invites/$code"
+        return try {
+            requireUid()
+            val snap = db.collection("channel_invites").document(code).get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Kanal bağlantısı bulunamadı."))
+            }
+            val invite = snap.toObject(ChannelInvite::class.java)?.copy(id = snap.id)
+                ?: return Result.failure(IllegalStateException("Kanal bağlantısı okunamadı."))
+            if (!invite.active) {
+                return Result.failure(IllegalStateException("Bu kanal bağlantısı iptal edilmiş veya yenilenmiş."))
+            }
+            val liveChannel = runCatching {
+                val chSnap = db.collection("channels").document(invite.channelId).get().await()
+                if (chSnap.exists()) chSnap.toObject(Channel::class.java)?.copy(id = chSnap.id) else null
+            }.getOrNull()
+            if (liveChannel != null && liveChannel.isModerationRestricted()) {
+                return Result.failure(IllegalStateException("Bu kanal @imachat tarafından erişime kapatılmıştır."))
+            }
+            val enriched = if (liveChannel != null) {
+                invite.copy(
+                    channelName = liveChannel.name.ifBlank { invite.channelName },
+                    channelDescription = liveChannel.description,
+                    channelPhotoUrl = liveChannel.photoUrl.takeIf { it.length <= 350000 } ?: invite.channelPhotoUrl,
+                    subscribersCount = liveChannel.subscribersCount.coerceAtLeast(0L)
+                )
+            } else {
+                invite
+            }
+            Result.success(enriched)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }

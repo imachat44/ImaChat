@@ -630,289 +630,302 @@ fun VerticalStatusComposerScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // 1. Clean Top Header Bar with Undo, Preview & Live Settings Summary
                 AnimatedVisibility(visible = !isPreviewMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = onBack,
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val isNarrowHeader = maxWidth < 360.dp
+                        Row(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("status_composer_back")
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isNarrowHeader) 4.dp else 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowHeader) 0.dp else 2.dp)
                         ) {
-                            Box(
+                            IconButton(
+                                onClick = onBack,
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
-                                contentAlignment = Alignment.Center
+                                    .size(48.dp)
+                                    .testTag("status_composer_back")
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = strings.back,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        // Clickable Studio Summary Pill (opens Settings)
-                        Surface(
-                            onClick = { showStudioSettingsSheet = true },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 2.dp)
-                                .testTag("status_bg_settings_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Yeni Durum",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = strings.back,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        val privacyIcon = when (privacy) {
-                                            StatusPrivacy.PUBLIC -> Icons.Rounded.Public
-                                            StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
-                                            StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
-                                        }
-                                        Icon(
-                                            imageVector = privacyIcon,
-                                            contentDescription = null,
-                                            tint = Turquoise,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        val privacySummary = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
-                                            "${privacy.label} (${selectedAudienceUids.size})"
-                                        } else {
-                                            privacy.label
-                                        }
+                                }
+                            }
+
+                            // Clickable Studio Summary Pill (opens Settings)
+                            Surface(
+                                onClick = { showStudioSettingsSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 2.dp)
+                                    .testTag("status_bg_settings_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = if (isNarrowHeader) 8.dp else 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "$privacySummary • ${durationSec.toInt()} sn",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.75f),
+                                            text = "Yeni Durum",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            val privacyIcon = when (privacy) {
+                                                StatusPrivacy.PUBLIC -> Icons.Rounded.Public
+                                                StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
+                                                StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
+                                            }
+                                            Icon(
+                                                imageVector = privacyIcon,
+                                                contentDescription = null,
+                                                tint = Turquoise,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            val privacySummary = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
+                                                "${privacy.label} (${selectedAudienceUids.size})"
+                                            } else {
+                                                privacy.label
+                                            }
+                                            Text(
+                                                text = "$privacySummary • ${durationSec.toInt()} sn",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.75f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (!isNarrowHeader) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Durum Ayarları",
+                                            tint = Turquoise,
+                                            modifier = Modifier.size(17.dp)
+                                        )
                                     }
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Durum Ayarları",
-                                    tint = Turquoise,
-                                    modifier = Modifier.size(17.dp)
-                                )
                             }
-                        }
 
-                        IconButton(
-                            onClick = performUndo,
-                            enabled = undoStack.isNotEmpty(),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("status_composer_undo_button")
-                        ) {
-                            Box(
+                            IconButton(
+                                onClick = performUndo,
+                                enabled = undoStack.isNotEmpty(),
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = if (undoStack.isNotEmpty()) 0.10f else 0.04f)),
-                                contentAlignment = Alignment.Center
+                                    .size(48.dp)
+                                    .testTag("status_composer_undo_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                                    contentDescription = "Geri al",
-                                    tint = Color.White.copy(alpha = if (undoStack.isNotEmpty()) 1f else 0.35f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                selectedOverlayId = null
-                                isPollSelected = false
-                                isQuestionBoxSelected = false
-                                isQuestionReplySelected = false
-                                isMusicSelected = false
-                                isPreviewMode = true
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("status_composer_preview_toggle")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.10f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = "Önizle",
-                                    tint = Turquoise,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        val publishGradient = if (canPublish && !isPublishing) {
-                            Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
-                        } else {
-                            Brush.horizontalGradient(
-                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                if (!canPublish || isPublishing) return@Surface
-                                if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
-                                    showStudioSettingsSheet = true
-                                    Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
-                                    return@Surface
-                                }
-                                isComposerMusicPlaying = false
-                                val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
-                                val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
-                                val fallbackSummary = primaryText?.text
-                                    ?: overlays.joinToString(" ") { it.text }.trim().take(200)
-                                        .ifBlank {
-                                            when {
-                                                hasQuestionReply -> "💬 $questionReplyText".take(200)
-                                                hasQuestionBox -> "❓ $questionBoxPrompt"
-                                                hasPoll -> "📊 $pollQuestion"
-                                                selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
-                                                else -> ""
-                                            }
-                                        }
-                                val snapshotOverlays = overlays.toList()
-                                val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
-                                val questionDraft = StatusQuestionDraft(
-                                    boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
-                                    boxOffsetX = questionBoxOffsetX,
-                                    boxOffsetY = questionBoxOffsetY,
-                                    boxScale = questionBoxScale,
-                                    replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
-                                    replyText = if (hasQuestionReply) questionReplyText.trim() else "",
-                                    replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
-                                    replyOffsetX = questionReplyOffsetX,
-                                    replyOffsetY = questionReplyOffsetY,
-                                    replyScale = questionReplyScale
-                                )
-
-                                if (selectedType == StatusType.TEXT) {
-                                    onPublishText(
-                                        fallbackSummary,
-                                        primaryText?.fontSizeSp?.toInt() ?: 24,
-                                        primaryText?.textColorHex ?: "#FFFFFF",
-                                        bgColorHex,
-                                        safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
-                                        TextPositionOption.CENTER,
-                                        privacy,
-                                        selectedAudienceUids,
-                                        primaryText?.scale?.toFloat() ?: 1f,
-                                        primaryText?.x?.toFloat() ?: 0f,
-                                        primaryText?.y?.toFloat() ?: 0f,
-                                        clampedDuration,
-                                        selectedMusic,
-                                        snapshotOverlays,
-                                        if (hasPoll) pollQuestion else "",
-                                        if (hasPoll) cleanPollOpts else emptyList(),
-                                        pollOffsetX,
-                                        pollOffsetY,
-                                        pollScale,
-                                        allowShare,
-                                        questionDraft
-                                    )
-                                } else if (!selectedMediaUrl.isNullOrBlank()) {
-                                    onPublishMedia(
-                                        selectedType,
-                                        fallbackSummary,
-                                        selectedMediaUrl!!,
-                                        privacy,
-                                        selectedAudienceUids,
-                                        primaryText?.textColorHex ?: "#FFFFFF",
-                                        bgColorHex,
-                                        primaryText?.fontSizeSp?.toInt() ?: 24,
-                                        mediaScale,
-                                        mediaOffsetX,
-                                        mediaOffsetY,
-                                        primaryText?.scale?.toFloat() ?: 1f,
-                                        primaryText?.x?.toFloat() ?: 0f,
-                                        primaryText?.y?.toFloat() ?: 0f,
-                                        clampedDuration,
-                                        selectedMusic,
-                                        snapshotOverlays,
-                                        if (hasPoll) pollQuestion else "",
-                                        if (hasPoll) cleanPollOpts else emptyList(),
-                                        pollOffsetX,
-                                        pollOffsetY,
-                                        pollScale,
-                                        allowShare,
-                                        questionDraft
-                                    )
-                                }
-                            },
-                            enabled = canPublish && !isPublishing,
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.Transparent,
-                            shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("status_publish_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(publishGradient)
-                                    .padding(horizontal = 13.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isPublishing) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.dp,
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (undoStack.isNotEmpty()) 0.10f else 0.04f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                        contentDescription = "Geri al",
+                                        tint = Color.White.copy(alpha = if (undoStack.isNotEmpty()) 1f else 0.35f),
                                         modifier = Modifier.size(18.dp)
                                     )
-                                } else {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Text(
-                                            text = strings.publish,
-                                            color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    selectedOverlayId = null
+                                    isPollSelected = false
+                                    isQuestionBoxSelected = false
+                                    isQuestionReplySelected = false
+                                    isMusicSelected = false
+                                    isPreviewMode = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("status_composer_preview_toggle")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = "Önizle",
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            val publishGradient = if (canPublish && !isPublishing) {
+                                Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    if (!canPublish || isPublishing) return@Surface
+                                    if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
+                                        showStudioSettingsSheet = true
+                                        Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
+                                        return@Surface
+                                    }
+                                    isComposerMusicPlaying = false
+                                    val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
+                                    val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
+                                    val fallbackSummary = primaryText?.text
+                                        ?: overlays.joinToString(" ") { it.text }.trim().take(200)
+                                            .ifBlank {
+                                                when {
+                                                    hasQuestionReply -> "💬 $questionReplyText".take(200)
+                                                    hasQuestionBox -> "❓ $questionBoxPrompt"
+                                                    hasPoll -> "📊 $pollQuestion"
+                                                    selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
+                                                    else -> ""
+                                                }
+                                            }
+                                    val snapshotOverlays = overlays.toList()
+                                    val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+                                    val questionDraft = StatusQuestionDraft(
+                                        boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
+                                        boxOffsetX = questionBoxOffsetX,
+                                        boxOffsetY = questionBoxOffsetY,
+                                        boxScale = questionBoxScale,
+                                        replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
+                                        replyText = if (hasQuestionReply) questionReplyText.trim() else "",
+                                        replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
+                                        replyOffsetX = questionReplyOffsetX,
+                                        replyOffsetY = questionReplyOffsetY,
+                                        replyScale = questionReplyScale
+                                    )
+
+                                    if (selectedType == StatusType.TEXT) {
+                                        onPublishText(
+                                            fallbackSummary,
+                                            primaryText?.fontSizeSp?.toInt() ?: 24,
+                                            primaryText?.textColorHex ?: "#FFFFFF",
+                                            bgColorHex,
+                                            safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
+                                            TextPositionOption.CENTER,
+                                            privacy,
+                                            selectedAudienceUids,
+                                            primaryText?.scale?.toFloat() ?: 1f,
+                                            primaryText?.x?.toFloat() ?: 0f,
+                                            primaryText?.y?.toFloat() ?: 0f,
+                                            clampedDuration,
+                                            selectedMusic,
+                                            snapshotOverlays,
+                                            if (hasPoll) pollQuestion else "",
+                                            if (hasPoll) cleanPollOpts else emptyList(),
+                                            pollOffsetX,
+                                            pollOffsetY,
+                                            pollScale,
+                                            allowShare,
+                                            questionDraft
                                         )
+                                    } else if (!selectedMediaUrl.isNullOrBlank()) {
+                                        onPublishMedia(
+                                            selectedType,
+                                            fallbackSummary,
+                                            selectedMediaUrl!!,
+                                            privacy,
+                                            selectedAudienceUids,
+                                            primaryText?.textColorHex ?: "#FFFFFF",
+                                            bgColorHex,
+                                            primaryText?.fontSizeSp?.toInt() ?: 24,
+                                            mediaScale,
+                                            mediaOffsetX,
+                                            mediaOffsetY,
+                                            primaryText?.scale?.toFloat() ?: 1f,
+                                            primaryText?.x?.toFloat() ?: 0f,
+                                            primaryText?.y?.toFloat() ?: 0f,
+                                            clampedDuration,
+                                            selectedMusic,
+                                            snapshotOverlays,
+                                            if (hasPoll) pollQuestion else "",
+                                            if (hasPoll) cleanPollOpts else emptyList(),
+                                            pollOffsetX,
+                                            pollOffsetY,
+                                            pollScale,
+                                            allowShare,
+                                            questionDraft
+                                        )
+                                    }
+                                },
+                                enabled = canPublish && !isPublishing,
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Transparent,
+                                shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .then(if (isNarrowHeader) Modifier.widthIn(min = 48.dp) else Modifier)
+                                    .testTag("status_publish_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(vertical = 4.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(publishGradient)
+                                        .padding(horizontal = if (isNarrowHeader) 12.dp else 13.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isPublishing) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else if (isNarrowHeader) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = null,
+                                            contentDescription = strings.publish,
                                             tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.publish,
+                                                color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = null,
+                                                tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1201,14 +1214,14 @@ fun VerticalStatusComposerScreen(
                                     CanvasQuickStartPill(
                                         label = "Şablon",
                                         icon = Icons.Rounded.AutoAwesome,
-                                        iconTint = Color(0xFFFBBF24),
+                                        iconTint = PrimaryBlue,
                                         onClick = { showTemplateSheet = true },
                                         modifier = Modifier.weight(1f).testTag("status_empty_canvas_templates_button")
                                     )
                                     CanvasQuickStartPill(
                                         label = "Müzik",
                                         icon = Icons.Rounded.MusicNote,
-                                        iconTint = Color(0xFFA855F7),
+                                        iconTint = PrimaryBlue,
                                         onClick = {
                                             isComposerMusicPlaying = false
                                             showMusicPickerSheet = true
@@ -1230,7 +1243,7 @@ fun VerticalStatusComposerScreen(
                                     CanvasQuickStartPill(
                                         label = "Soru Sor",
                                         icon = Icons.Rounded.Quiz,
-                                        iconTint = Color(0xFF34D399),
+                                        iconTint = Turquoise,
                                         onClick = { showQuestionBoxEditorSheet = true },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -2461,7 +2474,7 @@ fun VerticalStatusComposerScreen(
                                 StudioToolTile(
                                     label = "Çıkartma",
                                     icon = Icons.Rounded.Style,
-                                    accentColor = Color(0xFF34D399),
+                                    accentColor = Turquoise,
                                     isActive = showStickerSheet,
                                     onClick = { showStickerSheet = true },
                                     modifier = Modifier
@@ -2471,7 +2484,7 @@ fun VerticalStatusComposerScreen(
                                 StudioToolTile(
                                     label = "Emoji",
                                     icon = Icons.Rounded.EmojiEmotions,
-                                    accentColor = Color(0xFFFBBF24),
+                                    accentColor = Color(0xFF94A3B8),
                                     badgeText = if (emojiCount > 0) emojiCount.toString() else null,
                                     isActive = emojiCount > 0,
                                     onClick = { showEmojiPickerSheet = true },
@@ -2482,7 +2495,7 @@ fun VerticalStatusComposerScreen(
                                 StudioToolTile(
                                     label = "GIF",
                                     icon = Icons.Rounded.GifBox,
-                                    accentColor = Color(0xFFF472B6),
+                                    accentColor = Color(0xFF0EA5E9),
                                     badgeText = if (gifOverlayCount > 0) gifOverlayCount.toString() else null,
                                     isActive = gifOverlayCount > 0 || isGifBackground,
                                     onClick = { gifPickerMode = StatusGifPickerMode.STICKER },
@@ -2503,7 +2516,7 @@ fun VerticalStatusComposerScreen(
                                 StudioToolTile(
                                     label = "Soru Sor",
                                     icon = Icons.Rounded.Quiz,
-                                    accentColor = Color(0xFFA855F7),
+                                    accentColor = Turquoise,
                                     isActive = hasQuestionBox,
                                     onClick = { showQuestionBoxEditorSheet = true },
                                     modifier = Modifier
@@ -2513,7 +2526,7 @@ fun VerticalStatusComposerScreen(
                                 StudioToolTile(
                                     label = "Müzik",
                                     icon = Icons.Rounded.MusicNote,
-                                    accentColor = PurpleAccent,
+                                    accentColor = PrimaryBlue,
                                     isActive = selectedMusic != null,
                                     onClick = {
                                         isComposerMusicPlaying = false

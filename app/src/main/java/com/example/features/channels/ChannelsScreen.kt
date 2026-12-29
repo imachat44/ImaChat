@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -38,9 +40,8 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -55,11 +56,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -78,12 +78,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.Channel
 import com.example.core.model.ChannelSenderMode
@@ -185,18 +189,25 @@ fun ChannelsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GradientIconBadge(
                             icon = Icons.Rounded.Campaign,
-                            gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                            gradientColors = listOf(PrimaryBlue, Turquoise),
                             size = 34.dp,
                             iconSize = 20.dp,
                             cornerRadius = 10.dp,
                             contentDescription = strings.channelsTitle
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = strings.channelsTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        LiveEditableSpot(
+                            key = "channelsTitle",
+                            colorRole = LiveColorRole.PRIMARY,
+                            shape = RoundedCornerShape(8.dp),
+                            showBadge = false
+                        ) {
+                            Text(
+                                text = strings.channelsTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -244,65 +255,28 @@ fun ChannelsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            PrimaryTabRow(
-                selectedTabIndex = selectedSectionTab,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = PrimaryBlue,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("channels_section_tabs")
-            ) {
-                Tab(
-                    selected = selectedSectionTab == 0,
-                    onClick = { setSelectedSectionTab(0) },
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Campaign,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Kanallar",
-                                fontWeight = if (selectedSectionTab == 0) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("channels_tab_channels")
-                )
-                Tab(
-                    selected = selectedSectionTab == 1,
-                    onClick = { setSelectedSectionTab(1) },
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DynamicFeed,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Gönderiler",
-                                fontWeight = if (selectedSectionTab == 1) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("channels_tab_posts")
-                )
-            }
+            ChannelSectionPillTabs(
+                selectedTab = selectedSectionTab,
+                onSelectTab = setSelectedSectionTab
+            )
 
+            val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = {
-                    Text(if (selectedSectionTab == 1) "Gönderi veya kullanıcı ara..." else strings.search)
+                    Text(
+                        text = if (selectedSectionTab == 1) "Gönderi veya kullanıcı ara..." else "Kanal ara...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
                 },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = PrimaryBlue.copy(alpha = 0.85f)
+                    )
+                },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
                         IconButton(onClick = { searchQuery = "" }) {
@@ -311,10 +285,16 @@ fun ChannelsScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = if (isDarkBg) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = if (isDarkBg) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = PrimaryBlue.copy(alpha = 0.65f),
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
             if (selectedSectionTab == 1 && profileViewModel != null) {
@@ -360,51 +340,87 @@ fun ChannelsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            Text(
-                                text = strings.myChannels,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PrimaryBlue,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(PrimaryBlue.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Campaign,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = strings.myChannels,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                ChannelCountBadge(
+                                    count = filteredMyChannels.size,
+                                    accentColor = PrimaryBlue
+                                )
+                            }
                         }
 
                         if (filteredMyChannels.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = if (isDarkBg) {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
                                     border = BorderStroke(
                                         1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant
+                                        Brush.linearGradient(
+                                            listOf(
+                                                PrimaryBlue.copy(alpha = 0.25f),
+                                                Turquoise.copy(alpha = 0.22f)
+                                            )
+                                        )
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(20.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 24.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Campaign,
-                                            contentDescription = null,
-                                            tint = PrimaryBlue,
-                                            modifier = Modifier.size(34.dp)
+                                        GradientIconBadge(
+                                            icon = Icons.Rounded.Campaign,
+                                            gradientColors = listOf(PrimaryBlue, Turquoise),
+                                            size = 52.dp,
+                                            iconSize = 26.dp,
+                                            cornerRadius = 16.dp
                                         )
-                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         Text(
                                             text = strings.noChannelsJoined,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(14.dp))
                                         Button(
                                             onClick = { showCreateSheet = true },
                                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                                            shape = RoundedCornerShape(12.dp)
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
                                         ) {
                                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text(strings.createChannel)
+                                            Text(strings.createChannel, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -425,25 +441,37 @@ fun ChannelsScreen(
                         }
 
                         item {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(vertical = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Explore,
-                                    contentDescription = null,
-                                    tint = Turquoise,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(Turquoise.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Explore,
+                                        contentDescription = null,
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 Text(
                                     text = strings.suggestedChannels,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Turquoise
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                ChannelCountBadge(
+                                    count = filteredSuggested.size,
+                                    accentColor = Turquoise
                                 )
                             }
                         }
@@ -451,8 +479,13 @@ fun ChannelsScreen(
                         if (filteredSuggested.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (isDarkBg) {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
@@ -580,131 +613,237 @@ private fun FollowedChannelCard(
     onClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isOfficial = channel.isOfficialImaChatChannel()
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(22.dp),
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                if (isOfficial || isAdmin) {
+                    listOf(
+                        PrimaryBlue.copy(alpha = if (isOfficial) 0.42f else 0.28f),
+                        Turquoise.copy(alpha = if (isOfficial) 0.36f else 0.22f)
+                    )
+                } else {
+                    listOf(
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
+                }
+            )
+        ),
+        shadowElevation = if (isDark) 0.dp else 1.5.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("channel_card_${channel.id}")
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isOfficial) {
+                        Modifier.background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    PrimaryBlue.copy(alpha = if (isDark) 0.12f else 0.06f),
+                                    Turquoise.copy(alpha = if (isDark) 0.08f else 0.04f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                    } else Modifier
+                )
         ) {
-            ChannelAvatar(
-                channel = channel,
-                size = 52.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = channel.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = if (isOfficial || isAdmin) 2.dp else 1.dp,
+                            brush = if (isOfficial || isAdmin) {
+                                Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                )
+                            },
+                            shape = CircleShape
+                        )
+                        .padding(2.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ChannelAvatar(
+                        channel = channel,
+                        size = 51.dp
                     )
-                    VerifiedAccountBadge(
-                        username = if (channel.isOfficialImaChatChannel()) "imachat" else null,
-                        iconSize = 16.dp
-                    )
-                    if (isAdmin) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedAccountBadge(
+                            username = if (isOfficial) "imachat" else null,
+                            iconSize = 16.dp
+                        )
+                        if (isAdmin) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = PrimaryBlue.copy(alpha = 0.13f),
+                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = adminBadgeText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = PrimaryBlue,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        if (!channel.showInSuggestions) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    if (channel.isModerationRestricted()) {
+                        Text(
+                            text = if (channel.moderationStatus == "CLOSED") {
+                                "@imachat tarafından kapatıldı"
+                            } else {
+                                "Erişim Engelli (${channel.moderationDurationLabel})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ErrorRed,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (channel.lastMessageText.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = PrimaryBlue.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = channel.lastMessageText.ifBlank {
+                                    channel.description.ifBlank { "${channel.subscribersCount} $subscribersLabel" }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = PrimaryBlue.copy(alpha = 0.14f)
+                            shape = RoundedCornerShape(50),
+                            color = Turquoise.copy(alpha = 0.12f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    imageVector = Icons.Rounded.Groups,
                                     contentDescription = null,
-                                    tint = PrimaryBlue,
+                                    tint = Turquoise,
                                     modifier = Modifier.size(12.dp)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    text = adminBadgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PrimaryBlue,
+                                    text = "${channel.subscribersCount} $subscribersLabel",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = Turquoise,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
+
+                        val timeLabel = DateFormatUtils.formatChatListTime(channel.lastMessageAt ?: channel.createdAt)
+                        if (timeLabel.isNotBlank()) {
+                            Text(
+                                text = timeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            )
+                        }
                     }
-                    if (!channel.showInSuggestions) {
-                        Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("channel_delete_${channel.id}")
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.VisibilityOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Kanalı sil",
+                            tint = ErrorRed.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                if (channel.isModerationRestricted()) {
-                    Text(
-                        text = if (channel.moderationStatus == "CLOSED") {
-                            "@imachat tarafından kapatıldı"
-                        } else {
-                            "Erişim Engelli (${channel.moderationDurationLabel})"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ErrorRed,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        text = channel.lastMessageText.ifBlank {
-                            channel.description.ifBlank { "${channel.subscribersCount} $subscribersLabel" }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                val timeLabel = DateFormatUtils.formatChatListTime(channel.lastMessageAt ?: channel.createdAt)
-                if (timeLabel.isNotBlank()) {
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-                Text(
-                    text = "${channel.subscribersCount} $subscribersLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Turquoise,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            if (canDelete) {
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("channel_delete_${channel.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Kanalı sil",
-                        tint = ErrorRed,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
             }
         }
@@ -723,90 +862,166 @@ private fun SuggestedChannelCard(
     onJoinToggle: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isOfficial = channel.isOfficialImaChatChannel()
+
     Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(22.dp),
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Turquoise.copy(alpha = 0.28f),
+                    PrimaryBlue.copy(alpha = 0.20f)
+                )
+            )
+        ),
+        shadowElevation = if (isDark) 0.dp else 1.5.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("suggested_channel_${channel.id}")
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ChannelAvatar(
-                channel = channel,
-                size = 50.dp
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle discovery gradient accent line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Turquoise.copy(alpha = 0.8f), PrimaryBlue.copy(alpha = 0.8f))
+                        )
+                    )
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = channel.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    VerifiedAccountBadge(
-                        username = if (channel.isOfficialImaChatChannel()) "imachat" else null,
-                        iconSize = 16.dp
-                    )
-                }
-                if (channel.description.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = channel.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "${channel.subscribersCount} $subscribersLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Turquoise
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            if (isJoined) {
-                OutlinedButton(
-                    onClick = onOpen,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(joinedText, style = MaterialTheme.typography.labelMedium)
-                }
-            } else {
-                Button(
-                    onClick = onJoinToggle,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(joinText, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            if (canDelete) {
-                IconButton(
-                    onClick = onDeleteClick,
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("suggested_channel_delete_${channel.id}")
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 1.5.dp,
+                            brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue)),
+                            shape = CircleShape
+                        )
+                        .padding(2.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Kanalı sil",
-                        tint = ErrorRed,
-                        modifier = Modifier.size(20.dp)
+                    ChannelAvatar(
+                        channel = channel,
+                        size = 50.dp
                     )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedAccountBadge(
+                            username = if (isOfficial) "imachat" else null,
+                            iconSize = 16.dp
+                        )
+                    }
+                    if (channel.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = channel.description,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Turquoise.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null,
+                                tint = Turquoise,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "${channel.subscribersCount} $subscribersLabel",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = Turquoise,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                if (isJoined) {
+                    OutlinedButton(
+                        onClick = onOpen,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = Turquoise,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(joinedText, style = MaterialTheme.typography.labelMedium, color = Turquoise)
+                    }
+                } else {
+                    Button(
+                        onClick = onJoinToggle,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text(joinText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("suggested_channel_delete_${channel.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Kanalı sil",
+                            tint = ErrorRed.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -869,7 +1084,7 @@ fun CreateChannelSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GradientIconBadge(
                     icon = Icons.Rounded.Campaign,
-                    gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                    gradientColors = listOf(PrimaryBlue, Turquoise),
                     size = 40.dp,
                     iconSize = 22.dp,
                     cornerRadius = 12.dp
@@ -894,7 +1109,7 @@ fun CreateChannelSheet(
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(PrimaryBlue.copy(alpha = 0.2f), PurpleAccent.copy(alpha = 0.2f))
+                                listOf(PrimaryBlue.copy(alpha = 0.2f), Turquoise.copy(alpha = 0.2f))
                             )
                         )
                         .clickable {

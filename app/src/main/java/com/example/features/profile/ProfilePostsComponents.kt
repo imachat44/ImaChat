@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -130,7 +131,25 @@ import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -174,136 +193,112 @@ fun ProfilePostsSection(
     var shareErrorMessage by remember { mutableStateOf<String?>(null) }
     var controlsSheetPost by remember { mutableStateOf<ProfilePost?>(null) }
 
+    var viewMode by remember { mutableStateOf(ProfilePostsViewMode.GRID) }
+    var selectedFilter by remember { mutableStateOf(ProfilePostsFilter.ALL) }
+
+    val sortedAllPosts = remember(visiblePosts) {
+        visiblePosts.sortedWith(
+            compareByDescending<ProfilePost> {
+                PostMetaUtils.parsePostMeta(it.description).isPinned
+            }.thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        )
+    }
+    val photoCount = remember(sortedAllPosts) {
+        sortedAllPosts.count { p -> p.imageUrls.any { !PostVideoUtils.isVideoMediaUrl(it) } }
+    }
+    val videoCount = remember(sortedAllPosts) {
+        sortedAllPosts.count { p -> p.imageUrls.any { PostVideoUtils.isVideoMediaUrl(it) } }
+    }
+    val pinnedCount = remember(sortedAllPosts) {
+        sortedAllPosts.count { p -> PostMetaUtils.parsePostMeta(p.description).isPinned }
+    }
+    val filteredPosts = remember(sortedAllPosts, selectedFilter) {
+        when (selectedFilter) {
+            ProfilePostsFilter.ALL -> sortedAllPosts
+            ProfilePostsFilter.PHOTO -> sortedAllPosts.filter { p ->
+                p.imageUrls.any { !PostVideoUtils.isVideoMediaUrl(it) }
+            }
+            ProfilePostsFilter.VIDEO -> sortedAllPosts.filter { p ->
+                p.imageUrls.any { PostVideoUtils.isVideoMediaUrl(it) }
+            }
+            ProfilePostsFilter.PINNED -> sortedAllPosts.filter { p ->
+                PostMetaUtils.parsePostMeta(p.description).isPinned
+            }
+        }
+    }
+
+    val headerSubtitle = when {
+        isPrivateLocked -> "Yalnızca onaylı takipçiler görebilir"
+        visiblePosts.isEmpty() -> if (isOwner) "Anılarını ve paylaşımlarını ekle" else "Henüz paylaşım yapılmadı"
+        videoCount > 0 && photoCount > 0 -> "$photoCount fotoğraf • $videoCount video"
+        videoCount > 0 -> "$videoCount video paylaşımı"
+        photoCount > 0 -> "$photoCount fotoğraf paylaşımı"
+        else -> "${visiblePosts.size} paylaşım"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Collections,
-                    contentDescription = null,
-                    tint = PrimaryBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isPrivateLocked) strings.postsTitle else "${strings.postsTitle} (${visiblePosts.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (isOwner) {
-                TextButton(
-                    onClick = onAddPostClick,
-                    modifier = Modifier.testTag("profile_inline_add_post_button")
-                ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(strings.sharePost)
-                }
-            }
+        ProfilePostsHeaderCard(
+            title = strings.postsTitle,
+            subtitle = headerSubtitle,
+            count = visiblePosts.size,
+            showCount = !isPrivateLocked,
+            isOwner = isOwner,
+            shareLabel = strings.sharePost,
+            onShareClick = onAddPostClick
+        )
+
+        if (!isPrivateLocked && visiblePosts.isNotEmpty()) {
+            ProfilePostsToolbar(
+                viewMode = viewMode,
+                selectedFilter = selectedFilter,
+                allCount = sortedAllPosts.size,
+                photoCount = photoCount,
+                videoCount = videoCount,
+                pinnedCount = pinnedCount,
+                onViewModeChange = { viewMode = it },
+                onFilterChange = { selectedFilter = it }
+            )
         }
 
         if (isPrivateLocked) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = PurpleAccent.copy(alpha = 0.09f),
-                border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.28f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(PurpleAccent.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = PurpleAccent,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Text(
-                        text = strings.privateAccountBanner,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = strings.privatePostsHidden,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
+            ProfilePostsStatusCard(
+                icon = Icons.Rounded.Lock,
+                title = strings.privateAccountBanner,
+                subtitle = strings.privatePostsHidden
+            )
         } else if (visiblePosts.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        tint = PrimaryBlue.copy(alpha = 0.8f),
-                        modifier = Modifier.size(34.dp)
-                    )
-                    Text(
-                        text = strings.noPostsTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isOwner) strings.noPostsSubtitle else strings.otherNoPostsSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
-            val sortedPosts = remember(visiblePosts) {
-                visiblePosts.sortedWith(
-                    compareByDescending<ProfilePost> {
-                        PostMetaUtils.parsePostMeta(it.description).isPinned
-                    }.thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                )
-            }
-            val postRows = remember(sortedPosts) { sortedPosts.chunked(3) }
+            ProfilePostsStatusCard(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = strings.noPostsTitle,
+                subtitle = if (isOwner) strings.noPostsSubtitle else strings.otherNoPostsSubtitle,
+                actionLabel = if (isOwner) strings.sharePost else null,
+                onActionClick = if (isOwner) onAddPostClick else null
+            )
+        } else if (filteredPosts.isEmpty()) {
+            ProfilePostsStatusCard(
+                icon = Icons.Rounded.Collections,
+                title = "Bu filtrede gönderi yok",
+                subtitle = "Diğer paylaşımları görmek için tüm gönderilere dönebilirsiniz.",
+                actionLabel = "Tümünü Göster",
+                onActionClick = { selectedFilter = ProfilePostsFilter.ALL }
+            )
+        } else if (viewMode == ProfilePostsViewMode.GRID) {
+            val postRows = remember(filteredPosts) { filteredPosts.chunked(3) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("profile_posts_grid"),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 postRows.forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowItems.forEach { post ->
                             ProfilePostGridTile(
@@ -315,6 +310,68 @@ fun ProfilePostsSection(
                         repeat(3 - rowItems.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_posts_feed"),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                filteredPosts.forEach { post ->
+                    key(post.id) {
+                        ProfileFeedPostItem(
+                            post = post,
+                            isOwner = isOwner,
+                            isSaved = post.id in savedPostIds,
+                            profileViewModel = profileViewModel,
+                            autoPlayVideos = autoPlayVideos,
+                            directoryProfiles = directoryProfiles,
+                            onPhotoClick = { pageIndex ->
+                                viewerPost = post
+                                viewerInitialPage = pageIndex
+                            },
+                            onLikesCountClick = {
+                                if (isOwner || !post.hideLikeCount) {
+                                    likesSheetPost = post
+                                }
+                            },
+                            onCommentClick = { commentsSheetPost = post },
+                            onShareClick = {
+                                if (post.allowShare || isOwner) {
+                                    sendingShareTargetKey = null
+                                    shareErrorMessage = null
+                                    shareSheetPost = post
+                                } else {
+                                    profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
+                                }
+                            },
+                            onAddToStoryClick = if (onAddPostToStory != null) {
+                                {
+                                    if (post.allowShare || isOwner) {
+                                        onAddPostToStory(post)
+                                    } else {
+                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
+                                    }
+                                }
+                            } else null,
+                            onTaggedUserClick = { handle ->
+                                val target = directoryProfiles.firstOrNull {
+                                    it.username.equals(handle, ignoreCase = true)
+                                }
+                                if (target != null && target.uid != profileViewModel.currentUserId) {
+                                    onInspectUserProfile(target.uid)
+                                }
+                            },
+                            onControlsClick = { controlsSheetPost = post },
+                            onEditClick = { onEditPost(post) },
+                            onDeleteClick = { deleteCandidate = post },
+                            onModerateClick = if (!isOwner && onModeratePost != null) {
+                                { onModeratePost(post) }
+                            } else null
+                        )
                     }
                 }
             }
@@ -331,46 +388,78 @@ fun ProfilePostsSection(
         val isLiked = likes.any { it.likerUid == profileViewModel.currentUserId }
         val isSaved = activeDetailPost.id in savedPostIds
         val detailScrollState = rememberScrollState()
+        val isDarkDialog = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
         Dialog(
             onDismissRequest = { selectedDetailPostId = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.background,
-                tonalElevation = 6.dp,
-                shadowElevation = 12.dp,
+                shape = RoundedCornerShape(28.dp),
+                color = if (isDarkDialog) Color(0xFF0E1117) else Color(0xFFF8FAFC),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDarkDialog) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+                ),
+                shadowElevation = 16.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 28.dp)
+                    .padding(horizontal = 12.dp, vertical = 24.dp)
                     .testTag("profile_post_detail_dialog")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                            .align(Alignment.CenterHorizontally)
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                            .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Gönderi",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(
-                            onClick = { selectedDetailPostId = null },
-                            modifier = Modifier.testTag("profile_post_detail_close")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = strings.close
+                        Column {
+                            Text(
+                                text = "Gönderi",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
                             )
+                            activeDetailPost.authorUsername.takeIf { it.isNotBlank() }?.let { uname ->
+                                Text(
+                                    text = "@$uname",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { selectedDetailPostId = null },
+                            shape = CircleShape,
+                            color = if (isDarkDialog) Color.White.copy(alpha = 0.1f) else Color(0xFFE2E8F0).copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("profile_post_detail_close")
+                        ) {
+                            Box(
+                                modifier = Modifier.size(36.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                     )
                     Column(
                         modifier = Modifier
@@ -610,6 +699,55 @@ fun ProfilePostsSection(
 }
 
 @Composable
+private fun ProfileFeedPostItem(
+    post: ProfilePost,
+    isOwner: Boolean,
+    isSaved: Boolean,
+    profileViewModel: ProfileViewModel,
+    autoPlayVideos: Boolean,
+    directoryProfiles: List<PublicProfile>,
+    onPhotoClick: (Int) -> Unit,
+    onLikesCountClick: () -> Unit,
+    onCommentClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onAddToStoryClick: (() -> Unit)?,
+    onTaggedUserClick: (String) -> Unit,
+    onControlsClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onModerateClick: (() -> Unit)?
+) {
+    val likes by remember(post.id) {
+        profileViewModel.observePostLikes(post.id)
+    }.collectAsStateWithLifecycle(emptyList())
+    val isLiked = likes.any { it.likerUid == profileViewModel.currentUserId }
+    ProfilePostCard(
+        post = post,
+        isOwner = isOwner,
+        isLiked = isLiked,
+        isSaved = isSaved,
+        directoryProfiles = directoryProfiles,
+        autoPlayVideos = autoPlayVideos,
+        isMediaVisible = true,
+        onPhotoClick = onPhotoClick,
+        onLikeClick = { profileViewModel.togglePostLike(post) },
+        onLikesCountClick = onLikesCountClick,
+        onCommentClick = onCommentClick,
+        onShareClick = onShareClick,
+        onAddToStoryClick = onAddToStoryClick,
+        onSaveClick = { profileViewModel.toggleSavePost(post) },
+        onTogglePinClick = if (isOwner) {
+            { profileViewModel.togglePostPin(post) }
+        } else null,
+        onTaggedUserClick = onTaggedUserClick,
+        onControlsClick = onControlsClick,
+        onEditClick = onEditClick,
+        onDeleteClick = onDeleteClick,
+        onModerateClick = onModerateClick
+    )
+}
+
+@Composable
 private fun ProfilePostGridTile(
     post: ProfilePost,
     onClick: () -> Unit,
@@ -624,172 +762,278 @@ private fun ProfilePostGridTile(
     }
     val fallbackPalette = remember(post.id) {
         when (kotlin.math.abs(post.id.hashCode()) % 3) {
-            0 -> listOf(PrimaryBlue, Turquoise)
-            1 -> listOf(PurpleAccent, PrimaryBlue)
-            else -> listOf(Color(0xFF0F766E), PrimaryBlue)
+            0 -> listOf(Color(0xFF0B1F3A), Color(0xFF134E6F))
+            1 -> listOf(Color(0xFF0F2942), PrimaryBlue)
+            else -> listOf(Color(0xFF112233), Color(0xFF0E7490))
         }
     }
 
-    Box(
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (meta.isPinned) 1.2.dp else 0.7.dp,
+            color = if (meta.isPinned) PrimaryBlue.copy(alpha = 0.65f)
+            else Color.White.copy(alpha = 0.12f)
+        ),
+        shadowElevation = 2.dp,
         modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (hasPhoto) {
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surfaceVariant,
-                            MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    )
-                } else {
-                    Brush.linearGradient(fallbackPalette)
-                }
-            )
-            .clickable(onClick = onClick)
+            .aspectRatio(0.80f)
             .testTag("profile_post_grid_item_${post.id}")
     ) {
-        if (hasPhoto) {
-            val firstMedia = photos.first()
-            val firstIsVideo = PostVideoUtils.isVideoMediaUrl(firstMedia)
-            if (firstIsVideo) {
-                PostVideoThumbnail(
-                    videoUrl = firstMedia,
-                    contentDescription = post.title.ifBlank { "Video" },
-                    modifier = Modifier.fillMaxSize(),
-                    showBadge = true
-                )
-            } else {
-                AsyncImage(
-                    model = firstMedia,
-                    contentDescription = post.title.ifBlank { strings.photo },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            if (post.title.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (hasPhoto) {
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surfaceVariant
                             )
                         )
-                        .padding(
-                            start = 6.dp,
-                            end = if (taggedHandles.isNotEmpty()) 34.dp else 6.dp,
-                            top = 5.dp,
-                            bottom = 5.dp
-                        )
+                    } else {
+                        Brush.linearGradient(fallbackPalette)
+                    }
+                )
+        ) {
+            if (hasPhoto) {
+                val firstMedia = photos.first()
+                val firstIsVideo = PostVideoUtils.isVideoMediaUrl(firstMedia)
+                if (firstIsVideo) {
+                    PostVideoThumbnail(
+                        videoUrl = firstMedia,
+                        contentDescription = post.title.ifBlank { "Video" },
+                        modifier = Modifier.fillMaxSize(),
+                        showBadge = true
+                    )
+                } else {
+                    AsyncImage(
+                        model = firstMedia,
+                        contentDescription = post.title.ifBlank { strings.photo },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                val showLikes = !post.hideLikeCount && post.likesCount > 0
+                val showComments = !post.hideCommentCount && post.commentsCount > 0
+                if (post.title.isNotBlank() || showLikes || showComments) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.80f)
+                                    )
+                                )
+                            )
+                            .padding(
+                                start = 8.dp,
+                                end = if (taggedHandles.isNotEmpty()) 34.dp else 8.dp,
+                                top = 22.dp,
+                                bottom = 7.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (post.title.isNotBlank()) {
+                            Text(
+                                text = post.title,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    letterSpacing = (-0.1).sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (showLikes || showComments) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                if (showLikes) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Favorite,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.92f),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Text(
+                                            text = post.likesCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.5.sp,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.94f)
+                                        )
+                                    }
+                                }
+                                if (showComments) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Text(
+                                            text = post.commentsCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.5.sp,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.9f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (photos.size > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Collections,
+                                contentDescription = "Çoklu fotoğraf",
+                                tint = Color.White,
+                                modifier = Modifier.size(10.5.dp)
+                            )
+                            Text(
+                                text = photos.size.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Turquoise.copy(alpha = 0.24f), Color.Transparent),
+                                    center = Offset(size.width * 0.85f, size.height * 0.16f),
+                                    radius = size.width * 0.65f
+                                ),
+                                center = Offset(size.width * 0.85f, size.height * 0.16f),
+                                radius = size.width * 0.65f
+                            )
+                        }
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatQuote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(
-                        text = post.title,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        fontWeight = FontWeight.SemiBold,
+                        text = post.title.ifBlank { meta.cleanDescription.ifBlank { "Gönderi" } },
+                        style = MaterialTheme.typography.labelMedium.copy(lineHeight = 15.sp),
+                        fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(22.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Turquoise.copy(alpha = 0.85f))
                     )
                 }
             }
-            if (photos.size > 1) {
+
+            if (meta.isPinned) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
+                    shape = CircleShape,
+                    color = PrimaryBlue,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .testTag("profile_post_grid_pin_${post.id}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Collections,
-                            contentDescription = "Çoklu fotoğraf",
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Sabitli gönderi",
                             tint = Color.White,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = photos.size.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = post.title.ifBlank { meta.cleanDescription.ifBlank { "Gönderi" } },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
 
-        if (meta.isPinned) {
-            Surface(
-                shape = CircleShape,
-                color = PrimaryBlue.copy(alpha = 0.92f),
-                shadowElevation = 2.dp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp)
-                    .size(22.dp)
-                    .testTag("profile_post_grid_pin_${post.id}")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Sabitli gönderi",
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
-            }
-        }
-
-        if (taggedHandles.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.Black.copy(alpha = 0.66f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(5.dp)
-                    .testTag("profile_post_grid_tags_${post.id}")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+            if (taggedHandles.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .testTag("profile_post_grid_tags_${post.id}")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AlternateEmail,
-                        contentDescription = "Etiketlenen kişiler",
-                        tint = Color.White,
-                        modifier = Modifier.size(10.dp)
-                    )
-                    Text(
-                        text = taggedHandles.size.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AlternateEmail,
+                            contentDescription = "Etiketlenen kişiler",
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = taggedHandles.size.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }
@@ -829,15 +1073,30 @@ fun ProfilePostCard(
         PostMetaUtils.resolveAllTaggedHandles(postMeta, post.title, postMeta.cleanDescription)
     }
 
+    val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var showHeartOverlay by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showHeartOverlay) {
+        if (showHeartOverlay) {
+            delay(700L)
+            showHeartOverlay = false
+        }
+    }
+
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (postMeta.isPinned) 1.2.dp else 1.dp,
-            color = if (postMeta.isPinned) PrimaryBlue.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDarkCard) Color(0xFF151921) else Color.White
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
+        border = BorderStroke(
+            width = if (postMeta.isPinned) 1.25.dp else 0.9.dp,
+            color = when {
+                postMeta.isPinned -> PrimaryBlue.copy(alpha = 0.55f)
+                isDarkCard -> Color.White.copy(alpha = 0.09f)
+                else -> Color(0xFFE2E8F0)
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDarkCard) 0.dp else 3.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("profile_post_card_${post.id}")
@@ -847,7 +1106,7 @@ fun ProfilePostCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -855,16 +1114,41 @@ fun ProfilePostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
                         .then(if (onAuthorClick != null) Modifier.clickable(onClick = onAuthorClick) else Modifier)
+                        .padding(end = 6.dp)
                 ) {
-                    UserAvatar(
-                        photoUrl = post.authorPhotoUrl,
-                        displayName = post.authorDisplayName,
-                        size = 36.dp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (postMeta.isPinned || post.authorUsername.equals("imachat", ignoreCase = true)) {
+                                    Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+                                    )
+                                }
+                            )
+                            .padding(1.8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        UserAvatar(
+                            photoUrl = post.authorPhotoUrl,
+                            displayName = post.authorDisplayName,
+                            size = 40.dp
+                        )
+                    }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
                                 text = post.authorDisplayName.ifBlank { post.authorUsername },
                                 style = MaterialTheme.typography.titleSmall,
@@ -874,10 +1158,19 @@ fun ProfilePostCard(
                             )
                             VerifiedAccountBadge(username = post.authorUsername, iconSize = 15.dp)
                         }
+                        val metaLine = buildString {
+                            if (post.authorUsername.isNotBlank()) {
+                                append("@${post.authorUsername}")
+                                append(" • ")
+                            }
+                            append(DateFormatUtils.formatChatListTime(post.createdAt))
+                        }
                         Text(
-                            text = DateFormatUtils.formatChatListTime(post.createdAt),
+                            text = metaLine,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -892,7 +1185,7 @@ fun ProfilePostCard(
                                     imageVector = Icons.Rounded.PushPin,
                                     contentDescription = if (postMeta.isPinned) "Sabitlemeyi kaldır" else "Profilde sabitle",
                                     tint = if (postMeta.isPinned) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -903,8 +1196,8 @@ fun ProfilePostCard(
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
                                 contentDescription = "Gönderi ayarları",
-                                tint = Turquoise,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         IconButton(
@@ -914,8 +1207,8 @@ fun ProfilePostCard(
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = strings.editPost,
-                                tint = PrimaryBlue,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         IconButton(
@@ -925,8 +1218,8 @@ fun ProfilePostCard(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = strings.deletePost,
-                                tint = ErrorRed,
-                                modifier = Modifier.size(20.dp)
+                                tint = ErrorRed.copy(alpha = 0.85f),
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -938,7 +1231,7 @@ fun ProfilePostCard(
                         Icon(
                             imageVector = Icons.Rounded.Gavel,
                             contentDescription = "Gönderi moderasyonu",
-                            tint = if (post.isModerationRestricted()) ErrorRed else Color(0xFFD97706),
+                            tint = if (post.isModerationRestricted()) ErrorRed else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -986,7 +1279,7 @@ fun ProfilePostCard(
                 }
             }
 
-            // Single photo/video or swipeable media carousel
+            // Single photo/video, swipeable carousel, or editorial text card
             if (photos.isNotEmpty()) {
                 val singleIsVideo = photos.size == 1 && PostVideoUtils.isVideoMediaUrl(photos.first())
                 if (singleIsVideo) {
@@ -995,14 +1288,24 @@ fun ProfilePostCard(
                         postId = post.id,
                         autoPlayEnabled = autoPlayVideos,
                         isVisibleInViewport = isMediaVisible,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(260.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 10.dp)
+                            .height(312.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .border(
+                                0.7.dp,
+                                if (isDarkCard) Color.White.copy(alpha = 0.1f) else Color(0xFFE2E8F0),
+                                RoundedCornerShape(20.dp)
+                            )
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
                         HorizontalPager(
                             state = pagerState,
@@ -1024,77 +1327,118 @@ fun ProfilePostCard(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clickable { onPhotoClick(page) }
+                                        .pointerInput(post.id, page, isLiked) {
+                                            detectTapGestures(
+                                                onTap = { onPhotoClick(page) },
+                                                onDoubleTap = {
+                                                    showHeartOverlay = true
+                                                    if (!isLiked) onLikeClick()
+                                                }
+                                            )
+                                        }
                                 )
                             }
                         }
                         if (photos.size > 1) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.62f),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(10.dp)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.62f),
+                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1}/${photos.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showHeartOverlay,
+                            enter = fadeIn(tween(120)) + scaleIn(
+                                initialScale = 0.55f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                            ),
+                            exit = fadeOut(tween(240)) + scaleOut(targetScale = 1.2f),
+                            modifier = Modifier.align(Alignment.Center)
                         ) {
-                            Text(
-                                text = "${pagerState.currentPage + 1}/${photos.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier.size(86.dp)
                             )
                         }
                     }
                 }
-            }
 
-            if (photos.size > 1) {
+                if (photos.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         repeat(photos.size) { index ->
                             val active = pagerState.currentPage == index
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (active) 20.dp else 6.dp,
+                                animationSpec = tween(200),
+                                label = "post_pager_dot_w"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 3.dp)
-                                    .size(if (active) 8.dp else 6.dp)
-                                    .clip(CircleShape)
+                                    .padding(horizontal = 2.5.dp)
+                                    .width(dotWidth)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         if (active) PrimaryBlue
-                                        else MaterialTheme.colorScheme.outlineVariant
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                                     )
                             )
                         }
                     }
                 }
-            }
 
-            if (post.title.isNotBlank() || postMeta.cleanDescription.isNotBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (post.title.isNotBlank()) {
-                        Text(
-                            text = post.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    if (postMeta.cleanDescription.isNotBlank()) {
-                        Text(
-                            text = postMeta.cleanDescription,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                if (post.title.isNotBlank() || postMeta.cleanDescription.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (post.title.isNotBlank()) {
+                            Text(
+                                text = post.title,
+                                style = MaterialTheme.typography.titleMedium.copy(letterSpacing = (-0.2).sp),
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        if (postMeta.cleanDescription.isNotBlank()) {
+                            Text(
+                                text = postMeta.cleanDescription,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
+            } else if (post.title.isNotBlank() || postMeta.cleanDescription.isNotBlank()) {
+                EditorialTextPostBanner(
+                    title = post.title,
+                    body = postMeta.cleanDescription,
+                    seed = post.id.hashCode(),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
             }
 
             if (taggedHandles.isNotEmpty()) {
@@ -1172,115 +1516,129 @@ fun ProfilePostCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     // Like
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .padding(end = 4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isLiked) Color(0xFFEF4444).copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        IconButton(
-                            onClick = onLikeClick,
-                            modifier = Modifier.testTag("like_post_${post.id}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = if (post.hideLikeCount && !isOwner) 0.dp else 8.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Beğen",
-                                tint = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        val likeText = when {
-                            post.hideLikeCount && !isOwner -> null
-                            post.hideLikeCount && isOwner -> "Gizli (${post.likesCount})"
-                            else -> "${post.likesCount}"
-                        }
-                        if (likeText != null) {
-                            Text(
-                                text = likeText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clickable(onClick = onLikesCountClick)
-                                    .padding(horizontal = 4.dp, vertical = 8.dp)
-                                    .testTag("like_count_post_${post.id}")
-                            )
+                            IconButton(
+                                onClick = onLikeClick,
+                                modifier = Modifier.testTag("like_post_${post.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Beğen",
+                                    tint = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            val likeText = when {
+                                post.hideLikeCount && !isOwner -> null
+                                post.hideLikeCount && isOwner -> "Gizli (${post.likesCount})"
+                                else -> "${post.likesCount}"
+                            }
+                            if (likeText != null) {
+                                Text(
+                                    text = likeText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clickable(onClick = onLikesCountClick)
+                                        .padding(horizontal = 2.dp, vertical = 8.dp)
+                                        .testTag("like_count_post_${post.id}")
+                                )
+                            }
                         }
                     }
 
                     // Comment
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        onClick = onCommentClick,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onCommentClick)
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("comment_post_${post.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                            contentDescription = "Yorumlar",
-                            tint = if (post.allowComments) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(21.dp)
-                        )
-                        val commentText = when {
-                            post.hideCommentCount && !isOwner -> null
-                            post.hideCommentCount && isOwner -> "Gizli (${post.commentsCount})"
-                            else -> "${post.commentsCount}"
-                        }
-                        if (commentText != null) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = commentText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = "Yorumlar",
+                                tint = if (post.allowComments) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(19.dp)
                             )
+                            val commentText = when {
+                                post.hideCommentCount && !isOwner -> null
+                                post.hideCommentCount && isOwner -> "Gizli (${post.commentsCount})"
+                                else -> "${post.commentsCount}"
+                            }
+                            if (commentText != null) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = commentText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
                     // Share
                     val shareAllowed = post.allowShare || isOwner
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        onClick = onShareClick,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .minimumInteractiveComponentSize()
                             .alpha(if (shareAllowed) 1f else 0.45f)
-                            .clickable(onClick = onShareClick)
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
                             .testTag("share_post_${post.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Paylaş",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        val shareText = when {
-                            !shareAllowed -> null
-                            post.hideShareCount && !isOwner -> null
-                            post.hideShareCount && isOwner -> "Gizli (${post.sharesCount})"
-                            else -> "${post.sharesCount}"
-                        }
-                        if (shareText != null) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = shareText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Paylaş",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
+                            val shareText = when {
+                                !shareAllowed -> null
+                                post.hideShareCount && !isOwner -> null
+                                post.hideShareCount && isOwner -> "Gizli (${post.sharesCount})"
+                                else -> "${post.sharesCount}"
+                            }
+                            if (shareText != null) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = shareText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
+
                     // Add to Story
                     if (onAddToStoryClick != null) {
                         IconButton(
@@ -1293,23 +1651,28 @@ fun ProfilePostCard(
                                 imageVector = Icons.Rounded.AutoStories,
                                 contentDescription = "Hikayeye ekle",
                                 tint = Turquoise,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
 
                 // Save Bookmark
-                IconButton(
-                    onClick = onSaveClick,
-                    modifier = Modifier.testTag("save_post_${post.id}")
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSaved) PrimaryBlue.copy(alpha = 0.14f) else Color.Transparent
                 ) {
-                    Icon(
-                        imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = if (isSaved) "Kaydedilenlerden çıkar" else "Kaydet",
-                        tint = if (isSaved) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    IconButton(
+                        onClick = onSaveClick,
+                        modifier = Modifier.testTag("save_post_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = if (isSaved) "Kaydedilenlerden çıkar" else "Kaydet",
+                            tint = if (isSaved) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1319,25 +1682,25 @@ fun ProfilePostCard(
 @Composable
 private fun PostLockBadge(text: String) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = PurpleAccent.copy(alpha = 0.1f),
-        border = BorderStroke(0.8.dp, PurpleAccent.copy(alpha = 0.25f))
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = PurpleAccent,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(12.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = PurpleAccent,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold
             )
         }

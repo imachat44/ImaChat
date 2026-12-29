@@ -44,8 +44,10 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -98,6 +100,7 @@ import com.example.core.model.PublicProfile
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.delay
 import org.webrtc.SurfaceViewRenderer
@@ -435,7 +438,7 @@ fun VoiceCallOverlay(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    (if (isConnected) Turquoise else Color(0xFF10B981)).copy(alpha = 0.14f),
+                                    (if (isConnected) Turquoise else PrimaryBlue).copy(alpha = 0.16f),
                                     Color.Transparent
                                 ),
                                 radius = 780f
@@ -452,7 +455,7 @@ fun VoiceCallOverlay(
                             .union(WindowInsets.navigationBars)
                             .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
                     )
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -528,11 +531,19 @@ fun VoiceCallOverlay(
                 }
 
                 // Center Stage (Avatar + Identity for Voice/Waiting OR Floating Draggable PiP for Video)
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
+                    val isShortStage = maxHeight < 420.dp
+                    val isNarrowStage = maxWidth < 350.dp
+                    val ringOuterSize = if (isShortStage) 156.dp else 220.dp
+                    val ringPulseSize = if (isShortStage) 96.dp else 134.dp
+                    val avatarFrameSize = if (isShortStage) 108.dp else 146.dp
+                    val avatarSize = if (isShortStage) 96.dp else 132.dp
+                    val pipW = if (isNarrowStage || isShortStage) 92.dp else 118.dp
+                    val pipH = if (isNarrowStage || isShortStage) 126.dp else 162.dp
                     if (state.isScreenSharing && onStopScreenShare != null) {
                         ScreenShareActivePill(
                             onStop = onStopScreenShare,
@@ -582,29 +593,32 @@ fun VoiceCallOverlay(
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.align(Alignment.Center)
+                            verticalArrangement = Arrangement.spacedBy(if (isShortStage) 10.dp else 16.dp),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 4.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(220.dp)
+                                modifier = Modifier.size(ringOuterSize)
                             ) {
                                 if (isPulsing) {
                                     Box(
                                         modifier = Modifier
-                                            .size(134.dp)
+                                            .size(ringPulseSize)
                                             .scale(outerPulseScale)
                                             .alpha(outerPulseAlpha)
                                             .clip(CircleShape)
-                                            .background(if (isConnected) Turquoise else Color(0xFF10B981))
+                                            .background(if (isConnected) Turquoise else PrimaryBlue)
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .size(134.dp)
+                                            .size(ringPulseSize)
                                             .scale(pulseScale)
                                             .alpha(pulseAlpha)
                                             .clip(CircleShape)
-                                            .background(if (isConnected) Turquoise else Color(0xFF10B981))
+                                            .background(if (isConnected) Turquoise else PrimaryBlue)
                                     )
                                 }
                                 Surface(
@@ -614,13 +628,13 @@ fun VoiceCallOverlay(
                                         width = 2.dp,
                                         color = if (isConnected) Turquoise.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f)
                                     ),
-                                    modifier = Modifier.size(146.dp)
+                                    modifier = Modifier.size(avatarFrameSize)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         UserAvatar(
                                             photoUrl = state.peerPhotoUrl,
                                             displayName = state.peerDisplayName.ifBlank { state.peerUsername },
-                                            size = 132.dp
+                                            size = avatarSize
                                         )
                                     }
                                 }
@@ -630,18 +644,23 @@ fun VoiceCallOverlay(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
                                     Text(
                                         text = state.peerDisplayName.ifBlank { "@${state.peerUsername}" },
                                         color = Color.White,
-                                        fontSize = 27.sp,
+                                        fontSize = if (isShortStage) 22.sp else 27.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     VerifiedAccountBadge(
                                         username = state.peerUsername.takeIf { it.isNotBlank() },
-                                        iconSize = 22.dp,
+                                        iconSize = if (isShortStage) 19.dp else 22.dp,
                                         forceDarkSurface = true
                                     )
                                 }
@@ -649,7 +668,9 @@ fun VoiceCallOverlay(
                                     Text(
                                         text = "@${state.peerUsername}",
                                         color = Color.White.copy(alpha = 0.68f),
-                                        style = MaterialTheme.typography.bodyMedium
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -686,8 +707,8 @@ fun VoiceCallOverlay(
                         val pipShowsLocal = !isLocalMain
                         val pipVideoVisible = if (pipShowsLocal) state.isCameraOn else canShowRemote
                         DraggableCornerPip(
-                            pipWidth = 118.dp,
-                            pipHeight = 162.dp,
+                            pipWidth = pipW,
+                            pipHeight = pipH,
                             margin = 6.dp,
                             bottomExtraPadding = 12.dp
                         ) {
@@ -880,15 +901,16 @@ fun VoiceCallOverlay(
                             BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 10.dp),
+                                    .padding(bottom = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
+                                val hasScreenShare = isVideo && onStartScreenShare != null && onStopScreenShare != null
+                                val useTwoRowDock = isVideo && maxWidth < 396.dp
                                 val compact = maxWidth < 360.dp
-                                val btnSize = if (compact) 48.dp else 54.dp
-                                val hangupSize = if (compact) 52.dp else 58.dp
-                                CallControlDock(
-                                    modifier = Modifier.widthIn(max = 460.dp)
-                                ) {
+                                val btnSize = if (compact) 48.dp else 52.dp
+                                val hangupSize = if (compact) 52.dp else 56.dp
+
+                                val muteBtn: @Composable () -> Unit = {
                                     CallDockButton(
                                         icon = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                         label = if (state.isMuted) "Kapalı" else "Mikrofon",
@@ -900,46 +922,50 @@ fun VoiceCallOverlay(
                                         },
                                         testTag = "call_mute_toggle_button"
                                     )
-                                    if (isVideo) {
-                                        CallDockButton(
-                                            icon = if (state.isCameraOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                                            label = if (state.isCameraOn) "Kamera" else "Kapalı",
-                                            active = !state.isCameraOn,
-                                            buttonSize = btnSize,
-                                            onClick = {
-                                                chromeInteractionTick++
-                                                onToggleCamera()
-                                            },
-                                            testTag = "call_camera_toggle_button"
-                                        )
-                                        CallDockButton(
-                                            icon = Icons.Rounded.Cameraswitch,
-                                            label = "Çevir",
-                                            buttonSize = btnSize,
-                                            onClick = {
-                                                chromeInteractionTick++
-                                                onSwitchCamera()
-                                            },
-                                            testTag = "call_camera_switch_button"
-                                        )
-                                        if (onStartScreenShare != null && onStopScreenShare != null) {
-                                            CallDockButton(
-                                                icon = if (state.isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                                                label = if (state.isScreenSharing) "Durdur" else "Ekran",
-                                                active = state.isScreenSharing,
-                                                buttonSize = btnSize,
-                                                onClick = {
-                                                    chromeInteractionTick++
-                                                    if (state.isScreenSharing) {
-                                                        onStopScreenShare()
-                                                    } else {
-                                                        showScreenShareSheet = true
-                                                    }
-                                                },
-                                                testTag = "call_screen_share_button"
-                                            )
-                                        }
-                                    }
+                                }
+                                val cameraBtn: @Composable () -> Unit = {
+                                    CallDockButton(
+                                        icon = if (state.isCameraOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                        label = if (state.isCameraOn) "Kamera" else "Kapalı",
+                                        active = !state.isCameraOn,
+                                        buttonSize = btnSize,
+                                        onClick = {
+                                            chromeInteractionTick++
+                                            onToggleCamera()
+                                        },
+                                        testTag = "call_camera_toggle_button"
+                                    )
+                                }
+                                val flipBtn: @Composable () -> Unit = {
+                                    CallDockButton(
+                                        icon = Icons.Rounded.Cameraswitch,
+                                        label = "Çevir",
+                                        buttonSize = btnSize,
+                                        onClick = {
+                                            chromeInteractionTick++
+                                            onSwitchCamera()
+                                        },
+                                        testTag = "call_camera_switch_button"
+                                    )
+                                }
+                                val screenShareBtn: @Composable () -> Unit = {
+                                    CallDockButton(
+                                        icon = if (state.isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                                        label = if (state.isScreenSharing) "Durdur" else "Ekran",
+                                        active = state.isScreenSharing,
+                                        buttonSize = btnSize,
+                                        onClick = {
+                                            chromeInteractionTick++
+                                            if (state.isScreenSharing) {
+                                                onStopScreenShare?.invoke()
+                                            } else {
+                                                showScreenShareSheet = true
+                                            }
+                                        },
+                                        testTag = "call_screen_share_button"
+                                    )
+                                }
+                                val speakerBtn: @Composable () -> Unit = {
                                     CallDockButton(
                                         icon = callRouteIcon(state.currentRoute),
                                         label = state.currentRoute.label,
@@ -953,6 +979,8 @@ fun VoiceCallOverlay(
                                         },
                                         testTag = "call_speaker_toggle_button"
                                     )
+                                }
+                                val hangupBtn: @Composable () -> Unit = {
                                     CallDockButton(
                                         icon = Icons.Rounded.CallEnd,
                                         label = "Kapat",
@@ -961,6 +989,48 @@ fun VoiceCallOverlay(
                                         onClick = onHangUp,
                                         testTag = "call_hangup_button"
                                     )
+                                }
+
+                                if (useTwoRowDock) {
+                                    CallControlDockColumn(
+                                        modifier = Modifier.widthIn(max = 460.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            muteBtn()
+                                            cameraBtn()
+                                            flipBtn()
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (hasScreenShare) {
+                                                screenShareBtn()
+                                            }
+                                            speakerBtn()
+                                            hangupBtn()
+                                        }
+                                    }
+                                } else {
+                                    CallControlDock(
+                                        modifier = Modifier.widthIn(max = 460.dp)
+                                    ) {
+                                        muteBtn()
+                                        if (isVideo) {
+                                            cameraBtn()
+                                            flipBtn()
+                                            if (hasScreenShare) {
+                                                screenShareBtn()
+                                            }
+                                        }
+                                        speakerBtn()
+                                        hangupBtn()
+                                    }
                                 }
                             }
                         }

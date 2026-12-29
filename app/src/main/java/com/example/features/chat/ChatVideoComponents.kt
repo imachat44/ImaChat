@@ -29,10 +29,11 @@ import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.nonDismissingDialogProperties
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
@@ -265,6 +266,7 @@ fun InAppVideoPlayerDialog(
     onDismiss: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
     onForwardClick: (() -> Unit)? = null,
+    onTrimAndSendClick: (() -> Unit)? = null,
     isDownloading: Boolean = false
 ) {
     val context = LocalContext.current
@@ -479,6 +481,20 @@ fun InAppVideoPlayerDialog(
                         .padding(start = 4.dp, end = 8.dp)
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onTrimAndSendClick != null) {
+                        IconButton(
+                            onClick = onTrimAndSendClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("video_player_trim_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCut,
+                                contentDescription = "Videoyu kırp ve gönder",
+                                tint = Turquoise
+                            )
+                        }
+                    }
                     if (onForwardClick != null) {
                         IconButton(
                             onClick = onForwardClick,
@@ -487,7 +503,7 @@ fun InAppVideoPlayerDialog(
                                 .testTag("video_player_forward_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                imageVector = Icons.AutoMirrored.Rounded.Shortcut,
                                 contentDescription = "Videoyu ilet",
                                 tint = Color.White
                             )
@@ -552,7 +568,7 @@ fun InAppVideoPlayerDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -662,21 +678,23 @@ fun InAppVideoPlayerDialog(
                                         .testTag("video_player_speed_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Speed,
                                             contentDescription = "Oynatma hızı",
                                             tint = Turquoise,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = ChatMediaControlsHelper.formatSpeedLabel(playbackSpeed),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }

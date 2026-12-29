@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.AppStrings
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.UserAccount
 import com.example.core.util.SpecialDayKind
@@ -122,8 +123,8 @@ enum class SettingsCategory(
     ),
     APPEARANCE(
         icon = Icons.Rounded.ColorLens,
-        accentColor = PurpleAccent,
-        gradientColors = listOf(PurpleAccent, PrimaryBlue)
+        accentColor = Color(0xFF0EA5E9),
+        gradientColors = listOf(Color(0xFF0284C7), Turquoise)
     ),
     CHAT(
         icon = Icons.Rounded.Forum,
@@ -137,13 +138,13 @@ enum class SettingsCategory(
     ),
     SAVED(
         icon = Icons.Rounded.Bookmarks,
-        accentColor = Color(0xFF6366F1),
-        gradientColors = listOf(Color(0xFF6366F1), PurpleAccent)
+        accentColor = PrimaryBlue,
+        gradientColors = listOf(PrimaryBlue, Color(0xFF0EA5E9))
     ),
     SECURITY(
         icon = Icons.Rounded.Shield,
-        accentColor = Color(0xFF5468D4),
-        gradientColors = listOf(Color(0xFF5468D4), PurpleAccent)
+        accentColor = Color(0xFF475569),
+        gradientColors = listOf(Color(0xFF334155), Color(0xFF1E40AF))
     ),
     HELP(
         icon = Icons.Rounded.SupportAgent,
@@ -331,11 +332,17 @@ fun SettingsMainScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = strings.settingsTitle,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            LiveEditableSpot(
+                                key = "settingsTitle",
+                                shape = RoundedCornerShape(8.dp),
+                                showBadge = false
+                            ) {
+                                Text(
+                                    text = strings.settingsTitle,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             if (isNewYearTheme && celebrationBadge?.second == SpecialDayKind.NEW_YEAR) {
                                 Surface(
                                     shape = RoundedCornerShape(50),

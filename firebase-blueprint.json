@@ -530,6 +530,49 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "emojis", "updatedAt"]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "Owner-only linked web or companion device record supporting remote revocation.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "uid": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "browser": { "type": "string" },
+        "os": { "type": "string" },
+        "platform": { "type": "string", "enum": ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB", "ANDROID"] },
+        "linkMethod": { "type": "string", "enum": ["QR", "PAIRING_CODE", "PASSWORD"] },
+        "sessionId": { "type": "string" },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "uid", "deviceName", "browser", "os", "platform", "linkMethod", "revoked", "createdAt", "lastActiveAt", "updatedAt"]
+    },
+    "WebLinkSession": {
+      "title": "WebLinkSession",
+      "description": "Ephemeral QR / pairing-code session approved by an authenticated phone to link İmaChat Web.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "pairingCode": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "browser": { "type": "string" },
+        "os": { "type": "string" },
+        "platform": { "type": "string", "enum": ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "COMPLETED", "REVOKED", "EXPIRED"] },
+        "approvedByUid": { "type": "string" },
+        "approvedByUsername": { "type": "string" },
+        "approvedByDisplayName": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "pairingCode", "deviceName", "browser", "os", "platform", "status", "approvedByUid", "deviceId", "createdAt", "expiresAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -628,6 +671,14 @@
     "/channels/{channelId}/messages/{messageId}/user_reactions/{userId}": {
       "schema": { "$ref": "#/entities/ChannelUserReaction" },
       "description": "Owner-only emoji selections for a channel message."
+    },
+    "/users/{userId}/linked_devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedDevice" },
+      "description": "Owner-only linked web and mobile devices with real-time revocation."
+    },
+    "/web_link_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/WebLinkSession" },
+      "description": "Ephemeral QR code and pairing-code handshake sessions for linking İmaChat Web."
     }
   }
 }

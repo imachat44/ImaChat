@@ -438,7 +438,7 @@ class ChatRepository(
                 "memberUids" to effectiveMemberUids,
                 "text" to text.trim().take(4000),
                 "messageType" to messageType.name,
-                "mediaUrl" to mediaUrl?.takeIf { it.length <= 350000 },
+                "mediaUrl" to mediaUrl?.takeIf { it.length <= 900000 },
                 "mediaName" to mediaName?.take(150),
                 "mediaDurationSec" to mediaDurationSec,
                 "pollQuestion" to pollQuestion?.take(300),

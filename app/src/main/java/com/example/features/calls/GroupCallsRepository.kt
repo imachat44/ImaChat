@@ -3,6 +3,7 @@ package com.example.features.calls
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.CallIceCandidate
+import com.example.core.model.CallInvite
 import com.example.core.model.CallMediaType
 import com.example.core.model.ChatRoom
 import com.example.core.model.GroupCallPeerSignal
@@ -11,6 +12,7 @@ import com.example.core.model.GroupVoiceCall
 import com.example.core.model.MessageType
 import com.example.core.model.NotificationType
 import com.example.core.model.PublicProfile
+import com.example.core.util.InviteLinkUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -574,6 +576,289 @@ class GroupCallsRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, colRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCallLinkInvite(
+        starter: PublicProfile,
+        title: String,
+        mediaType: CallMediaType
+    ): Result<Pair<CallInvite, GroupVoiceCall>> {
+        val uid = requireUid()
+        val callRef = db.collection("group_calls").document()
+        val inviteCode = InviteLinkUtils.generateCode(12)
+        val inviteRef = db.collection("call_invites").document(inviteCode)
+        val adHocChatId = "link_${callRef.id}".take(128)
+        val safeTitle = title.trim().ifBlank {
+            if (mediaType == CallMediaType.VIDEO) "Görüntülü Arama Bağlantısı" else "Sesli Arama Bağlantısı"
+        }.take(80)
+        val starterDisplay = starter.displayName.ifBlank { starter.username }.ifBlank { "Kullanıcı" }.take(60)
+        val starterUsername = starter.username.ifBlank { "kullanici" }.take(30)
+        val starterPhoto = starter.photoUrl.takeIf { it.length <= 350000 }.orEmpty()
+        val summaries = mapOf(uid to buildProfileSummary(starter.copy(uid = uid)))
+
+        val callPayload = hashMapOf<String, Any?>(
+            "chatId" to adHocChatId,
+            "groupName" to safeTitle,
+            "groupPhotoUrl" to starterPhoto,
+            "starterUid" to uid,
+            "starterUsername" to starterUsername,
+            "starterDisplayName" to starterDisplay,
+            "starterPhotoUrl" to starterPhoto,
+            "mediaType" to mediaType.name,
+            "participantUids" to listOf(uid),
+            "joinedUids" to emptyList<String>(),
+            "declinedUids" to emptyList<String>(),
+            "memberSummaries" to summaries,
+            "status" to GroupCallStatus.ACTIVE.name,
+            "durationSec" to 0L,
+            "inviteCode" to inviteCode,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val invitePayload = hashMapOf<String, Any>(
+            "inviteCode" to inviteCode,
+            "callId" to callRef.id,
+            "title" to safeTitle,
+            "mediaType" to mediaType.name,
+            "hostUid" to uid,
+            "hostUsername" to starterUsername,
+            "hostDisplayName" to starterDisplay,
+            "hostPhotoUrl" to starterPhoto,
+            "active" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            val batch = db.batch()
+            batch.set(callRef, callPayload)
+            batch.set(inviteRef, invitePayload)
+            batch.commit().await()
+            val createdCall = GroupVoiceCall(
+                id = callRef.id,
+                chatId = adHocChatId,
+                groupName = safeTitle,
+                groupPhotoUrl = starterPhoto,
+                starterUid = uid,
+                starterUsername = starterUsername,
+                starterDisplayName = starterDisplay,
+                starterPhotoUrl = starterPhoto,
+                mediaType = mediaType.name,
+                participantUids = listOf(uid),
+                joinedUids = emptyList(),
+                declinedUids = emptyList(),
+                memberSummaries = summaries,
+                status = GroupCallStatus.ACTIVE.name,
+                inviteCode = inviteCode
+            )
+            val createdInvite = CallInvite(
+                id = inviteCode,
+                inviteCode = inviteCode,
+                callId = callRef.id,
+                title = safeTitle,
+                mediaType = mediaType.name,
+                hostUid = uid,
+                hostUsername = starterUsername,
+                hostDisplayName = starterDisplay,
+                hostPhotoUrl = starterPhoto,
+                active = true
+            )
+            Result.success(createdInvite to createdCall)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createInviteForActiveCall(
+        call: GroupVoiceCall,
+        starter: PublicProfile
+    ): Result<CallInvite> {
+        val uid = requireUid()
+        if (call.status == GroupCallStatus.ENDED.name) {
+            return Result.failure(IllegalStateException("Sona ermiş arama için bağlantı oluşturulamaz."))
+        }
+        return try {
+            val existingCode = call.inviteCode.trim()
+            if (existingCode.length in 8..32) {
+                val snap = db.collection("call_invites").document(existingCode).get().await()
+                val existing = snap.toObject(CallInvite::class.java)?.copy(id = snap.id)
+                if (existing != null && existing.active && existing.callId == call.id) {
+                    return Result.success(existing)
+                }
+            }
+            val newCode = InviteLinkUtils.generateCode(12)
+            val safeTitle = call.groupName.trim().ifBlank { "İmaChat Araması" }.take(80)
+            val safeMediaType = if (call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)) {
+                CallMediaType.VIDEO.name
+            } else {
+                CallMediaType.AUDIO.name
+            }
+            val hostDisplay = starter.displayName.ifBlank { starter.username }.ifBlank { "Kullanıcı" }.take(60)
+            val hostUsername = starter.username.ifBlank { "kullanici" }.take(30)
+            val hostPhoto = starter.photoUrl.takeIf { it.length <= 350000 }.orEmpty()
+            val inviteRef = db.collection("call_invites").document(newCode)
+            val callRef = db.collection("group_calls").document(call.id)
+            val batch = db.batch()
+            batch.set(
+                inviteRef,
+                hashMapOf<String, Any>(
+                    "inviteCode" to newCode,
+                    "callId" to call.id,
+                    "title" to safeTitle,
+                    "mediaType" to safeMediaType,
+                    "hostUid" to uid,
+                    "hostUsername" to hostUsername,
+                    "hostDisplayName" to hostDisplay,
+                    "hostPhotoUrl" to hostPhoto,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                callRef,
+                mapOf(
+                    "inviteCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(
+                CallInvite(
+                    id = newCode,
+                    inviteCode = newCode,
+                    callId = call.id,
+                    title = safeTitle,
+                    mediaType = safeMediaType,
+                    hostUid = uid,
+                    hostUsername = hostUsername,
+                    hostDisplayName = hostDisplay,
+                    hostPhotoUrl = hostPhoto,
+                    active = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "call_invites")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun lookupCallInvite(rawInput: String): Result<CallInvite> {
+        val code = InviteLinkUtils.extractRawCodeOrFromUrl(rawInput, "call")
+            ?: return Result.failure(IllegalArgumentException("Geçersiz arama bağlantısı veya kodu."))
+        val path = "call_invites/$code"
+        return try {
+            requireUid()
+            val inviteSnap = db.collection("call_invites").document(code).get().await()
+            if (!inviteSnap.exists()) {
+                return Result.failure(IllegalStateException("Arama bağlantısı bulunamadı."))
+            }
+            val invite = inviteSnap.toObject(CallInvite::class.java)?.copy(id = inviteSnap.id)
+                ?: return Result.failure(IllegalStateException("Arama bağlantısı okunamadı."))
+            if (!invite.active) {
+                return Result.failure(IllegalStateException("Bu arama bağlantısı iptal edilmiş."))
+            }
+            val callSnap = db.collection("group_calls").document(invite.callId).get().await()
+            if (!callSnap.exists()) {
+                return Result.failure(IllegalStateException("Arama artık mevcut değil."))
+            }
+            val call = callSnap.toObject(GroupVoiceCall::class.java)?.copy(id = callSnap.id)
+                ?: return Result.failure(IllegalStateException("Arama bilgileri okunamadı."))
+            if (call.status == GroupCallStatus.ENDED.name) {
+                return Result.failure(IllegalStateException("Bu arama sona ermiş."))
+            }
+            Result.success(invite)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinGroupCallByInvite(
+        invite: CallInvite,
+        joiner: PublicProfile
+    ): Result<GroupVoiceCall> {
+        val uid = requireUid()
+        val callRef = db.collection("group_calls").document(invite.callId)
+        return try {
+            val snap = callRef.get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Arama artık mevcut değil."))
+            }
+            val liveCall = snap.toObject(GroupVoiceCall::class.java)?.copy(id = snap.id)
+                ?: return Result.failure(IllegalStateException("Arama bilgileri okunamadı."))
+            if (liveCall.status == GroupCallStatus.ENDED.name) {
+                return Result.failure(IllegalStateException("Bu arama sona ermiş."))
+            }
+            val alreadyParticipant = uid in liveCall.participantUids
+            val updatedParticipants = if (alreadyParticipant) {
+                liveCall.participantUids
+            } else {
+                if (liveCall.participantUids.size >= 50) {
+                    return Result.failure(IllegalStateException("Bu arama katılımcı sınırına ulaştı."))
+                }
+                liveCall.participantUids + uid
+            }
+            val updatedJoined = (liveCall.joinedUids + uid).distinct()
+            val updatedDeclined = liveCall.declinedUids.filter { it != uid }
+            val updatedSummaries = liveCall.memberSummaries.toMutableMap()
+            updatedSummaries[uid] = buildProfileSummary(joiner.copy(uid = uid))
+
+            callRef.update(
+                mapOf(
+                    "participantUids" to updatedParticipants,
+                    "memberSummaries" to updatedSummaries,
+                    "joinedUids" to updatedJoined,
+                    "declinedUids" to updatedDeclined,
+                    "status" to GroupCallStatus.ACTIVE.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(
+                liveCall.copy(
+                    participantUids = updatedParticipants,
+                    memberSummaries = updatedSummaries,
+                    joinedUids = updatedJoined,
+                    declinedUids = updatedDeclined,
+                    status = GroupCallStatus.ACTIVE.name
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeCallInvite(inviteCode: String): Result<Unit> {
+        val clean = inviteCode.trim()
+        if (clean.length !in 8..32) {
+            return Result.failure(IllegalArgumentException("Geçersiz arama bağlantısı kodu."))
+        }
+        val path = "call_invites/$clean"
+        return try {
+            requireUid()
+            db.document(path).update(
+                mapOf(
+                    "active" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

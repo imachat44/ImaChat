@@ -416,8 +416,8 @@ fun PostCommentsSheet(
             if (!post.allowComments) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = PurpleAccent.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.25f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
@@ -429,14 +429,14 @@ fun PostCommentsSheet(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = PurpleAccent,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Bu gönderide yorum yapma gönderi sahibi tarafından kapatılmış.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PurpleAccent,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
                         )
                     }

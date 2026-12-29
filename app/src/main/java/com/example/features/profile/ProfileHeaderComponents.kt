@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -64,6 +68,8 @@ data class ProfileStatItem(
     val count: Int,
     val label: String,
     val accentColor: Color = PrimaryBlue,
+    val icon: ImageVector? = null,
+    val liveEditKey: String? = null,
     val onClick: () -> Unit
 )
 
@@ -75,7 +81,7 @@ data class ProfileStatItem(
 fun ProfileHeroBanner(
     coverUrl: String,
     coverContentDescription: String,
-    bannerHeight: Dp = 196.dp,
+    bannerHeight: Dp? = null,
     leadingOverlay: @Composable (() -> Unit)? = null,
     titleOverlay: @Composable (() -> Unit)? = null,
     trailingOverlay: @Composable RowScope.() -> Unit = {},
@@ -86,19 +92,32 @@ fun ProfileHeroBanner(
     val surfaceBg = MaterialTheme.colorScheme.background
     val curveOverlap = 26.dp
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        // Adapt cover height across devices using Facebook cover photo proportions:
+        // Mobile (640x360 -> 16:9 = 0.5625) interpolating smoothly to Desktop/Tablet (820x312 -> 0.3805).
+        val widthDp = maxWidth.value
+        val facebookRatio = when {
+            widthDp <= 600f -> 360f / 640f
+            widthDp >= 840f -> 312f / 820f
+            else -> {
+                val t = (widthDp - 600f) / (840f - 600f)
+                (360f / 640f) + t * ((312f / 820f) - (360f / 640f))
+            }
+        }
+        val effectiveBannerHeight = bannerHeight ?: (maxWidth * facebookRatio).coerceIn(190.dp, 320.dp)
+
         // Cover visual layer extending behind status bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(bannerHeight)
+                .height(effectiveBannerHeight)
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
                             Color(0xFF163D7A),
                             PrimaryBlue,
                             Turquoise.copy(alpha = 0.88f),
-                            PurpleAccent
+                            Color(0xFF0E7490)
                         ),
                         start = Offset(0f, 0f),
                         end = Offset(1100f, 650f)
@@ -176,7 +195,7 @@ fun ProfileHeroBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = bannerHeight - curveOverlap)
+                .padding(top = effectiveBannerHeight - curveOverlap)
                 .height(66.dp)
                 .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .background(surfaceBg)
@@ -213,7 +232,7 @@ fun ProfileHeroBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = bannerHeight - 62.dp)
+                .padding(top = effectiveBannerHeight - 62.dp)
         ) {
             avatarContent()
             if (seamTrailingContent != null) {
@@ -248,7 +267,6 @@ fun ProfileOverlayIconButton(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .size(48.dp)
-            .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -256,41 +274,63 @@ fun ProfileOverlayIconButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        BadgedBox(
-            badge = {
-                if (badgeCount > 0) {
-                    Badge(containerColor = PurpleAccent, contentColor = Color.White) {
-                        Text(
-                            text = badgeCount.coerceAtMost(99).toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
                 }
-            }
+                .clip(CircleShape)
+                .background(containerColor)
+                .border(
+                    width = 0.9.dp,
+                    color = Color.White.copy(alpha = 0.28f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        if (badgeCount > 0) {
+            val badgeText = if (badgeCount > 99) "99+" else badgeCount.toString()
+            Surface(
+                shape = CircleShape,
+                color = com.example.ui.theme.ErrorRed,
+                contentColor = Color.White,
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.92f)),
+                shadowElevation = 2.dp,
                 modifier = Modifier
-                    .size(40.dp)
+                    .align(Alignment.TopEnd)
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
+                        translationX = 4.dp.toPx()
+                        translationY = (-1).dp.toPx()
                     }
-                    .clip(CircleShape)
-                    .background(containerColor)
-                    .border(
-                        width = 0.9.dp,
-                        color = Color.White.copy(alpha = 0.28f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = tint,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(
+                        horizontal = if (badgeText.length > 1) 5.dp else 5.5.dp,
+                        vertical = 1.dp
+                    )
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -384,71 +424,92 @@ fun ProfileUsernameChip(
 }
 
 /**
- * Soft elevated stats bar with tabular numbers and crisp hairline dividers.
+ * Clean, minimal single-surface stats strip with tabular numbers and slim hairline dividers.
  */
 @Composable
 fun ProfileStatsStrip(
     items: List<ProfileStatItem>,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val containerColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
+    val dividerColor = if (isDark) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
+    }
+    val countColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val labelColor = if (isDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(0.8.dp, borderColor),
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            PrimaryBlue.copy(alpha = 0.04f),
-                            Color.Transparent,
-                            Turquoise.copy(alpha = 0.04f)
-                        )
-                    )
-                )
-                .padding(horizontal = 6.dp, vertical = 12.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEachIndexed { index, item ->
-                if (index > 0) {
+                LiveEditableSpot(
+                    key = item.liveEditKey,
+                    label = if (item.liveEditKey == null) item.label else null,
+                    group = "Profil",
+                    colorRole = if (isDark) LiveColorRole.SURFACE_DARK else LiveColorRole.SURFACE_LIGHT,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = item.onClick)
+                            .padding(vertical = 10.dp, horizontal = 6.dp)
+                    ) {
+                        Text(
+                            text = formatProfileStatCount(item.count),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                fontFeatureSettings = "tnum",
+                                letterSpacing = (-0.3).sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = countColor,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = labelColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (index < items.lastIndex) {
                     Box(
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(34.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    )
-                }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = item.onClick)
-                        .padding(vertical = 6.dp, horizontal = 4.dp)
-                ) {
-                    Text(
-                        text = formatProfileStatCount(item.count),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFeatureSettings = "tnum",
-                            letterSpacing = (-0.4).sp
-                        ),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = item.accentColor,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            .width(0.8.dp)
+                            .height(28.dp)
+                            .background(dividerColor)
                     )
                 }
             }

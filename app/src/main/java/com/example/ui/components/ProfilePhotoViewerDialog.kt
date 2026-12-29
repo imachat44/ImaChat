@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -281,7 +283,7 @@ fun ProfilePhotoViewerDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Star,
                                         contentDescription = null,
-                                        tint = Color(0xFFFDE047),
+                                        tint = Color.White,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Text(
@@ -320,6 +322,8 @@ fun ProfilePhotoViewerDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 22.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -358,7 +362,7 @@ fun ProfilePhotoViewerDialog(
                                         Icon(
                                             imageVector = Icons.Rounded.Star,
                                             contentDescription = "Ana fotoğraf",
-                                            tint = Color(0xFFFDE047),
+                                            tint = Color.White,
                                             modifier = Modifier.size(10.dp)
                                         )
                                     }

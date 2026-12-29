@@ -14,6 +14,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.MediaScannerConnection
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -22,6 +23,9 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
@@ -436,7 +440,7 @@ object MediaUtils {
 
     private val videoFrameCache = LruCache<String, Bitmap>(24)
 
-    fun encodeVideoFileToDataUrlIfSmall(file: File, maxBytes: Int = 240_000): String? {
+    fun encodeVideoFileToDataUrlIfSmall(file: File, maxBytes: Int = 650_000): String? {
         return try {
             if (!file.exists() || file.length() <= 0L || file.length() > maxBytes) return null
             val bytes = file.readBytes()
@@ -549,7 +553,7 @@ object MediaUtils {
     fun encodeAudioFileToDataUrl(file: File): String? {
         return try {
             val bytes = file.readBytes()
-            if (bytes.size > 240_000) return null
+            if (bytes.size > 650_000) return null
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             "data:audio/mp4;base64,$b64"
         } catch (_: Exception) {
@@ -790,7 +794,7 @@ object MediaUtils {
     fun encodeFileToDataUrl(file: File, mimeType: String = "application/octet-stream"): String? {
         return try {
             if (!file.exists() || file.length() <= 0L) return null
-            if (file.length() > 220_000L) return null
+            if (file.length() > 650_000L) return null
             val bytes = file.readBytes()
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             val safeMime = mimeType.ifBlank { "application/octet-stream" }
@@ -927,13 +931,31 @@ object MediaUtils {
 
 }
 
+data class RecordedVoiceDraft(
+    val file: File,
+    val durationMs: Long,
+    val amplitudes: List<Float>
+)
+
+data class VoicePlaybackState(
+    val activeKey: String? = null,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val speed: Float = 1.0f,
+    val error: String? = null
+)
+
 class VoiceRecorderHelper(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
     private var startedAtMs: Long = 0L
+    private val amplitudeSamples = mutableListOf<Float>()
 
     fun startRecording(): Boolean {
         return try {
+            stopAndRelease()
+            amplitudeSamples.clear()
             val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
             outputFile = file
             val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -959,21 +981,59 @@ class VoiceRecorderHelper(private val context: Context) {
         }
     }
 
+    fun sampleAmplitude(): Float {
+        val raw = try {
+            recorder?.maxAmplitude ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        val normalized = kotlin.math.sqrt((raw / 18000f).coerceIn(0f, 1f)).coerceIn(0.12f, 1f)
+        amplitudeSamples.add(normalized)
+        return normalized
+    }
+
+    fun elapsedMs(): Long {
+        if (startedAtMs <= 0L) return 0L
+        return (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+    }
+
     fun stopRecording(): Pair<File, Long>? {
+        val draft = stopRecordingDetailed() ?: return null
+        return draft.file to (draft.durationMs / 1000L).coerceAtLeast(1L)
+    }
+
+    fun stopRecordingDetailed(): RecordedVoiceDraft? {
         return try {
             recorder?.apply {
                 stop()
                 release()
             }
             recorder = null
-            val durationSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).coerceAtLeast(1L)
+            val fallbackMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(500L)
             val file = outputFile ?: return null
-            if (!file.exists()) return null
-            file to durationSec
+            if (!file.exists() || file.length() == 0L) return null
+            val realDurationMs = extractAudioDurationMs(file) ?: fallbackMs
+            val bars = resampleAmplitudes(amplitudeSamples, 44, file.name.hashCode())
+            amplitudeSamples.clear()
+            RecordedVoiceDraft(
+                file = file,
+                durationMs = realDurationMs.coerceAtLeast(400L),
+                amplitudes = bars
+            )
         } catch (_: Exception) {
-            stopAndRelease()
+            cancelRecording()
             null
         }
+    }
+
+    fun cancelRecording() {
+        stopAndRelease()
+        amplitudeSamples.clear()
+        try {
+            outputFile?.delete()
+        } catch (_: Exception) {
+        }
+        outputFile = null
     }
 
     fun stopAndRelease() {
@@ -983,35 +1043,166 @@ class VoiceRecorderHelper(private val context: Context) {
         }
         recorder = null
     }
+
+    private fun extractAudioDurationMs(file: File): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?.takeIf { it > 0L }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun resampleAmplitudes(raw: List<Float>, targetCount: Int, seed: Int): List<Float> {
+        if (raw.isEmpty()) {
+            val rng = java.util.Random(seed.toLong())
+            return List(targetCount) { idx ->
+                val wave = kotlin.math.sin(idx * 0.45).toFloat() * 0.2f
+                (0.32f + wave + rng.nextFloat() * 0.38f).coerceIn(0.14f, 0.96f)
+            }
+        }
+        if (raw.size == targetCount) return raw
+        return List(targetCount) { i ->
+            if (raw.size < targetCount) {
+                val pos = i.toFloat() / (targetCount - 1).coerceAtLeast(1) * (raw.size - 1)
+                val lo = pos.toInt().coerceIn(0, raw.lastIndex)
+                val hi = (lo + 1).coerceIn(0, raw.lastIndex)
+                val frac = pos - lo
+                (raw[lo] * (1f - frac) + raw[hi] * frac).coerceIn(0.14f, 1f)
+            } else {
+                val start = (i * raw.size) / targetCount
+                val end = (((i + 1) * raw.size) / targetCount).coerceAtLeast(start + 1).coerceAtMost(raw.size)
+                raw.subList(start, end).maxOrNull()?.coerceIn(0.14f, 1f) ?: 0.2f
+            }
+        }
+    }
 }
 
 class VoicePlayerHelper(private val context: Context) {
     private var player: MediaPlayer? = null
     private var currentKey: String? = null
+    private var currentSpeed: Float = 1.0f
+    private var activeRangeStartMs: Long = 0L
+    private var activeRangeEndMs: Long? = null
+    private val pendingSeekMs = mutableMapOf<String, Long>()
+    private var completionCallback: (() -> Unit)? = null
+
+    private val _playbackState = MutableStateFlow(VoicePlaybackState())
+    val playbackState: StateFlow<VoicePlaybackState> = _playbackState.asStateFlow()
+
+    val availableSpeeds: List<Float> = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+
+    fun currentSpeed(): Float = currentSpeed
+
+    fun getPendingSeekMs(key: String): Long? = pendingSeekMs[key]
+
+    fun cycleSpeed(): Float {
+        val idx = availableSpeeds.indexOfFirst { kotlin.math.abs(it - currentSpeed) < 0.01f }
+        val next = availableSpeeds[(idx + 1) % availableSpeeds.size]
+        setSpeed(next)
+        return next
+    }
+
+    fun setSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        currentSpeed = clamped
+        _playbackState.value = _playbackState.value.copy(speed = clamped)
+        val mp = player ?: return
+        // Apply playbackParams only while actively playing so Android does not auto-resume a paused player
+        if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+            applySpeedToPlayer(mp, clamped)
+        }
+    }
+
+    private fun applySpeedToPlayer(mp: MediaPlayer, speed: Float) {
+        runCatching {
+            val params = try {
+                mp.playbackParams
+            } catch (_: Exception) {
+                PlaybackParams()
+            }
+            params.speed = speed
+            mp.playbackParams = params
+        }
+    }
 
     fun togglePlay(
         key: String,
         mediaUrl: String,
+        fallbackDurationMs: Long = 0L,
+        rangeStartMs: Long = 0L,
+        rangeEndMs: Long? = null,
+        onCompletion: () -> Unit = {},
+        onError: () -> Unit = {}
+    ): Boolean {
+        val mp = player
+        if (currentKey == key && mp != null) {
+            return if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                pause()
+                false
+            } else {
+                activeRangeStartMs = rangeStartMs.coerceAtLeast(0L)
+                activeRangeEndMs = rangeEndMs
+                completionCallback = onCompletion
+                val duration = runCatching { mp.duration.toLong() }.getOrDefault(fallbackDurationMs).coerceAtLeast(0L)
+                val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+                val effectiveEnd = rangeEndMs ?: duration
+                val resumeAt = when {
+                    pos < activeRangeStartMs -> activeRangeStartMs
+                    effectiveEnd > 0L && pos >= effectiveEnd - 60L -> activeRangeStartMs
+                    else -> pos
+                }
+                if (resumeAt != pos) {
+                    runCatching { mp.seekTo(resumeAt.toInt()) }
+                }
+                applySpeedToPlayer(mp, currentSpeed)
+                val started = runCatching { mp.start() }.isSuccess
+                if (started) {
+                    _playbackState.value = _playbackState.value.copy(
+                        activeKey = key,
+                        isPlaying = true,
+                        positionMs = resumeAt,
+                        durationMs = if (duration > 0L) duration else fallbackDurationMs,
+                        speed = currentSpeed,
+                        error = null
+                    )
+                }
+                started
+            }
+        }
+        return startFresh(
+            key = key,
+            mediaUrl = mediaUrl,
+            fallbackDurationMs = fallbackDurationMs,
+            rangeStartMs = rangeStartMs,
+            rangeEndMs = rangeEndMs,
+            onCompletion = onCompletion,
+            onError = onError
+        )
+    }
+
+    private fun startFresh(
+        key: String,
+        mediaUrl: String,
+        fallbackDurationMs: Long,
+        rangeStartMs: Long,
+        rangeEndMs: Long?,
         onCompletion: () -> Unit,
         onError: () -> Unit
     ): Boolean {
-        if (currentKey == key && player?.isPlaying == true) {
-            stop()
-            return false
-        }
         stop()
         return try {
-            val playablePath = if (mediaUrl.startsWith("data:audio")) {
-                val b64 = mediaUrl.substringAfter("base64,", "")
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                val temp = File(context.cacheDir, "play_${key.hashCode()}.m4a")
-                temp.writeBytes(bytes)
-                temp.absolutePath
-            } else if (mediaUrl.startsWith("file:")) {
-                mediaUrl.toUri().path ?: mediaUrl
-            } else {
-                mediaUrl
-            }
+            val playablePath = resolvePlayablePath(key, mediaUrl)
+            activeRangeStartMs = rangeStartMs.coerceAtLeast(0L)
+            activeRangeEndMs = rangeEndMs
+            completionCallback = onCompletion
             val mp = MediaPlayer().apply {
                 setDataSource(playablePath)
                 setOnCompletionListener {
@@ -1020,20 +1211,100 @@ class VoicePlayerHelper(private val context: Context) {
                 }
                 setOnErrorListener { _, _, _ ->
                     stop()
+                    _playbackState.value = _playbackState.value.copy(error = "Ses oynatılamadı.")
                     onError()
                     true
                 }
                 prepare()
-                start()
             }
+            val duration = runCatching { mp.duration.toLong() }.getOrDefault(0L)
+                .takeIf { it > 0L } ?: fallbackDurationMs
+            val initialPos = (pendingSeekMs.remove(key) ?: rangeStartMs).coerceIn(
+                activeRangeStartMs,
+                (rangeEndMs ?: duration).coerceAtLeast(activeRangeStartMs)
+            )
+            if (initialPos > 0L) {
+                runCatching { mp.seekTo(initialPos.toInt()) }
+            }
+            applySpeedToPlayer(mp, currentSpeed)
+            mp.start()
             player = mp
             currentKey = key
+            _playbackState.value = VoicePlaybackState(
+                activeKey = key,
+                isPlaying = true,
+                positionMs = initialPos,
+                durationMs = duration,
+                speed = currentSpeed,
+                error = null
+            )
             true
         } catch (_: Exception) {
             stop()
+            _playbackState.value = _playbackState.value.copy(error = "Ses dosyası açılamadı.")
             onError()
             false
         }
+    }
+
+    fun seekTo(key: String, positionMs: Long, totalDurationMs: Long = 0L) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val mp = player
+        if (currentKey == key && mp != null) {
+            val duration = runCatching { mp.duration.toLong() }.getOrDefault(0L)
+                .takeIf { it > 0L } ?: totalDurationMs
+            val clamped = if (duration > 0L) safePos.coerceIn(0L, duration) else safePos
+            runCatching { mp.seekTo(clamped.toInt()) }
+            _playbackState.value = _playbackState.value.copy(
+                positionMs = clamped,
+                durationMs = duration
+            )
+        } else {
+            val clamped = if (totalDurationMs > 0L) safePos.coerceIn(0L, totalDurationMs) else safePos
+            pendingSeekMs[key] = clamped
+        }
+    }
+
+    fun refreshProgress() {
+        val mp = player ?: return
+        val key = currentKey ?: return
+        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (!isPlaying) return
+        val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+        val dur = runCatching { mp.duration.toLong() }.getOrDefault(_playbackState.value.durationMs)
+            .coerceAtLeast(_playbackState.value.durationMs)
+        val endLimit = activeRangeEndMs
+        if (endLimit != null && endLimit > activeRangeStartMs && pos >= endLimit - 20L) {
+            runCatching { mp.pause() }
+            runCatching { mp.seekTo(activeRangeStartMs.toInt()) }
+            _playbackState.value = _playbackState.value.copy(
+                activeKey = key,
+                isPlaying = false,
+                positionMs = activeRangeStartMs,
+                durationMs = dur
+            )
+            completionCallback?.invoke()
+            return
+        }
+        _playbackState.value = _playbackState.value.copy(
+            activeKey = key,
+            isPlaying = true,
+            positionMs = pos,
+            durationMs = dur,
+            speed = currentSpeed
+        )
+    }
+
+    fun pause() {
+        val mp = player ?: return
+        val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(_playbackState.value.positionMs)
+        runCatching {
+            if (mp.isPlaying) mp.pause()
+        }
+        _playbackState.value = _playbackState.value.copy(
+            isPlaying = false,
+            positionMs = pos
+        )
     }
 
     fun stop() {
@@ -1047,6 +1318,37 @@ class VoicePlayerHelper(private val context: Context) {
         }
         player = null
         currentKey = null
+        activeRangeStartMs = 0L
+        activeRangeEndMs = null
+        completionCallback = null
+        _playbackState.value = VoicePlaybackState(speed = currentSpeed)
+    }
+
+    private fun resolvePlayablePath(key: String, mediaUrl: String): String {
+        if (mediaUrl.startsWith("data:audio", ignoreCase = true)) {
+            val header = mediaUrl.substringAfter("data:", "").substringBefore(',')
+            val mime = header.substringBefore(';').trim().lowercase(Locale.ROOT)
+            val ext = when {
+                mime.contains("webm") -> "webm"
+                mime.contains("ogg") || mime.contains("opus") -> "ogg"
+                mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+                mime.contains("wav") -> "wav"
+                mime.contains("3gp") -> "3gp"
+                else -> "m4a"
+            }
+            val b64 = mediaUrl.substringAfter("base64,", "")
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val temp = File(context.cacheDir, "play_${key.hashCode()}_${bytes.size}.$ext")
+            if (!temp.exists() || temp.length() != bytes.size.toLong()) {
+                temp.writeBytes(bytes)
+            }
+            return temp.absolutePath
+        }
+        return if (mediaUrl.startsWith("file:")) {
+            mediaUrl.toUri().path ?: mediaUrl
+        } else {
+            mediaUrl
+        }
     }
 }
 

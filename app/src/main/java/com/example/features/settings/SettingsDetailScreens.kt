@@ -975,7 +975,7 @@ private fun CallsSettingsContent(
 
     IconActionRowCard(
         icon = Icons.Rounded.Call,
-        iconTint = Color(0xFF10B981),
+        iconTint = Turquoise,
         title = "Sesli Arama (Mikrofon İzni)",
         subtitle = "Sesli görüşmeler için mikrofon iznini yönetmek üzere dokunun",
         testTag = "settings_voice_call_permission_row"
@@ -985,7 +985,7 @@ private fun CallsSettingsContent(
 
     IconActionRowCard(
         icon = Icons.Rounded.Videocam,
-        iconTint = PurpleAccent,
+        iconTint = PrimaryBlue,
         title = "Görüntülü Arama (Kamera İzni)",
         subtitle = "Görüntülü görüşmeler için kamera iznini yönetmek üzere dokunun",
         testTag = "settings_video_call_permission_row"

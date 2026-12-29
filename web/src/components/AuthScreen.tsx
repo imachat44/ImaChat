@@ -1,0 +1,381 @@
+import { useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
+import type { Auth } from "firebase/auth";
+import type { Firestore } from "firebase/firestore";
+import {
+  CheckCircle2,
+  KeyRound,
+  MessageSquare,
+  Moon,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+  Sun,
+} from "lucide-react";
+import {
+  createWebLinkSession,
+  mapAuthError,
+  observeWebLinkSession,
+  signInWithIdentifier,
+  tryCompleteQrSignIn,
+} from "../services/authService";
+import type { WebLinkSession } from "../types";
+
+interface AuthScreenProps {
+  auth: Auth;
+  db: Firestore;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+  notice?: string | null;
+}
+
+export function AuthScreen({
+  auth,
+  db,
+  theme,
+  onToggleTheme,
+  notice,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<"qr" | "password">("qr");
+  const [session, setSession] = useState<WebLinkSession | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(300);
+  const [qrStatusText, setQrStatusText] = useState<string>("");
+  const [qrApprovedHint, setQrApprovedHint] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingSessionId, setPendingSessionId] = useState<string | undefined>(undefined);
+
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const handledApprovalRef = useRef<string | null>(null);
+
+  const startNewQrSession = async () => {
+    setError(null);
+    setQrApprovedHint(null);
+    setQrStatusText("");
+    setQrLoading(true);
+    handledApprovalRef.current = null;
+    try {
+      const created = await createWebLinkSession(db);
+      setSession(created);
+      setSecondsLeft(300);
+      setPendingSessionId(created.sessionId);
+    } catch {
+      setError("QR oturumu oluşturulamadı. İnternet bağlantınızı kontrol edin.");
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode === "qr" && !session) {
+      void startNewQrSession();
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (!session || !qrCanvasRef.current) return;
+    const payload = `imachat-web://link?session=${encodeURIComponent(session.sessionId)}&code=${encodeURIComponent(session.pairingCode)}`;
+    QRCode.toCanvas(qrCanvasRef.current, payload, {
+      width: 212,
+      margin: 1,
+      errorCorrectionLevel: "M",
+      color: { dark: "#0f172a", light: "#ffffff" },
+    }).catch(() => {});
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const unsub = observeWebLinkSession(db, session.sessionId, async (updated) => {
+      if (!updated) return;
+      if (updated.status === "APPROVED" && handledApprovalRef.current !== updated.sessionId) {
+        handledApprovalRef.current = updated.sessionId;
+        setQrStatusText(
+          `${updated.approvedByDisplayName || updated.approvedByUsername || "Telefon"} oturumu onayladı, doğrulanıyor...`
+        );
+        const exchange = await tryCompleteQrSignIn(
+          auth,
+          updated.sessionId,
+          updated.pairingCode
+        );
+        if (!exchange.ok) {
+          setQrStatusText("");
+          setQrApprovedHint(exchange.message);
+          if (updated.approvedByUsername) {
+            setIdentifier(updated.approvedByUsername);
+          }
+          setMode("password");
+        }
+      } else if (updated.status === "REVOKED") {
+        setQrStatusText("Oturum telefondan iptal edildi.");
+        setSession(null);
+      }
+    });
+    return () => unsub();
+  }, [auth, db, session]);
+
+  const handlePasswordSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      await signInWithIdentifier(
+        auth,
+        db,
+        identifier,
+        password,
+        qrApprovedHint ? "QR" : "PASSWORD",
+        qrApprovedHint ? pendingSessionId : undefined
+      );
+    } catch (err) {
+      setError(mapAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = String(secondsLeft % 60).padStart(2, "0");
+
+  return (
+    <div className="auth-page">
+      <div
+        style={{
+          width: "100%",
+          maxWidth: 900,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 18,
+        }}
+      >
+        <div className="auth-brand" style={{ marginBottom: 0 }}>
+          <div className="brand-mark">
+            <MessageSquare size={22} />
+          </div>
+          <div>
+            <h1>İmaChat Web</h1>
+            <p style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+              Telefonunuzla gerçek zamanlı senkronize mesajlaşma
+            </p>
+          </div>
+        </div>
+        <button
+          className="icon-btn"
+          onClick={onToggleTheme}
+          title={theme === "dark" ? "Açık tema" : "Koyu tema"}
+          aria-label={theme === "dark" ? "Açık tema" : "Koyu tema"}
+        >
+          {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+        </button>
+      </div>
+
+      {notice ? (
+        <div className="alert alert-info" style={{ width: "100%", maxWidth: 900, marginBottom: 14 }}>
+          {notice}
+        </div>
+      ) : null}
+
+      <div className="auth-card">
+        <div className="auth-left">
+          <div className="auth-tabs" role="tablist">
+            <button
+              className={`auth-tab ${mode === "qr" ? "active" : ""}`}
+              onClick={() => {
+                setMode("qr");
+                setError(null);
+              }}
+              role="tab"
+              aria-selected={mode === "qr"}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <QrCode size={15} /> QR ile Bağla
+              </span>
+            </button>
+            <button
+              className={`auth-tab ${mode === "password" ? "active" : ""}`}
+              onClick={() => {
+                setMode("password");
+                setError(null);
+              }}
+              role="tab"
+              aria-selected={mode === "password"}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <KeyRound size={15} /> Şifre ile Giriş
+              </span>
+            </button>
+          </div>
+
+          {mode === "qr" ? (
+            <>
+              <div>
+                <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 6 }}>
+                  Telefonunuzu İmaChat Web&apos;e bağlayın
+                </h2>
+                <p style={{ fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+                  Tüm sohbetleriniz, durumlarınız, aramalarınız ve okundu bilgileriniz
+                  aynı hesap üzerinden anında eşitlenir.
+                </p>
+              </div>
+              <div className="step-list">
+                <div className="step-item">
+                  <span className="step-num">1</span>
+                  <span>Telefonunuzda <strong>İmaChat</strong> uygulamasını açın.</span>
+                </div>
+                <div className="step-item">
+                  <span className="step-num">2</span>
+                  <span><strong>Profil → Bağlı Cihazlar</strong> bölümüne dokunun.</span>
+                </div>
+                <div className="step-item">
+                  <span className="step-num">3</span>
+                  <span><strong>QR Kodu Tara</strong> ile sağdaki kodu okutun ya da 8 haneli bağlantı kodunu girin.</span>
+                </div>
+              </div>
+              {qrStatusText ? (
+                <div className="alert alert-info" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <CheckCircle2 size={17} /> {qrStatusText}
+                </div>
+              ) : null}
+              {error ? <div className="alert alert-error">{error}</div> : null}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-muted)", marginTop: "auto" }}>
+                <ShieldCheck size={16} color="var(--primary)" />
+                <span>Bağlı cihazınızı telefonunuzdan tek dokunuşla çıkarabilirsiniz.</span>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={handlePasswordSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div>
+                <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>
+                  Hesabınıza giriş yapın
+                </h2>
+                <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
+                  Mobil uygulamada kullandığınız kullanıcı adı veya e-posta ve şifrenizi girin.
+                </p>
+              </div>
+
+              {qrApprovedHint ? (
+                <div className="alert alert-info">{qrApprovedHint}</div>
+              ) : null}
+              {error ? <div className="alert alert-error">{error}</div> : null}
+
+              <div className="field">
+                <label htmlFor="auth-identifier">Kullanıcı adı veya e-posta</label>
+                <input
+                  id="auth-identifier"
+                  className="input"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="@kullaniciadi veya ornek@mail.com"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="auth-password">Şifre</label>
+                <input
+                  id="auth-password"
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="Şifreniz"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting}
+                style={{ width: "100%", marginTop: 4 }}
+              >
+                {submitting ? "Giriş yapılıyor..." : "Giriş Yap"}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="auth-right">
+          {mode === "qr" ? (
+            <>
+              <div className="qr-frame">
+                {qrLoading ? (
+                  <span style={{ fontSize: 13, color: "#475569" }}>QR hazırlanıyor...</span>
+                ) : (
+                  <canvas ref={qrCanvasRef} />
+                )}
+              </div>
+              {session ? (
+                <>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 6 }}>
+                      Tek kullanımlık bağlantı kodu
+                    </div>
+                    <div className="pairing-code-pill">{session.pairingCode}</div>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                    {secondsLeft > 0
+                      ? `Geçerlilik süresi: ${mins}:${secs}`
+                      : "QR kodunun süresi doldu"}
+                  </div>
+                </>
+              ) : null}
+              <button
+                className="btn btn-secondary"
+                onClick={startNewQrSession}
+                disabled={qrLoading}
+              >
+                <RefreshCw size={15} /> Kodu Yenile
+              </button>
+            </>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, maxWidth: 260 }}>
+              <div
+                style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: 22,
+                  background: "var(--bg-active)",
+                  color: "var(--primary)",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                <ShieldCheck size={34} />
+              </div>
+              <h3 style={{ fontSize: 17, fontWeight: 750 }}>Aynı Hesap, Anlık Senkronizasyon</h3>
+              <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+                Şifrenizle giriş yaptığınızda bu tarayıcı telefonunuzdaki
+                <strong> Bağlı Cihazlar</strong> listesine anında eklenir.
+              </p>
+              <button className="btn btn-secondary" onClick={() => setMode("qr")}>
+                <QrCode size={15} /> QR Kodu Göster
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

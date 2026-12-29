@@ -179,12 +179,12 @@ fun PublicPostsFeedTab(
                     .lazyListScrollbar(listState)
                     .testTag("public_posts_feed_list"),
             contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 8.dp,
-                bottom = 84.dp
+                start = 12.dp,
+                end = 12.dp,
+                top = 10.dp,
+                bottom = 92.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(feedPosts, key = { it.id }) { post ->
                 val isOwner = post.authorUid == currentUid

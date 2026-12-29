@@ -490,8 +490,8 @@ fun ChatInAppCameraDialog(
             val maxHeightDp = maxHeight
             val maxWidthDp = maxWidth
             val usableHeightDp = (maxHeightDp - topInsetDp - bottomInsetDp).coerceAtLeast(240.dp)
-            val isUltraCompactHeight = usableHeightDp < 480.dp
-            val isCompactHeight = usableHeightDp < 660.dp
+            val isUltraCompactHeight = usableHeightDp < 520.dp
+            val isCompactHeight = usableHeightDp < 680.dp
             val isNarrowWidth = maxWidthDp < 360.dp
 
             val shutterOuterSize = when {

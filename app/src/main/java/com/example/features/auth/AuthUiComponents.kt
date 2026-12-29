@@ -611,7 +611,7 @@ internal fun AuthStyledTextField(
     val iconTint by animateColorAsState(
         targetValue = when {
             isFocused -> primary
-            isValidIndicator -> OnlineGreen
+            isValidIndicator -> Turquoise
             else -> idleTint
         },
         animationSpec = tween(180),
@@ -638,7 +638,7 @@ internal fun AuthStyledTextField(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = OnlineGreen,
+                        tint = Turquoise,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -806,9 +806,9 @@ internal fun PasswordStrengthMeter(
     val meterColor by animateColorAsState(
         targetValue = when {
             score <= 1 -> MaterialTheme.colorScheme.error
-            score == 2 -> WarningAmber
+            score == 2 -> Color(0xFF64748B)
             score == 3 -> PrimaryBlue
-            else -> OnlineGreen
+            else -> Turquoise
         },
         animationSpec = tween(220),
         label = "strength_color"
@@ -879,12 +879,12 @@ private fun RequirementChip(
     modifier: Modifier = Modifier
 ) {
     val bg by animateColorAsState(
-        targetValue = if (met) OnlineGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        targetValue = if (met) Turquoise.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         animationSpec = tween(180),
         label = "req_bg"
     )
     val fg by animateColorAsState(
-        targetValue = if (met) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (met) Turquoise else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(180),
         label = "req_fg"
     )

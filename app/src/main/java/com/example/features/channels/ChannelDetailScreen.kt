@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,18 +49,17 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -73,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -92,8 +93,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +118,10 @@ import com.example.core.model.isOfficialImaChatChannel
 import com.example.core.model.safeEnum
 import com.example.features.admin.ChannelModerationPill
 import com.example.core.util.DateFormatUtils
+import com.example.core.util.InviteLinkUtils
 import com.example.core.util.MediaUtils
+import com.example.features.common.ChannelInviteLinkCard
+import com.example.features.common.shareInviteLink
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyStateView
 import android.Manifest
@@ -134,6 +139,7 @@ import com.example.ui.components.PhotoAlbumSelectionBar
 import com.example.ui.components.PhotoAlbumUploadBubble
 import com.example.ui.components.PhotoAlbumViewerItem
 import com.example.ui.components.SkeletonListPlaceholder
+import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.nonDismissingDialogProperties
@@ -146,8 +152,6 @@ import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val CHANNEL_REACTION_EMOJIS = listOf("👍", "❤️", "🔥", "👏", "😂", "😮", "🎉", "🙏")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,6 +200,7 @@ fun ChannelDetailScreen(
     var pendingFileUrl by rememberSaveable { mutableStateOf("") }
     var pendingFileName by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var isUpdatingInviteLink by remember { mutableStateOf(false) }
     var viewerAlbumState by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var editingMessage by remember { mutableStateOf<ChannelMessage?>(null) }
     var pendingDeleteAlbumConfirm by remember { mutableStateOf<List<ChannelMessage>?>(null) }
@@ -224,7 +229,8 @@ fun ChannelDetailScreen(
     LaunchedEffect(groupedItems.size, channelPendingUploads.size) {
         val total = groupedItems.size + channelPendingUploads.size
         if (total > 0) {
-            listState.animateScrollToItem(total - 1)
+            val offset = if (channel != null) 1 else 0
+            listState.animateScrollToItem((total + offset - 1).coerceAtLeast(0))
         }
     }
 
@@ -315,7 +321,7 @@ fun ChannelDetailScreen(
                 prepared == null -> Toast.makeText(context, "Dosya yüklenemedi.", Toast.LENGTH_SHORT).show()
                 prepared.first == "TOO_LARGE" -> Toast.makeText(
                     context,
-                    "Dosya çok büyük. Lütfen 200 KB altındaki dosyaları gönderin.",
+                    "Dosya çok büyük. Lütfen 650 KB altındaki dosyaları gönderin.",
                     Toast.LENGTH_LONG
                 ).show()
                 else -> {
@@ -327,75 +333,143 @@ fun ChannelDetailScreen(
         }
     }
 
+    val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("channel_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
-                    }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { showSettingsSheet = true }
-                    ) {
-                        ChannelAvatar(
-                            channel = channel,
-                            size = 38.dp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = channel?.name ?: strings.channelsTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                VerifiedAccountBadge(
-                                    username = if (channel?.isOfficialImaChatChannel() == true) "imachat" else null,
-                                    iconSize = 16.dp
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("channel_back_button")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                        }
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showSettingsSheet = true }
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 1.8.dp,
+                                        brush = Brush.linearGradient(listOf(PrimaryBlue, Turquoise)),
+                                        shape = CircleShape
+                                    )
+                                    .padding(2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ChannelAvatar(
+                                    channel = channel,
+                                    size = 38.dp
                                 )
                             }
-                            Text(
-                                text = "${channel?.subscribersCount ?: 0} ${strings.subscribersLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Turquoise
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = channel?.name ?: strings.channelsTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    VerifiedAccountBadge(
+                                        username = if (channel?.isOfficialImaChatChannel() == true) "imachat" else null,
+                                        iconSize = 16.dp
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Groups,
+                                        contentDescription = null,
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "${channel?.subscribersCount ?: 0} ${strings.subscribersLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Turquoise
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        val activeCh = channel
+                        if (activeCh != null && !isJoined && !isOwner && !isRestricted) {
+                            Button(
+                                onClick = { channelViewModel.joinChannel(activeCh) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(end = 4.dp)
+                            ) {
+                                Text(strings.joinChannel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (activeCh != null && !isRestricted && (isAdmin || activeCh.inviteCode.isNotBlank())) {
+                            TonalActionIconButton(
+                                icon = Icons.Rounded.Share,
+                                contentDescription = "Kanal bağlantısını paylaş",
+                                onClick = {
+                                    val existing = activeCh.inviteCode.trim()
+                                    if (existing.length in 8..32) {
+                                        val url = InviteLinkUtils.buildChannelUrl(existing)
+                                        shareInviteLink(
+                                            context,
+                                            "Kanal bağlantısını paylaş",
+                                            "İmaChat'te \"${activeCh.name}\" kanalına katıl:\n$url"
+                                        )
+                                    } else if (isAdmin && !isUpdatingInviteLink) {
+                                        isUpdatingInviteLink = true
+                                        channelViewModel.createOrGetChannelInvite(
+                                            channel = activeCh,
+                                            onResult = { inv ->
+                                                isUpdatingInviteLink = false
+                                                val url = InviteLinkUtils.buildChannelUrl(inv.inviteCode)
+                                                shareInviteLink(
+                                                    context,
+                                                    "Kanal bağlantısını paylaş",
+                                                    "İmaChat'te \"${activeCh.name}\" kanalına katıl:\n$url"
+                                                )
+                                            },
+                                            onError = { err ->
+                                                isUpdatingInviteLink = false
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("channel_share_topbar_button")
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
-                    }
-                },
-                actions = {
-                    val activeCh = channel
-                    if (activeCh != null && !isJoined && !isOwner && !isRestricted) {
-                        Button(
-                            onClick = { channelViewModel.joinChannel(activeCh) },
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Text(strings.joinChannel, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier.testTag("channel_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isAdmin) Icons.Rounded.Tune else Icons.Rounded.Info,
-                            contentDescription = strings.settingsTitle
+                        TonalActionIconButton(
+                            icon = if (isAdmin) Icons.Rounded.Tune else Icons.Rounded.Info,
+                            contentDescription = strings.settingsTitle,
+                            onClick = { showSettingsSheet = true },
+                            modifier = Modifier.testTag("channel_settings_button")
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                        Spacer(modifier = Modifier.width(6.dp))
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 )
-            )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            }
         }
     ) { padding ->
         Column(
@@ -426,33 +500,19 @@ fun ChannelDetailScreen(
                 }
             }
 
-            Surface(
-                color = PrimaryBlue.copy(alpha = 0.08f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = strings.channelPrivacyNotice,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                PrimaryBlue.copy(alpha = if (isDarkBg) 0.06f else 0.045f),
+                                Color.Transparent,
+                                Turquoise.copy(alpha = if (isDarkBg) 0.04f else 0.03f)
+                            )
+                        )
+                    )
             ) {
                 when (val state = messagesState) {
                     is UiState.Loading -> SkeletonListPlaceholder(count = 5)
@@ -463,16 +523,49 @@ fun ChannelDetailScreen(
                     )
                     is UiState.Success -> {
                         if (groupedItems.isEmpty() && channelPendingUploads.isEmpty()) {
-                            EmptyStateView(
-                                icon = Icons.Rounded.Campaign,
-                                title = channel?.name ?: strings.channelsTitle,
-                                subtitle = if (isAdmin) {
-                                    "İlk kanal paylaşımınızı aşağıdan gönderebilirsiniz."
-                                } else {
-                                    strings.channelOnlyAdminsPost
-                                },
-                                modifier = Modifier.align(Alignment.Center)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                channel?.let { ch ->
+                                    ChannelBroadcastIntroCard(
+                                        channel = ch,
+                                        subscribersLabel = strings.subscribersLabel,
+                                        postsCount = 0
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = PrimaryBlue.copy(alpha = 0.09f),
+                                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.2f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (isAdmin) {
+                                                "İlk kanal paylaşımınızı aşağıdan gönderebilirsiniz."
+                                            } else {
+                                                strings.channelOnlyAdminsPost
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             LazyColumn(
                                 state = listState,
@@ -482,69 +575,132 @@ fun ChannelDetailScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(groupedItems, key = { it.stableKey }) { entry ->
-                                    when (entry) {
-                                        is MediaAlbumMeta.GroupedMediaItem.Single -> {
-                                            val msg = entry.item
-                                            val myReactions by remember(channelId, msg.id) {
-                                                channelViewModel.observeMyReactions(channelId, msg.id)
-                                            }.collectAsStateWithLifecycle(initialValue = emptySet())
-
-                                            ChannelMessageCard(
-                                                message = msg,
-                                                albumMessages = listOf(msg),
-                                                albumCaption = msg.text,
-                                                channel = channel,
-                                                channelName = channel?.name ?: "",
-                                                channelPhotoUrl = channel?.photoUrl,
-                                                isAdmin = isAdmin,
-                                                canEdit = isAdmin && !isRestricted,
-                                                myReactions = myReactions,
-                                                onToggleReaction = { emoji ->
-                                                    channelViewModel.toggleReaction(channelId, msg.id, emoji)
-                                                },
-                                                onEdit = { editingMessage = msg },
-                                                onDelete = {
-                                                    channelViewModel.deleteMessage(channelId, msg.id)
-                                                },
-                                                onOpenAlbumPhoto = { _ ->
-                                                    viewerAlbumState = "single:${msg.id}" to 0
-                                                }
+                                channel?.let { ch ->
+                                    item(key = "channel_intro_header") {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            ChannelBroadcastIntroCard(
+                                                channel = ch,
+                                                subscribersLabel = strings.subscribersLabel,
+                                                postsCount = groupedItems.size
                                             )
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.18f))
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.VisibilityOff,
+                                                        contentDescription = null,
+                                                        tint = PrimaryBlue,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = strings.channelPrivacyNotice,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2
+                                                    )
+                                                }
+                                            }
                                         }
-                                        is MediaAlbumMeta.GroupedMediaItem.Album -> {
-                                            val primaryMsg = entry.items.first()
-                                            val myReactions by remember(channelId, primaryMsg.id) {
-                                                channelViewModel.observeMyReactions(channelId, primaryMsg.id)
-                                            }.collectAsStateWithLifecycle(initialValue = emptySet())
+                                    }
+                                }
 
-                                            ChannelMessageCard(
-                                                message = primaryMsg,
-                                                albumMessages = entry.items,
-                                                albumCaption = entry.caption,
-                                                channel = channel,
-                                                channelName = channel?.name ?: "",
-                                                channelPhotoUrl = channel?.photoUrl,
-                                                isAdmin = isAdmin,
-                                                canEdit = isAdmin && !isRestricted,
-                                                myReactions = myReactions,
-                                                onToggleReaction = { emoji ->
-                                                    channelViewModel.toggleReaction(channelId, primaryMsg.id, emoji)
-                                                },
-                                                onEdit = {
-                                                    editingMessage = entry.items.firstOrNull { it.text.isNotBlank() } ?: primaryMsg
-                                                },
-                                                onDelete = {
-                                                    if (entry.items.size > 1) {
-                                                        pendingDeleteAlbumConfirm = entry.items
-                                                    } else {
-                                                        channelViewModel.deleteMessage(channelId, primaryMsg.id)
+                                items(groupedItems.size, key = { groupedItems[it].stableKey }) { index ->
+                                    val entry = groupedItems[index]
+                                    val currentTs = when (entry) {
+                                        is MediaAlbumMeta.GroupedMediaItem.Single -> entry.item.createdAt
+                                        is MediaAlbumMeta.GroupedMediaItem.Album -> entry.items.firstOrNull()?.createdAt
+                                    }
+                                    val prevTs = if (index > 0) {
+                                        when (val prev = groupedItems[index - 1]) {
+                                            is MediaAlbumMeta.GroupedMediaItem.Single -> prev.item.createdAt
+                                            is MediaAlbumMeta.GroupedMediaItem.Album -> prev.items.firstOrNull()?.createdAt
+                                        }
+                                    } else null
+                                    val currentDateLabel = DateFormatUtils.formatDateSeparator(currentTs)
+                                    val prevDateLabel = if (index > 0) DateFormatUtils.formatDateSeparator(prevTs) else ""
+                                    val showDatePill = currentDateLabel.isNotBlank() && currentDateLabel != prevDateLabel
+
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (showDatePill) {
+                                            ChannelDateSeparatorPill(label = currentDateLabel)
+                                        }
+                                        when (entry) {
+                                            is MediaAlbumMeta.GroupedMediaItem.Single -> {
+                                                val msg = entry.item
+                                                val myReactions by remember(channelId, msg.id) {
+                                                    channelViewModel.observeMyReactions(channelId, msg.id)
+                                                }.collectAsStateWithLifecycle(initialValue = emptySet())
+
+                                                ChannelMessageCard(
+                                                    message = msg,
+                                                    albumMessages = listOf(msg),
+                                                    albumCaption = msg.text,
+                                                    channel = channel,
+                                                    channelName = channel?.name ?: "",
+                                                    channelPhotoUrl = channel?.photoUrl,
+                                                    isAdmin = isAdmin,
+                                                    canEdit = isAdmin && !isRestricted,
+                                                    myReactions = myReactions,
+                                                    onToggleReaction = { emoji ->
+                                                        channelViewModel.toggleReaction(channelId, msg.id, emoji)
+                                                    },
+                                                    onEdit = { editingMessage = msg },
+                                                    onDelete = {
+                                                        channelViewModel.deleteMessage(channelId, msg.id)
+                                                    },
+                                                    onOpenAlbumPhoto = { _ ->
+                                                        viewerAlbumState = "single:${msg.id}" to 0
                                                     }
-                                                },
-                                                onOpenAlbumPhoto = { photoIdx ->
-                                                    viewerAlbumState = "album:${entry.albumId}" to photoIdx
-                                                }
-                                            )
+                                                )
+                                            }
+                                            is MediaAlbumMeta.GroupedMediaItem.Album -> {
+                                                val primaryMsg = entry.items.first()
+                                                val myReactions by remember(channelId, primaryMsg.id) {
+                                                    channelViewModel.observeMyReactions(channelId, primaryMsg.id)
+                                                }.collectAsStateWithLifecycle(initialValue = emptySet())
+
+                                                ChannelMessageCard(
+                                                    message = primaryMsg,
+                                                    albumMessages = entry.items,
+                                                    albumCaption = entry.caption,
+                                                    channel = channel,
+                                                    channelName = channel?.name ?: "",
+                                                    channelPhotoUrl = channel?.photoUrl,
+                                                    isAdmin = isAdmin,
+                                                    canEdit = isAdmin && !isRestricted,
+                                                    myReactions = myReactions,
+                                                    onToggleReaction = { emoji ->
+                                                        channelViewModel.toggleReaction(channelId, primaryMsg.id, emoji)
+                                                    },
+                                                    onEdit = {
+                                                        editingMessage = entry.items.firstOrNull { it.text.isNotBlank() } ?: primaryMsg
+                                                    },
+                                                    onDelete = {
+                                                        if (entry.items.size > 1) {
+                                                            pendingDeleteAlbumConfirm = entry.items
+                                                        } else {
+                                                            channelViewModel.deleteMessage(channelId, primaryMsg.id)
+                                                        }
+                                                    },
+                                                    onOpenAlbumPhoto = { photoIdx ->
+                                                        viewerAlbumState = "album:${entry.albumId}" to photoIdx
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -630,7 +786,7 @@ fun ChannelDetailScreen(
 
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp,
+                    tonalElevation = 3.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -638,29 +794,42 @@ fun ChannelDetailScreen(
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                contentDescription = null,
-                                tint = PrimaryBlue,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "${strings.senderModeLabel}: $activeSenderHint",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = PrimaryBlue
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = PrimaryBlue.copy(alpha = 0.11f),
+                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${strings.senderModeLabel}: $activeSenderHint",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PrimaryBlue
+                                    )
+                                }
+                            }
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .padding(start = 4.dp, end = 10.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -685,7 +854,7 @@ fun ChannelDetailScreen(
                                 },
                                 modifier = Modifier.testTag("channel_attach_file_button")
                             ) {
-                                Icon(Icons.Rounded.AttachFile, contentDescription = "Dosya", tint = PrimaryBlue)
+                                Icon(Icons.Rounded.AttachFile, contentDescription = "Dosya", tint = Turquoise)
                             }
                             OutlinedTextField(
                                 value = inputText,
@@ -693,16 +862,30 @@ fun ChannelDetailScreen(
                                 placeholder = {
                                     Text(
                                         if (selectedPhotoUris.isNotEmpty()) "Açıklama ekle..."
-                                        else strings.writeMessage
+                                        else "Duyuru veya mesaj yaz..."
                                     )
                                 },
                                 maxLines = 4,
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(24.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = if (isDarkBg) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    unfocusedContainerColor = if (isDarkBg) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    focusedBorderColor = PrimaryBlue.copy(alpha = 0.7f),
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("channel_message_input")
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 onClick = {
                                     when {
@@ -732,12 +915,20 @@ fun ChannelDetailScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = PrimaryBlue,
+                                color = Color.Transparent,
+                                shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("channel_send_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
                                         contentDescription = strings.send,
@@ -751,34 +942,52 @@ fun ChannelDetailScreen(
                 }
             } else {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Campaign,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isRestricted) {
-                                "Bu kanal @imachat tarafından kısıtlandığı için şu anda yeni paylaşım yapılamaz."
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isRestricted) {
+                                ErrorRed.copy(alpha = 0.12f)
                             } else {
-                                strings.channelOnlyAdminsPost
+                                MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isRestricted) ErrorRed else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                            border = BorderStroke(
+                                1.dp,
+                                if (isRestricted) ErrorRed.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = if (isRestricted) ErrorRed else PrimaryBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isRestricted) {
+                                        "Bu kanal @imachat tarafından kısıtlandığı için şu anda yeni paylaşım yapılamaz."
+                                    } else {
+                                        strings.channelOnlyAdminsPost
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isRestricted) ErrorRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -819,6 +1028,31 @@ fun ChannelDetailScreen(
                     onDeleted = {
                         showSettingsSheet = false
                         onBack()
+                    }
+                )
+            },
+            isUpdatingInviteLink = isUpdatingInviteLink,
+            onCreateInviteLink = {
+                val activeCh = channel ?: return@ChannelSettingsSheet
+                isUpdatingInviteLink = true
+                channelViewModel.createOrGetChannelInvite(
+                    channel = activeCh,
+                    onResult = { isUpdatingInviteLink = false },
+                    onError = { err ->
+                        isUpdatingInviteLink = false
+                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            },
+            onResetInviteLink = {
+                val activeCh = channel ?: return@ChannelSettingsSheet
+                isUpdatingInviteLink = true
+                channelViewModel.resetChannelInvite(
+                    channel = activeCh,
+                    onResult = { isUpdatingInviteLink = false },
+                    onError = { err ->
+                        isUpdatingInviteLink = false
+                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
                     }
                 )
             }
@@ -981,314 +1215,6 @@ fun ChannelDetailScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChannelMessageCard(
-    message: ChannelMessage,
-    albumMessages: List<ChannelMessage> = listOf(message),
-    albumCaption: String = message.text,
-    channel: Channel?,
-    channelName: String,
-    channelPhotoUrl: String?,
-    isAdmin: Boolean,
-    canEdit: Boolean,
-    myReactions: Set<String>,
-    onToggleReaction: (String) -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenAlbumPhoto: (Int) -> Unit
-) {
-    var showReactionPicker by remember { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ChannelAvatar(
-                    channel = channel,
-                    size = 32.dp,
-                    overridePhotoUrl = channelPhotoUrl
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = channelName,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        VerifiedAccountBadge(
-                            username = if (channel?.isOfficialImaChatChannel() == true) "imachat" else null,
-                            iconSize = 14.dp
-                        )
-                    }
-                    if (message.senderDisplayLabel.isNotBlank()) {
-                        Text(
-                            text = message.senderDisplayLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PrimaryBlue,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = DateFormatUtils.formatMessageTime(message.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (message.edited) {
-                        Text(
-                            text = "düzenlendi",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                        )
-                    }
-                }
-                if (canEdit) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("edit_channel_message_${message.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Düzenle",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                if (isAdmin) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("delete_channel_message_${message.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Sil",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            val isAlbumCard = albumMessages.size > 1 || MediaAlbumMeta.isAlbum(message.mediaName)
-            if (isAlbumCard) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val collageItems = remember(albumMessages) {
-                    albumMessages.map { item ->
-                        val info = MediaAlbumMeta.parse(item.mediaName)
-                        PhotoAlbumViewerItem(
-                            id = item.id,
-                            mediaUrl = item.mediaUrl,
-                            mediaName = MediaAlbumMeta.displayLabel(item.mediaName),
-                            caption = item.text,
-                            aspectRatio = info?.aspectRatio ?: 1f,
-                            canDelete = isAdmin
-                        )
-                    }
-                }
-                PhotoAlbumCollageGrid(
-                    photos = collageItems,
-                    onOpenPhoto = onOpenAlbumPhoto,
-                    cornerRadius = 14.dp
-                )
-            } else if (message.mediaUrl.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val isImage = message.mediaUrl.startsWith("data:image", ignoreCase = true) ||
-                    MediaAlbumMeta.isAlbum(message.mediaName) ||
-                    message.mediaName.lowercase().let { n ->
-                        n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") ||
-                            n.endsWith(".gif") || n.endsWith(".webp")
-                    } || message.mediaName.isBlank()
-                if (isImage && (message.mediaName.isBlank() || message.mediaUrl.startsWith("data:image"))) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(message.mediaUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenAlbumPhoto(0) }
-                    )
-                } else {
-                    val fileContext = LocalContext.current
-                    val scopeFile = rememberCoroutineScope()
-                    Surface(
-                        onClick = {
-                            scopeFile.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    MediaUtils.downloadAndOpenChatFile(
-                                        fileContext,
-                                        message.mediaUrl,
-                                        message.mediaName.ifBlank { "dosya" }
-                                    )
-                                }
-                                result.onFailure { err ->
-                                    Toast.makeText(
-                                        fileContext,
-                                        err.message ?: "Dosya açılamadı.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = PrimaryBlue)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = MediaAlbumMeta.displayLabel(message.mediaName, "Dosya"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "İndir / Aç",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(Icons.Rounded.Download, contentDescription = null, tint = PrimaryBlue)
-                        }
-                    }
-                }
-            }
-
-            if (albumCaption.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val msgContext = LocalContext.current
-                val linked = ChatLinkUtils.buildLinkedMessageText(
-                    text = albumCaption,
-                    linkColor = PrimaryBlue,
-                    clickable = true,
-                    onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(msgContext, url) }
-                )
-                Text(
-                    text = linked,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 16.5.sp,
-                        lineHeight = 23.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val activeCounts = remember(message.reactionCounts) {
-                message.reactionCounts.entries
-                    .filter { it.value > 0L }
-                    .sortedByDescending { it.value }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                activeCounts.forEach { (emoji, count) ->
-                    val isMine = emoji in myReactions
-                    Surface(
-                        onClick = { onToggleReaction(emoji) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isMine) {
-                            PrimaryBlue.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        border = BorderStroke(
-                            width = if (isMine) 1.5.dp else 1.dp,
-                            color = if (isMine) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(text = emoji, fontSize = 20.sp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = count.toString(),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMine) PrimaryBlue else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    onClick = { showReactionPicker = !showReactionPicker },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddReaction,
-                            contentDescription = "Tepki ekle",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = showReactionPicker) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 10.dp)
-                ) {
-                    CHANNEL_REACTION_EMOJIS.forEach { emoji ->
-                        val selected = emoji in myReactions
-                        Surface(
-                            onClick = { onToggleReaction(emoji) },
-                            shape = CircleShape,
-                            color = if (selected) PrimaryBlue.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = if (selected) BorderStroke(1.5.dp, PrimaryBlue) else null,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 21.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1313,7 +1239,10 @@ private fun ChannelSettingsSheet(
     onRemoveAdmin: (String) -> Unit,
     onJoin: () -> Unit,
     onLeave: () -> Unit,
-    onDeleteChannel: () -> Unit
+    onDeleteChannel: () -> Unit,
+    isUpdatingInviteLink: Boolean = false,
+    onCreateInviteLink: () -> Unit = {},
+    onResetInviteLink: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -1527,6 +1456,16 @@ private fun ChannelSettingsSheet(
                     Text(strings.save, fontWeight = FontWeight.Bold)
                 }
 
+                Spacer(modifier = Modifier.height(14.dp))
+                ChannelInviteLinkCard(
+                    channelName = channel.name,
+                    inviteCode = channel.inviteCode,
+                    canManage = isAdmin,
+                    isBusy = isUpdatingInviteLink,
+                    onCreateLink = onCreateInviteLink,
+                    onResetLink = onResetInviteLink
+                )
+
                 Spacer(modifier = Modifier.height(18.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1717,6 +1656,17 @@ private fun ChannelSettingsSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+                if (channel.inviteCode.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    ChannelInviteLinkCard(
+                        channelName = channel.name,
+                        inviteCode = channel.inviteCode,
+                        canManage = false,
+                        isBusy = false,
+                        onCreateLink = {},
+                        onResetLink = {}
+                    )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 if (isJoined) {

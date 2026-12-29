@@ -56,6 +56,7 @@ import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 
 @Composable
@@ -71,7 +72,7 @@ fun ChannelModerationPill(
         isUnlimited -> "Erişim Engeli: Sınırsız"
         else -> "Erişim Engeli: ${channel.moderationDurationLabel} (Bitiş: ${DateFormatUtils.formatFullDateTime(channel.moderatedUntil)})"
     }
-    val tint = if (isClosed) ErrorRed else Color(0xFFD97706)
+    val tint = if (isClosed) ErrorRed else PrimaryBlue
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = tint.copy(alpha = 0.14f),
@@ -188,7 +189,7 @@ fun AdminChannelModerationCard(
                         Button(
                             onClick = onSuspendClick,
                             enabled = !isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("admin_suspend_channel_${channel.id}")
@@ -301,8 +302,8 @@ fun ChannelModerationDialog(
                                 onClick = { selectedDays = option.days },
                                 label = { Text(option.label) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFFD97706).copy(alpha = 0.18f),
-                                    selectedLabelColor = Color(0xFFD97706)
+                                    selectedContainerColor = PrimaryBlue.copy(alpha = 0.18f),
+                                    selectedLabelColor = PrimaryBlue
                                 ),
                                 modifier = Modifier.testTag("channel_suspend_duration_${option.days}")
                             )
@@ -327,7 +328,7 @@ fun ChannelModerationDialog(
                 },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isCloseMode) ErrorRed else Color(0xFFD97706)
+                    containerColor = if (isCloseMode) ErrorRed else PrimaryBlue
                 ),
                 modifier = Modifier.testTag("confirm_channel_moderation_button")
             ) {

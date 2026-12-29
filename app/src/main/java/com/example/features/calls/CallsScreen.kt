@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
@@ -108,6 +109,7 @@ import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.Turquoise
 import com.example.ui.theme.PurpleAccent
 import java.util.Calendar
 import java.util.Date
@@ -162,7 +164,8 @@ fun CallsScreen(
     blockedUids: Set<String>,
     onStartCall: (PublicProfile, isVideo: Boolean) -> Unit,
     onOpenUserProfile: (String) -> Unit,
-    onOpenCallSettings: () -> Unit
+    onOpenCallSettings: () -> Unit,
+    onOpenCreateCallLink: () -> Unit = {}
 ) {
     val history by callsViewModel.callHistory.collectAsStateWithLifecycle()
     val profileByUid = remember(directoryProfiles) { directoryProfiles.associateBy { it.uid } }
@@ -420,7 +423,7 @@ fun CallsScreen(
             if (!isSelectionMode) {
                 FloatingActionButton(
                     onClick = { showNewCallSheet = true },
-                    containerColor = Color(0xFF10B981),
+                    containerColor = PrimaryBlue,
                     contentColor = Color.White,
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.testTag("calls_new_call_fab")
@@ -464,6 +467,68 @@ fun CallsScreen(
                         },
                         modifier = Modifier.testTag("calls_filter_${tab.name.lowercase()}")
                     )
+                }
+            }
+
+            if (!isSelectionMode) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = PrimaryBlue.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenCreateCallLink)
+                        .testTag("calls_create_link_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(PrimaryBlue, Turquoise)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = "Arama bağlantısı oluştur",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Arama bağlantısı oluştur",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Sesli veya görüntülü görüşme bağlantısı paylaşın",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = null,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -685,7 +750,7 @@ private fun CallHistoryRowCard(
     val isMissedForMe = !isOutgoing && isMissedOrRejected
     val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
     val kindLabel = if (isVideo) "Görüntülü" else "Sesli"
-    val accentTint = if (isVideo) PurpleAccent else Color(0xFF10B981)
+    val accentTint = if (isVideo) PrimaryBlue else Turquoise
 
     val statusIcon = when {
         isVideo && isMissedForMe -> Icons.AutoMirrored.Rounded.MissedVideoCall
@@ -695,7 +760,7 @@ private fun CallHistoryRowCard(
     }
     val statusColor = when {
         isMissedForMe -> ErrorRed
-        call.status == CallStatus.ENDED.name || call.status == CallStatus.ACCEPTED.name -> Color(0xFF10B981)
+        call.status == CallStatus.ENDED.name || call.status == CallStatus.ACCEPTED.name -> Turquoise
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusText = when {
@@ -884,7 +949,7 @@ private fun CallHistoryRowCard(
                         DropdownMenuItem(
                             text = { Text("Sesli ara") },
                             leadingIcon = {
-                                Icon(Icons.Rounded.Call, contentDescription = null, tint = Color(0xFF10B981))
+                                Icon(Icons.Rounded.Call, contentDescription = null, tint = Turquoise)
                             },
                             onClick = {
                                 menuExpanded = false
@@ -894,7 +959,7 @@ private fun CallHistoryRowCard(
                         DropdownMenuItem(
                             text = { Text("Görüntülü ara") },
                             leadingIcon = {
-                                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = PurpleAccent)
+                                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = PrimaryBlue)
                             },
                             onClick = {
                                 menuExpanded = false
@@ -1071,13 +1136,13 @@ private fun NewVoiceCallSheet(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF10B981).copy(alpha = 0.14f)),
+                                                .background(Turquoise.copy(alpha = 0.14f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Call,
                                                 contentDescription = "Sesli ara",
-                                                tint = Color(0xFF10B981),
+                                                tint = Turquoise,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
@@ -1090,13 +1155,13 @@ private fun NewVoiceCallSheet(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(PurpleAccent.copy(alpha = 0.14f)),
+                                                .background(PrimaryBlue.copy(alpha = 0.14f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Videocam,
                                                 contentDescription = "Görüntülü ara",
-                                                tint = PurpleAccent,
+                                                tint = PrimaryBlue,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }

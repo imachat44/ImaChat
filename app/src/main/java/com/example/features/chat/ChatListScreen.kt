@@ -104,6 +104,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
@@ -208,7 +210,13 @@ fun ChatListScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            ImaChatHeaderLogo()
+                            LiveEditableSpot(
+                                key = "appName",
+                                colorRole = LiveColorRole.PRIMARY,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                ImaChatHeaderLogo()
+                            }
                             if (totalUnreadHeader > 0L) {
                                 Surface(
                                     shape = RoundedCornerShape(50),
@@ -354,28 +362,34 @@ fun ChatListScreen(
                 )
             },
             floatingActionButton = {
-                Surface(
-                    onClick = { showNewChatSheet = true },
-                    shape = RoundedCornerShape(20.dp),
-                    shadowElevation = 8.dp,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(58.dp)
-                        .testTag("new_chat_fab")
+                LiveEditableSpot(
+                    key = "startNewChat",
+                    colorRole = LiveColorRole.PRIMARY,
+                    shape = RoundedCornerShape(20.dp)
                 ) {
-                    Box(
+                    Surface(
+                        onClick = { showNewChatSheet = true },
+                        shape = RoundedCornerShape(20.dp),
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        color = Color.Transparent,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
-                        contentAlignment = Alignment.Center
+                            .size(58.dp)
+                            .testTag("new_chat_fab")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MapsUgc,
-                            contentDescription = strings.startNewChat,
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MapsUgc,
+                                contentDescription = strings.startNewChat,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -390,10 +404,15 @@ fun ChatListScreen(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
                 )
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(strings.searchChatsHint) },
+                LiveEditableSpot(
+                    key = "searchChatsHint",
+                    colorRole = LiveColorRole.SURFACE_DARK,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchChatsHint) },
                     leadingIcon = {
                         Box(
                             modifier = Modifier
@@ -434,6 +453,7 @@ fun ChatListScreen(
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .testTag("chat_search_input")
                 )
+                }
 
                 when (val state = chatsState) {
                     is UiState.Loading -> SkeletonListPlaceholder(count = 6)
@@ -490,14 +510,6 @@ fun ChatListScreen(
                             }
                         }
 
-                        val activeContacts = remember(directoryProfiles, uid) {
-                            val nowMs = System.currentTimeMillis()
-                            directoryProfiles.filter { profile ->
-                                profile.uid != uid && MentionAndPresenceUtils.isProfileActiveNow(profile, nowMs)
-                            }.sortedByDescending { it.lastSeen?.toDate()?.time ?: 0L }
-                                .take(14)
-                        }
-
                         // Sleek quick filter strip
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -552,93 +564,6 @@ fun ChatListScreen(
                                 .lazyListScrollbar(listState),
                             contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp)
                         ) {
-                            // Real active / status contacts strip (hidden when none exist)
-                            if (activeContacts.isNotEmpty() && searchQuery.isBlank() && effectiveFilter == ChatListFilter.ALL) {
-                                item(key = "active_contacts_strip") {
-                                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Turquoise)
-                                            )
-                                            Text(
-                                                text = strings.activeContacts.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    letterSpacing = 0.9.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = Turquoise.copy(alpha = 0.14f)
-                                            ) {
-                                                Text(
-                                                    text = activeContacts.size.toString(),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    color = Turquoise,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            items(activeContacts, key = { it.uid }) { contact ->
-                                                val group = partnerStatusGroups[contact.uid]
-                                                val hasUnseen = group?.hasUnseen == true || contact.uid in activeStatusAuthorUids
-                                                val hasSeen = group != null && !group.hasUnseen
-                                                val firstName = contact.displayName
-                                                    .ifBlank { contact.username }
-                                                    .substringBefore(" ")
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    modifier = Modifier
-                                                        .width(66.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .clickable {
-                                                            if (group != null) {
-                                                                onOpenPartnerStatus(contact.uid)
-                                                            } else {
-                                                                onOpenUserProfile(contact.uid)
-                                                            }
-                                                        }
-                                                        .padding(vertical = 4.dp)
-                                                ) {
-                                                    UserAvatar(
-                                                        photoUrl = contact.photoUrl,
-                                                        displayName = contact.displayName.ifBlank { contact.username },
-                                                        size = 54.dp,
-                                                        isOnline = true,
-                                                        hasUnseenStory = hasUnseen,
-                                                        hasSeenStory = hasSeen
-                                                    )
-                                                    Spacer(modifier = Modifier.height(5.dp))
-                                                    Text(
-                                                        text = firstName,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = if (hasUnseen) FontWeight.SemiBold else FontWeight.Medium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             if (visibleRooms.isEmpty()) {
                                 item(key = "chat_empty_state") {
                                     EmptyStateView(
@@ -1032,7 +957,7 @@ private fun ChatRoomRow(
                                 .background(MaterialTheme.colorScheme.surface)
                                 .padding(1.5.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue))),
+                                .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1395,7 +1320,7 @@ private fun NewDirectChatSheet(
                                             .background(MaterialTheme.colorScheme.surface)
                                             .padding(1.dp)
                                             .clip(CircleShape)
-                                            .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue))),
+                                            .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -1523,13 +1448,13 @@ private fun NewDirectChatSheet(
                                             .padding(end = 6.dp)
                                             .size(26.dp)
                                             .clip(CircleShape)
-                                            .background(PurpleAccent.copy(alpha = 0.12f)),
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Lock,
                                             contentDescription = strings.privateLabel,
-                                            tint = PurpleAccent,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(13.dp)
                                         )
                                     }
@@ -1608,7 +1533,7 @@ internal fun EditSelfChatSheet(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue))),
+                        .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

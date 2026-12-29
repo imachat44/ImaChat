@@ -77,8 +77,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.i18n.AppLanguage
+import com.example.core.i18n.stringsForLanguage
 import com.example.core.model.MaintenanceConfig
 import com.example.core.model.PublicProfile
 import com.example.core.model.UserAccount
@@ -102,6 +105,7 @@ fun ImaChatAdminScreen(
     currentAdminUid: String,
     directoryProfiles: List<PublicProfile>,
     adminViewModel: AdminControlViewModel,
+    initialTab: Int = 0,
     onBack: () -> Unit
 ) {
     ImeAwareBackHandler { onBack() }
@@ -135,13 +139,15 @@ fun ImaChatAdminScreen(
     val maintenanceConfig by adminViewModel.maintenanceConfig.collectAsStateWithLifecycle()
     val nowMillis by adminViewModel.currentTimeMillis.collectAsStateWithLifecycle()
     val errorModeConfig by adminViewModel.errorModeConfig.collectAsStateWithLifecycle()
+    val liveCustomizationConfig by adminViewModel.liveCustomizationConfig.collectAsStateWithLifecycle()
+    val baseStrings = remember { stringsForLanguage(AppLanguage.TR) }
     val broadcasts by adminViewModel.systemNotifications.collectAsStateWithLifecycle()
     val reports by adminViewModel.allReports.collectAsStateWithLifecycle()
     val moderations by adminViewModel.allModerations.collectAsStateWithLifecycle()
     val channels by adminViewModel.allChannels.collectAsStateWithLifecycle()
     val posts by adminViewModel.allPosts.collectAsStateWithLifecycle()
     val isBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
-    var selectedAdminTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedAdminTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     val openReportsCount = remember(reports) { reports.count { it.status == "OPEN" } }
 
     var maintenanceEnabled by remember(maintenanceConfig.enabled, maintenanceConfig.updatedAt) {
@@ -196,7 +202,7 @@ fun ImaChatAdminScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GradientIconBadge(
                             icon = Icons.Rounded.AdminPanelSettings,
-                            gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                            gradientColors = listOf(PrimaryBlue, Turquoise),
                             size = 34.dp,
                             iconSize = 19.dp,
                             cornerRadius = 10.dp
@@ -229,7 +235,14 @@ fun ImaChatAdminScreen(
                 Tab(
                     selected = selectedAdminTab == 0,
                     onClick = { selectedAdminTab = 0 },
-                    text = { Text("Bakım & Bildirim", fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Text(
+                            text = "Bakım",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     modifier = Modifier.testTag("admin_tab_controls")
                 )
                 Tab(
@@ -244,17 +257,64 @@ fun ImaChatAdminScreen(
                                     }
                                 }
                             ) {
-                                Text("Şikayetler & Cezalar", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Moderasyon",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         } else {
-                            Text("Şikayetler & Cezalar", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Moderasyon",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     },
                     modifier = Modifier.testTag("admin_tab_moderation")
                 )
+                Tab(
+                    selected = selectedAdminTab == 2,
+                    onClick = { selectedAdminTab = 2 },
+                    text = {
+                        Text(
+                            text = "Görünüm",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    modifier = Modifier.testTag("admin_tab_live_customization")
+                )
             }
 
-            if (selectedAdminTab == 1) {
+            if (selectedAdminTab == 2) {
+                AdminLiveCustomizationTab(
+                    config = liveCustomizationConfig,
+                    baseStrings = baseStrings,
+                    isBusy = isBusy,
+                    onSave = { enabled, primaryHex, secondaryHex, bgLightHex, bgDarkHex, surfaceLightHex, surfaceDarkHex, textOverrides ->
+                        adminViewModel.saveLiveCustomizationConfig(
+                            enabled = enabled,
+                            primaryColorHex = primaryHex,
+                            secondaryColorHex = secondaryHex,
+                            backgroundColorLightHex = bgLightHex,
+                            backgroundColorDarkHex = bgDarkHex,
+                            surfaceColorLightHex = surfaceLightHex,
+                            surfaceColorDarkHex = surfaceDarkHex,
+                            textOverrides = textOverrides,
+                            senderUsername = account?.username ?: "imachat"
+                        )
+                    },
+                    onReset = {
+                        adminViewModel.resetLiveCustomizationConfig(
+                            senderUsername = account?.username ?: "imachat"
+                        )
+                    }
+                )
+            } else if (selectedAdminTab == 1) {
                 AdminReportsAndUsersTab(
                     reports = reports,
                     moderations = moderations,
@@ -454,7 +514,7 @@ fun ImaChatAdminScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.WarningAmber,
                                     contentDescription = null,
-                                    tint = if (maintenanceEnabled) Color(0xFFD97706) else PrimaryBlue,
+                                    tint = if (maintenanceEnabled) PrimaryBlue else Turquoise,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -564,7 +624,7 @@ fun ImaChatAdminScreen(
                             },
                             enabled = !isBusy,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (maintenanceEnabled) Color(0xFFD97706) else PrimaryBlue
+                                containerColor = if (maintenanceEnabled) PrimaryBlue else Turquoise
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -628,7 +688,7 @@ fun ImaChatAdminScreen(
                                     gradientColors = if (errorModeActive) {
                                         listOf(ErrorRed, Color(0xFFF97316))
                                     } else {
-                                        listOf(PurpleAccent, PrimaryBlue)
+                                        listOf(Turquoise, PrimaryBlue)
                                     },
                                     size = 42.dp,
                                     iconSize = 22.dp,
@@ -745,7 +805,7 @@ fun ImaChatAdminScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             GradientIconBadge(
                                 icon = Icons.Rounded.NotificationsActive,
-                                gradientColors = listOf(PurpleAccent, PrimaryBlue),
+                                gradientColors = listOf(Turquoise, PrimaryBlue),
                                 size = 42.dp,
                                 iconSize = 22.dp,
                                 cornerRadius = 13.dp
@@ -978,7 +1038,7 @@ fun MaintenanceLockScreen(
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFFF59E0B), ErrorRed, PurpleAccent)
+                                listOf(PrimaryBlue, ErrorRed, PurpleAccent)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -1056,12 +1116,12 @@ fun MaintenanceLockScreen(
                 } else {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFD97706).copy(alpha = 0.12f)
+                        color = PrimaryBlue.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = "Bitiş süresi belirtilmedi • @imachat tarafından açılacak",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFD97706),
+                            color = PrimaryBlue,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )

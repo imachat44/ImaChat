@@ -869,7 +869,7 @@ fun StarredMessagesSheet(
                 Icon(
                     imageVector = Icons.Rounded.Star,
                     contentDescription = null,
-                    tint = Color(0xFFF59E0B),
+                    tint = PrimaryBlue,
                     modifier = Modifier.size(24.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -972,7 +972,7 @@ fun StarredMessagesSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Star,
                                         contentDescription = strings.unstarMessage,
-                                        tint = Color(0xFFF59E0B)
+                                        tint = PrimaryBlue
                                     )
                                 }
                             }

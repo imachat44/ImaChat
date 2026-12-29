@@ -5,6 +5,7 @@ import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.Channel
 import com.example.core.model.ChatType
 import com.example.core.model.ErrorModeConfig
+import com.example.core.model.LiveCustomizationConfig
 import com.example.core.model.MaintenanceConfig
 import com.example.core.model.MessageType
 import com.example.core.model.ProfilePost
@@ -156,6 +157,89 @@ class AdminControlRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    fun observeLiveCustomizationConfig(): Flow<LiveCustomizationConfig> {
+        return db.collection("app_config")
+            .document("live_customization")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) {
+                    LiveCustomizationConfig(enabled = false)
+                } else {
+                    snap.toObject(LiveCustomizationConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: LiveCustomizationConfig(enabled = false)
+                }
+            }
+    }
+
+    suspend fun updateLiveCustomizationConfig(
+        enabled: Boolean,
+        primaryColorHex: String,
+        secondaryColorHex: String,
+        backgroundColorLightHex: String,
+        backgroundColorDarkHex: String,
+        surfaceColorLightHex: String,
+        surfaceColorDarkHex: String,
+        textOverrides: Map<String, String>,
+        senderUsername: String
+    ): Result<Unit> {
+        val path = "app_config/live_customization"
+        return try {
+            val uid = requireUid()
+            val sanitizedOverrides = textOverrides
+                .entries
+                .mapNotNull { (k, v) ->
+                    val cleanKey = k.trim().take(48)
+                    val cleanVal = v.trim().take(120)
+                    if (cleanKey.isNotEmpty() && cleanVal.isNotEmpty()) cleanKey to cleanVal else null
+                }
+                .take(50)
+                .toMap()
+
+            fun cleanHex(raw: String): String {
+                val trimmed = raw.trim().uppercase(Locale.US)
+                if (trimmed.isEmpty()) return ""
+                val normalized = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+                return if (Regex("^#[0-9A-F]{6}$").matches(normalized)) normalized else ""
+            }
+
+            db.document(path).set(
+                mapOf(
+                    "enabled" to enabled,
+                    "primaryColorHex" to cleanHex(primaryColorHex),
+                    "secondaryColorHex" to cleanHex(secondaryColorHex),
+                    "backgroundColorLightHex" to cleanHex(backgroundColorLightHex),
+                    "backgroundColorDarkHex" to cleanHex(backgroundColorDarkHex),
+                    "surfaceColorLightHex" to cleanHex(surfaceColorLightHex),
+                    "surfaceColorDarkHex" to cleanHex(surfaceColorDarkHex),
+                    "textOverrides" to sanitizedOverrides,
+                    "updatedByUid" to uid,
+                    "updatedByUsername" to senderUsername.trim().ifBlank { "imachat" }.take(40),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetLiveCustomizationConfig(senderUsername: String): Result<Unit> {
+        return updateLiveCustomizationConfig(
+            enabled = false,
+            primaryColorHex = "",
+            secondaryColorHex = "",
+            backgroundColorLightHex = "",
+            backgroundColorDarkHex = "",
+            surfaceColorLightHex = "",
+            surfaceColorDarkHex = "",
+            textOverrides = emptyMap(),
+            senderUsername = senderUsername
+        )
     }
 
     fun observeSystemNotifications(): Flow<List<SystemNotificationBroadcast>> {

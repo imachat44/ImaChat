@@ -348,7 +348,7 @@ fun GroupCallOverlay(
                             .union(WindowInsets.navigationBars)
                             .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -483,17 +483,20 @@ fun GroupCallOverlay(
                         val remoteTile = activeTiles.firstOrNull { !it.isLocal } ?: activeTiles.last()
                         val mainTile = if (isLocalMain) localTile else remoteTile
                         val pipTile = if (isLocalMain) remoteTile else localTile
-                        Box(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .padding(vertical = 10.dp)
+                                .padding(vertical = 8.dp)
                         ) {
+                            val compactPip = maxWidth < 350.dp || maxHeight < 420.dp
+                            val pipW = if (compactPip) 92.dp else 118.dp
+                            val pipH = if (compactPip) 126.dp else 162.dp
                             GroupParticipantTileCard(
                                 tile = mainTile,
                                 isVideoCall = isVideo,
                                 isPip = false,
-                                avatarSize = 96.dp,
+                                avatarSize = if (compactPip) 76.dp else 96.dp,
                                 onAttachLocalRenderer = onAttachLocalRenderer,
                                 onDetachLocalRenderer = onDetachLocalRenderer,
                                 onAttachRemoteRenderer = onAttachRemoteRenderer,
@@ -501,8 +504,8 @@ fun GroupCallOverlay(
                                 modifier = Modifier.fillMaxSize()
                             )
                             DraggableCornerPip(
-                                pipWidth = 118.dp,
-                                pipHeight = 162.dp,
+                                pipWidth = pipW,
+                                pipHeight = pipH,
                                 margin = 10.dp,
                                 bottomExtraPadding = 12.dp
                             ) {
@@ -708,13 +711,16 @@ fun GroupCallOverlay(
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 10.dp),
+                                .padding(bottom = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            val hasScreenShare = isVideo && onStartScreenShare != null && onStopScreenShare != null
+                            val useTwoRowDock = isVideo && maxWidth < 396.dp
                             val isNarrow = maxWidth < 360.dp
-                            val controlSize = if (isNarrow) 48.dp else 54.dp
-                            val leaveSize = if (isNarrow) 52.dp else 58.dp
-                            CallControlDock(modifier = Modifier.widthIn(max = 460.dp)) {
+                            val controlSize = if (isNarrow) 48.dp else 52.dp
+                            val leaveSize = if (isNarrow) 52.dp else 56.dp
+
+                            val muteBtn: @Composable () -> Unit = {
                                 CallDockButton(
                                     icon = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                     label = if (state.isMuted) "Kapalı" else "Mikrofon",
@@ -723,39 +729,43 @@ fun GroupCallOverlay(
                                     onClick = onToggleMute,
                                     testTag = "group_call_mute_button"
                                 )
-                                if (isVideo) {
-                                    CallDockButton(
-                                        icon = if (state.isCameraOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                                        label = "Kamera",
-                                        active = !state.isCameraOn,
-                                        buttonSize = controlSize,
-                                        onClick = onToggleCamera,
-                                        testTag = "group_call_camera_toggle_button"
-                                    )
-                                    CallDockButton(
-                                        icon = Icons.Rounded.Cameraswitch,
-                                        label = "Çevir",
-                                        buttonSize = controlSize,
-                                        onClick = onSwitchCamera,
-                                        testTag = "group_call_camera_switch_button"
-                                    )
-                                    if (onStartScreenShare != null && onStopScreenShare != null) {
-                                        CallDockButton(
-                                            icon = if (state.isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                                            label = if (state.isScreenSharing) "Durdur" else "Ekran",
-                                            active = state.isScreenSharing,
-                                            buttonSize = controlSize,
-                                            onClick = {
-                                                if (state.isScreenSharing) {
-                                                    onStopScreenShare()
-                                                } else {
-                                                    showScreenShareSheet = true
-                                                }
-                                            },
-                                            testTag = "group_call_screen_share_button"
-                                        )
-                                    }
-                                }
+                            }
+                            val cameraBtn: @Composable () -> Unit = {
+                                CallDockButton(
+                                    icon = if (state.isCameraOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                    label = "Kamera",
+                                    active = !state.isCameraOn,
+                                    buttonSize = controlSize,
+                                    onClick = onToggleCamera,
+                                    testTag = "group_call_camera_toggle_button"
+                                )
+                            }
+                            val flipBtn: @Composable () -> Unit = {
+                                CallDockButton(
+                                    icon = Icons.Rounded.Cameraswitch,
+                                    label = "Çevir",
+                                    buttonSize = controlSize,
+                                    onClick = onSwitchCamera,
+                                    testTag = "group_call_camera_switch_button"
+                                )
+                            }
+                            val screenShareBtn: @Composable () -> Unit = {
+                                CallDockButton(
+                                    icon = if (state.isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                                    label = if (state.isScreenSharing) "Durdur" else "Ekran",
+                                    active = state.isScreenSharing,
+                                    buttonSize = controlSize,
+                                    onClick = {
+                                        if (state.isScreenSharing) {
+                                            onStopScreenShare?.invoke()
+                                        } else {
+                                            showScreenShareSheet = true
+                                        }
+                                    },
+                                    testTag = "group_call_screen_share_button"
+                                )
+                            }
+                            val speakerBtn: @Composable () -> Unit = {
                                 CallDockButton(
                                     icon = callRouteIcon(state.currentRoute),
                                     label = state.currentRoute.label,
@@ -768,6 +778,8 @@ fun GroupCallOverlay(
                                     },
                                     testTag = "group_call_speaker_button"
                                 )
+                            }
+                            val leaveBtn: @Composable () -> Unit = {
                                 CallDockButton(
                                     icon = Icons.Rounded.CallEnd,
                                     label = "Ayrıl",
@@ -776,6 +788,44 @@ fun GroupCallOverlay(
                                     onClick = onLeave,
                                     testTag = "group_call_leave_button"
                                 )
+                            }
+
+                            if (useTwoRowDock) {
+                                CallControlDockColumn(modifier = Modifier.widthIn(max = 460.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        muteBtn()
+                                        cameraBtn()
+                                        flipBtn()
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (hasScreenShare) {
+                                            screenShareBtn()
+                                        }
+                                        speakerBtn()
+                                        leaveBtn()
+                                    }
+                                }
+                            } else {
+                                CallControlDock(modifier = Modifier.widthIn(max = 460.dp)) {
+                                    muteBtn()
+                                    if (isVideo) {
+                                        cameraBtn()
+                                        flipBtn()
+                                        if (hasScreenShare) {
+                                            screenShareBtn()
+                                        }
+                                    }
+                                    speakerBtn()
+                                    leaveBtn()
+                                }
                             }
                         }
                     }
@@ -923,7 +973,7 @@ private fun GroupParticipantTileCard(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(if (tile.isConnected) Color(0xFF10B981) else Color(0xFFF59E0B))
+                            .background(if (tile.isConnected) Turquoise else Color(0xFF94A3B8))
                     )
                     Text(
                         text = if (tile.isLocal) "Sen" else tile.displayName,

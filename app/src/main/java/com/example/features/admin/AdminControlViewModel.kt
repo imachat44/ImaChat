@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.model.Channel
 import com.example.core.model.ErrorModeConfig
+import com.example.core.model.LiveCustomizationConfig
 import com.example.core.model.MaintenanceConfig
 import com.example.core.model.ProfilePost
 import com.example.core.model.ReportEntry
@@ -54,6 +55,10 @@ class AdminControlViewModel(
     val errorModeConfig: StateFlow<ErrorModeConfig> = repository.observeErrorModeConfig()
         .catch { emit(ErrorModeConfig(enabled = false)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ErrorModeConfig())
+
+    val liveCustomizationConfig: StateFlow<LiveCustomizationConfig> = repository.observeLiveCustomizationConfig()
+        .catch { emit(LiveCustomizationConfig(enabled = false)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LiveCustomizationConfig())
 
     val systemNotifications: StateFlow<List<SystemNotificationBroadcast>> = repository.observeSystemNotifications()
         .catch { emit(emptyList()) }
@@ -192,6 +197,56 @@ class AdminControlViewModel(
                 }
             }.onFailure {
                 _feedback.value = it.localizedMessage ?: "Hata modu güncellenemedi"
+            }
+        }
+    }
+
+    fun saveLiveCustomizationConfig(
+        enabled: Boolean,
+        primaryColorHex: String,
+        secondaryColorHex: String,
+        backgroundColorLightHex: String,
+        backgroundColorDarkHex: String,
+        surfaceColorLightHex: String,
+        surfaceColorDarkHex: String,
+        textOverrides: Map<String, String>,
+        senderUsername: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updateLiveCustomizationConfig(
+                enabled = enabled,
+                primaryColorHex = primaryColorHex,
+                secondaryColorHex = secondaryColorHex,
+                backgroundColorLightHex = backgroundColorLightHex,
+                backgroundColorDarkHex = backgroundColorDarkHex,
+                surfaceColorLightHex = surfaceColorLightHex,
+                surfaceColorDarkHex = surfaceColorDarkHex,
+                textOverrides = textOverrides,
+                senderUsername = senderUsername
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _feedback.value = if (enabled) {
+                    "Canlı tema ve yazılar yayınlandı. Tüm kullanıcılarda anlık olarak güncellendi."
+                } else {
+                    "Canlı özelleştirme kapatıldı. Varsayılan görünüm aktif."
+                }
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Canlı özelleştirme kaydedilemedi"
+            }
+        }
+    }
+
+    fun resetLiveCustomizationConfig(senderUsername: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.resetLiveCustomizationConfig(senderUsername)
+            _isBusy.value = false
+            result.onSuccess {
+                _feedback.value = "Tüm canlı renk ve yazı değişiklikleri sıfırlandı."
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Özelleştirmeler sıfırlanamadı"
             }
         }
     }

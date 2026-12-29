@@ -331,7 +331,7 @@ fun StatusGifPickerSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GradientIconBadge(
                         icon = Icons.Rounded.GifBox,
-                        gradientColors = listOf(Turquoise, PrimaryBlue, PurpleAccent),
+                        gradientColors = listOf(Turquoise, PrimaryBlue),
                         size = 38.dp,
                         iconSize = 20.dp,
                         cornerRadius = 12.dp

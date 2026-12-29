@@ -256,7 +256,7 @@ fun YouTubeMusicPickerSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GradientIconBadge(
                             icon = Icons.Rounded.MusicNote,
-                            gradientColors = listOf(Color(0xFFEC4899), PurpleAccent, PrimaryBlue),
+                            gradientColors = listOf(Turquoise, PrimaryBlue, Color(0xFF0284C7)),
                             size = 38.dp,
                             iconSize = 20.dp,
                             cornerRadius = 12.dp
@@ -337,8 +337,8 @@ fun YouTubeMusicPickerSheet(
                             },
                             label = { Text(chip.label) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PurpleAccent.copy(alpha = 0.16f),
-                                selectedLabelColor = PurpleAccent
+                                selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
+                                selectedLabelColor = PrimaryBlue
                             )
                         )
                     }
@@ -357,7 +357,7 @@ fun YouTubeMusicPickerSheet(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                CircularProgressIndicator(color = PurpleAccent)
+                                CircularProgressIndicator(color = PrimaryBlue)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = "Müzikler aranıyor...",
@@ -474,13 +474,13 @@ fun YouTubeMusicPickerSheet(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(PurpleAccent.copy(alpha = 0.18f)),
+                                            .background(PrimaryBlue.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.MusicNote,
                                             contentDescription = null,
-                                            tint = PurpleAccent,
+                                            tint = PrimaryBlue,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
@@ -497,7 +497,7 @@ fun YouTubeMusicPickerSheet(
                                     Text(
                                         text = "${chosen.artist} • ${formatMusicSeconds(safeStart)} - ${formatMusicSeconds(clipEnd)}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = PurpleAccent,
+                                        color = PrimaryBlue,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -514,7 +514,7 @@ fun YouTubeMusicPickerSheet(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(CircleShape)
-                                        .background(PurpleAccent.copy(alpha = 0.16f))
+                                        .background(PrimaryBlue.copy(alpha = 0.14f))
                                 ) {
                                     Icon(
                                         imageVector = if (previewVideoId == chosen.videoId && isPreviewPlaying) {
@@ -523,7 +523,7 @@ fun YouTubeMusicPickerSheet(
                                             Icons.Rounded.PlayArrow
                                         },
                                         contentDescription = "Ses Önizle",
-                                        tint = PurpleAccent
+                                        tint = PrimaryBlue
                                     )
                                 }
                             }
@@ -553,7 +553,7 @@ fun YouTubeMusicPickerSheet(
                                             text = "${formatMusicSeconds(safeStart)} / ${formatMusicSeconds(chosen.durationSec)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = PurpleAccent
+                                            color = PrimaryBlue
                                         )
                                     }
                                     Slider(
@@ -561,8 +561,8 @@ fun YouTubeMusicPickerSheet(
                                         onValueChange = { clipStartSec = it.toInt() },
                                         valueRange = 0f..maxStart.toFloat(),
                                         colors = SliderDefaults.colors(
-                                            thumbColor = PurpleAccent,
-                                            activeTrackColor = PurpleAccent
+                                            thumbColor = PrimaryBlue,
+                                            activeTrackColor = PrimaryBlue
                                         ),
                                         modifier = Modifier.testTag("music_clip_start_slider")
                                     )
@@ -593,7 +593,7 @@ fun YouTubeMusicPickerSheet(
                                             text = "%${(selectedScale * 100).toInt()}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = PurpleAccent
+                                            color = PrimaryBlue
                                         )
                                     }
                                     Slider(
@@ -601,8 +601,8 @@ fun YouTubeMusicPickerSheet(
                                         onValueChange = { selectedScale = it.coerceIn(0.55f, 1.45f) },
                                         valueRange = 0.55f..1.45f,
                                         colors = SliderDefaults.colors(
-                                            thumbColor = PurpleAccent,
-                                            activeTrackColor = PurpleAccent
+                                            thumbColor = PrimaryBlue,
+                                            activeTrackColor = PrimaryBlue
                                         ),
                                         modifier = Modifier.testTag("music_scale_slider")
                                     )
@@ -684,7 +684,7 @@ fun YouTubeMusicPickerSheet(
                                         )
                                         onDismiss()
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -718,14 +718,14 @@ private fun AudioTrackSearchRow(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
-                PurpleAccent.copy(alpha = 0.12f)
+                PrimaryBlue.copy(alpha = 0.12f)
             } else {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
             }
         ),
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) PurpleAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            color = if (isSelected) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -741,7 +741,7 @@ private fun AudioTrackSearchRow(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(PurpleAccent.copy(alpha = 0.18f)),
+                    .background(PrimaryBlue.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (track.artworkUrl.isNotBlank()) {
@@ -797,7 +797,7 @@ private fun AudioTrackSearchRow(
                     Text(
                         text = "• ${formatMusicSeconds(track.durationSec)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PurpleAccent,
+                        color = PrimaryBlue,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -811,7 +811,7 @@ private fun AudioTrackSearchRow(
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isPlaying) PurpleAccent
+                        if (isPlaying) PrimaryBlue
                         else MaterialTheme.colorScheme.surface
                     )
             ) {
@@ -876,9 +876,9 @@ fun MusicDisplayStyleSelector(
                     },
                     label = { Text(style.label) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PurpleAccent.copy(alpha = 0.16f),
-                        selectedLabelColor = PurpleAccent,
-                        selectedLeadingIconColor = PurpleAccent
+                        selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
+                        selectedLabelColor = PrimaryBlue,
+                        selectedLeadingIconColor = PrimaryBlue
                     ),
                     modifier = Modifier.testTag("music_display_style_${style.name.lowercase()}")
                 )
@@ -1032,7 +1032,7 @@ fun StatusMusicStickerOverlay(
                 color = Color(0xFF121826).copy(alpha = 0.82f),
                 border = BorderStroke(
                     width = 1.dp,
-                    brush = Brush.linearGradient(listOf(PurpleAccent, Turquoise))
+                    brush = Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
                 ),
                 modifier = modifier
                     .widthIn(max = 225.dp)
@@ -1046,7 +1046,7 @@ fun StatusMusicStickerOverlay(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue))),
+                            .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
                         contentAlignment = Alignment.Center
                     ) {
                         if (artworkUrl.isNotBlank()) {
@@ -1147,7 +1147,7 @@ fun StatusMusicStickerOverlay(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue, Turquoise))),
+                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))

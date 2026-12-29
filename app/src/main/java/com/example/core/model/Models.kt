@@ -613,6 +613,7 @@ data class Channel(
     val moderatedUntil: Timestamp? = null,
     val moderatedByUid: String = "",
     val moderatedAt: Timestamp? = null,
+    val inviteCode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -721,6 +722,22 @@ data class ErrorModeConfig(
 
 @Keep
 @IgnoreExtraProperties
+data class LiveCustomizationConfig(
+    val enabled: Boolean = false,
+    val primaryColorHex: String = "",
+    val secondaryColorHex: String = "",
+    val backgroundColorLightHex: String = "",
+    val backgroundColorDarkHex: String = "",
+    val surfaceColorLightHex: String = "",
+    val surfaceColorDarkHex: String = "",
+    val textOverrides: Map<String, String> = emptyMap(),
+    val updatedByUid: String = "",
+    val updatedByUsername: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class SystemNotificationBroadcast(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -819,8 +836,42 @@ data class GroupVoiceCall(
     val memberSummaries: Map<String, Map<String, Any?>> = emptyMap(),
     val status: String = GroupCallStatus.RINGING.name,
     val durationSec: Long = 0L,
+    val inviteCode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     val endedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallInvite(
+    @DocumentId val id: String = "",
+    val inviteCode: String = "",
+    val callId: String = "",
+    val title: String = "",
+    val mediaType: String = CallMediaType.AUDIO.name,
+    val hostUid: String = "",
+    val hostUsername: String = "",
+    val hostDisplayName: String = "",
+    val hostPhotoUrl: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChannelInvite(
+    @DocumentId val id: String = "",
+    val inviteCode: String = "",
+    val channelId: String = "",
+    val channelName: String = "",
+    val channelDescription: String = "",
+    val channelPhotoUrl: String = "",
+    val subscribersCount: Long = 0L,
+    val createdBy: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

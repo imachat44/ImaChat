@@ -53,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,11 +85,19 @@ import com.example.core.notifications.ImaChatForegroundState
 import com.example.core.notifications.ImaChatMessageSyncService
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.AppStrings
+import com.example.core.i18n.LiveEditController
+import com.example.core.i18n.LiveEditTarget
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.i18n.LocalLiveEditController
+import com.example.core.i18n.stringsForLanguage
+import com.example.core.model.CallInvite
+import com.example.core.model.Channel
+import com.example.core.model.ChannelInvite
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
 import com.example.core.model.FontScaleOption
 import com.example.core.model.GroupInvite
+import com.example.core.model.LiveCustomizationConfig
 import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.ThemeMode
@@ -104,12 +113,18 @@ import kotlinx.coroutines.delay
 import com.example.features.admin.AdminControlRepository
 import com.example.features.admin.AdminControlViewModel
 import com.example.features.admin.ImaChatAdminScreen
+import com.example.features.admin.ImaChatDraggableEditButton
+import com.example.features.admin.ImaChatInspectModeBanner
+import com.example.features.admin.ImaChatQuickEditSheet
+import com.example.features.admin.LiveEditScreenContext
+import com.example.features.admin.LiveElementInlineEditorDialog
 import com.example.features.admin.MaintenanceLockScreen
 import com.example.features.admin.MaintenanceScheduleDetailsDialog
 import com.example.features.admin.MaintenanceScheduleUtils
 import com.example.features.admin.PostModerationDialog
 import com.example.features.admin.ScheduledMaintenanceBanner
 import com.example.features.admin.SimulatedErrorScreen
+import com.example.ui.theme.ImaChatLiveCustomizationProvider
 import com.example.features.auth.AccountClosureLifecycle
 import com.example.features.auth.AccountSwitcherSheet
 import com.example.features.auth.AddAccountDialogSheet
@@ -145,6 +160,9 @@ import com.example.features.chat.ChatListScreen
 import com.example.features.chat.ChatRepository
 import com.example.features.chat.ChatViewModel
 import com.example.features.chat.GroupInvitePreviewDialog
+import com.example.features.common.CallInvitePreviewDialog
+import com.example.features.common.ChannelInvitePreviewDialog
+import com.example.features.common.CreateCallLinkSheet
 import com.example.features.notifications.NotificationsRepository
 import com.example.features.notifications.NotificationsScreen
 import com.example.features.profile.OtherUserProfileScreen
@@ -242,6 +260,10 @@ fun ImaChatRoot(
     onConsumePendingOpenNotifications: () -> Unit = {},
     pendingGroupInviteCode: String? = null,
     onConsumePendingGroupInviteCode: () -> Unit = {},
+    pendingCallInviteCode: String? = null,
+    onConsumePendingCallInviteCode: () -> Unit = {},
+    pendingChannelInviteCode: String? = null,
+    onConsumePendingChannelInviteCode: () -> Unit = {},
     pendingOpenPostId: String? = null,
     onConsumePendingOpenPostId: () -> Unit = {},
     pendingAuthActionPayload: AuthActionPayload? = null,
@@ -348,6 +370,10 @@ fun ImaChatRoot(
                 onConsumePendingOpenNotifications = onConsumePendingOpenNotifications,
                 pendingGroupInviteCode = pendingGroupInviteCode,
                 onConsumePendingGroupInviteCode = onConsumePendingGroupInviteCode,
+                pendingCallInviteCode = pendingCallInviteCode,
+                onConsumePendingCallInviteCode = onConsumePendingCallInviteCode,
+                pendingChannelInviteCode = pendingChannelInviteCode,
+                onConsumePendingChannelInviteCode = onConsumePendingChannelInviteCode,
                 pendingOpenPostId = pendingOpenPostId,
                 onConsumePendingOpenPostId = onConsumePendingOpenPostId,
                 pendingOpenCallId = pendingOpenCallId,
@@ -420,6 +446,10 @@ private fun AuthenticatedImaChatShell(
     onConsumePendingOpenNotifications: () -> Unit = {},
     pendingGroupInviteCode: String? = null,
     onConsumePendingGroupInviteCode: () -> Unit = {},
+    pendingCallInviteCode: String? = null,
+    onConsumePendingCallInviteCode: () -> Unit = {},
+    pendingChannelInviteCode: String? = null,
+    onConsumePendingChannelInviteCode: () -> Unit = {},
     pendingOpenPostId: String? = null,
     onConsumePendingOpenPostId: () -> Unit = {},
     pendingOpenCallId: String? = null,
@@ -513,6 +543,12 @@ private fun AuthenticatedImaChatShell(
     val maintenanceConfig by adminViewModel.maintenanceConfig.collectAsStateWithLifecycle()
     val maintenanceNowMillis by adminViewModel.currentTimeMillis.collectAsStateWithLifecycle()
     val errorModeConfig by adminViewModel.errorModeConfig.collectAsStateWithLifecycle()
+    val liveCustomizationConfig by adminViewModel.liveCustomizationConfig.collectAsStateWithLifecycle()
+    var previewLiveCustomizationConfig by remember { mutableStateOf<LiveCustomizationConfig?>(null) }
+    var showQuickEditSheet by rememberSaveable { mutableStateOf(false) }
+    var isInspectMode by rememberSaveable { mutableStateOf(false) }
+    var activeInlineEditTarget by remember { mutableStateOf<LiveEditTarget?>(null) }
+    var adminInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var showMaintenanceDetailsDialog by remember { mutableStateOf(false) }
     val systemNotifications by adminViewModel.systemNotifications.collectAsStateWithLifecycle()
     val myModeration by adminViewModel.myModeration.collectAsStateWithLifecycle()
@@ -528,6 +564,7 @@ private fun AuthenticatedImaChatShell(
     val profileFeedback by profileViewModel.feedback.collectAsStateWithLifecycle()
     val statusFeedback by statusViewModel.feedback.collectAsStateWithLifecycle()
     val channelFeedback by channelViewModel.feedback.collectAsStateWithLifecycle()
+    val channelSubscriptions by channelViewModel.subscriptions.collectAsStateWithLifecycle()
     val callsFeedback by callsViewModel.feedback.collectAsStateWithLifecycle()
     val activeCallState by callsViewModel.activeCall.collectAsStateWithLifecycle()
     val groupCallsFeedback by groupCallsViewModel.feedback.collectAsStateWithLifecycle()
@@ -708,6 +745,20 @@ private fun AuthenticatedImaChatShell(
     var inviteLookupError by remember { mutableStateOf<String?>(null) }
     var isJoiningInvite by remember { mutableStateOf(false) }
 
+    var pendingCallInviteLookupInput by rememberSaveable { mutableStateOf<String?>(null) }
+    var callInvitePreview by remember { mutableStateOf<CallInvite?>(null) }
+    var isLookingUpCallInvite by remember { mutableStateOf(false) }
+    var callInviteLookupError by remember { mutableStateOf<String?>(null) }
+    var isJoiningCallInvite by remember { mutableStateOf(false) }
+
+    var pendingChannelInviteLookupInput by rememberSaveable { mutableStateOf<String?>(null) }
+    var channelInvitePreview by remember { mutableStateOf<ChannelInvite?>(null) }
+    var isLookingUpChannelInvite by remember { mutableStateOf(false) }
+    var channelInviteLookupError by remember { mutableStateOf<String?>(null) }
+    var isJoiningChannelInvite by remember { mutableStateOf(false) }
+
+    var showCreateCallLinkSheet by rememberSaveable { mutableStateOf(false) }
+
     val selectedSettingsCategory = selectedSettingsCategoryName?.let { name ->
         SettingsCategory.entries.firstOrNull { it.name == name }
     }
@@ -726,6 +777,20 @@ private fun AuthenticatedImaChatShell(
         statusViewerSession = null
         pendingInviteLookupInput = code
         onConsumePendingGroupInviteCode()
+    }
+
+    LaunchedEffect(pendingCallInviteCode) {
+        val code = pendingCallInviteCode?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        statusViewerSession = null
+        pendingCallInviteLookupInput = code
+        onConsumePendingCallInviteCode()
+    }
+
+    LaunchedEffect(pendingChannelInviteCode) {
+        val code = pendingChannelInviteCode?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        statusViewerSession = null
+        pendingChannelInviteLookupInput = code
+        onConsumePendingChannelInviteCode()
     }
 
     LaunchedEffect(pendingOpenPostId) {
@@ -767,6 +832,44 @@ private fun AuthenticatedImaChatShell(
             onError = { err ->
                 inviteLookupError = err
                 isLookingUpInvite = false
+            }
+        )
+    }
+
+    LaunchedEffect(pendingCallInviteLookupInput) {
+        val input = pendingCallInviteLookupInput?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        isLookingUpCallInvite = true
+        callInvitePreview = null
+        callInviteLookupError = null
+        isJoiningCallInvite = false
+        groupCallsViewModel.lookupCallInvite(
+            rawInput = input,
+            onFound = { invite ->
+                callInvitePreview = invite
+                isLookingUpCallInvite = false
+            },
+            onError = { err ->
+                callInviteLookupError = err
+                isLookingUpCallInvite = false
+            }
+        )
+    }
+
+    LaunchedEffect(pendingChannelInviteLookupInput) {
+        val input = pendingChannelInviteLookupInput?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        isLookingUpChannelInvite = true
+        channelInvitePreview = null
+        channelInviteLookupError = null
+        isJoiningChannelInvite = false
+        channelViewModel.lookupChannelInvite(
+            rawInput = input,
+            onFound = { invite ->
+                channelInvitePreview = invite
+                isLookingUpChannelInvite = false
+            },
+            onError = { err ->
+                channelInviteLookupError = err
+                isLookingUpChannelInvite = false
             }
         )
     }
@@ -1261,14 +1364,37 @@ private fun AuthenticatedImaChatShell(
     val isMaintenanceActiveForAdmin = maintenanceConfig.isActiveAt(maintenanceNowMillis) &&
         isOfficialImaChat
 
+    val effectiveLiveCustomizationConfig = previewLiveCustomizationConfig ?: liveCustomizationConfig
+
     if (isMaintenanceLockedForUser) {
-        MaintenanceLockScreen(
-            config = maintenanceConfig,
-            nowMillis = maintenanceNowMillis,
-            onSignOut = { settingsViewModel.signOut() }
-        )
+        ImaChatLiveCustomizationProvider(config = effectiveLiveCustomizationConfig) {
+            MaintenanceLockScreen(
+                config = maintenanceConfig,
+                nowMillis = maintenanceNowMillis,
+                onSignOut = { settingsViewModel.signOut() }
+            )
+        }
         return
     }
+
+    val liveEditController = remember(isOfficialImaChat, isInspectMode) {
+        if (isOfficialImaChat) {
+            LiveEditController(
+                isOfficialAdmin = true,
+                isInspectMode = isInspectMode,
+                onEditRequested = { target ->
+                    isInspectMode = false
+                    activeInlineEditTarget = target
+                }
+            )
+        } else {
+            null
+        }
+    }
+
+    CompositionLocalProvider(LocalLiveEditController provides liveEditController) {
+    ImaChatLiveCustomizationProvider(config = effectiveLiveCustomizationConfig) {
+    val liveStrings = LocalAppStrings.current
 
     if (showMaintenanceDetailsDialog && isMaintenanceScheduledForUser) {
         MaintenanceScheduleDetailsDialog(
@@ -1311,6 +1437,7 @@ private fun AuthenticatedImaChatShell(
         currentTab = MainTab.CHAT
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -1319,7 +1446,7 @@ private fun AuthenticatedImaChatShell(
                 ImaChatBottomNavBar(
                     visibleTabs = visibleTabs,
                     currentTab = currentTab,
-                    strings = strings,
+                    strings = liveStrings,
                     totalUnreadChats = totalUnreadChats,
                     hasUnseenStatuses = hasUnseenStatuses,
                     profilePhotoUrl = effectiveMyProfile?.photoUrl,
@@ -1376,7 +1503,7 @@ private fun AuthenticatedImaChatShell(
                         else -> "Bakım Modu Açık (@imachat yönetim için dokunun)"
                     }
                     androidx.compose.material3.Surface(
-                        color = androidx.compose.ui.graphics.Color(0xFFD97706),
+                        color = com.example.ui.theme.PrimaryBlue,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showAdminPanel = true }
@@ -1448,7 +1575,7 @@ private fun AuthenticatedImaChatShell(
                         showNotifications -> "Bildirimler"
                         inspectedUserUid != null || inspectedOwnProfileFromStatus -> "Profil"
                         showSettingsMain || selectedSettingsCategory != null -> "Ayarlar"
-                        else -> currentTab.title(strings)
+                        else -> currentTab.title(liveStrings)
                     }
                     SimulatedErrorScreen(
                         config = errorModeConfig,
@@ -1743,7 +1870,11 @@ private fun AuthenticatedImaChatShell(
                         currentAdminUid = uid,
                         directoryProfiles = directoryProfiles,
                         adminViewModel = adminViewModel,
-                        onBack = { showAdminPanel = false }
+                        initialTab = adminInitialTab,
+                        onBack = {
+                            showAdminPanel = false
+                            adminInitialTab = 0
+                        }
                     )
                 }
 
@@ -1859,6 +1990,9 @@ private fun AuthenticatedImaChatShell(
                                 onOpenCallSettings = {
                                     showSettingsMain = true
                                     selectedSettingsCategoryName = SettingsCategory.CALLS.name
+                                },
+                                onOpenCreateCallLink = {
+                                    showCreateCallLinkSheet = true
                                 }
                             )
 
@@ -1931,6 +2065,174 @@ private fun AuthenticatedImaChatShell(
                 }
             }
         }
+    }
+    if (isOfficialImaChat && isInspectMode && !showAdminPanel && !showQuickEditSheet && activeInlineEditTarget == null) {
+        ImaChatInspectModeBanner(
+            onOpenAllSettings = {
+                isInspectMode = false
+                showQuickEditSheet = true
+            },
+            onExit = { isInspectMode = false }
+        )
+    }
+    if (isOfficialImaChat && !showAdminPanel && !showQuickEditSheet && activeInlineEditTarget == null) {
+        ImaChatDraggableEditButton(
+            isCustomizationActive = liveCustomizationConfig.enabled,
+            isInspectMode = isInspectMode,
+            onClick = { isInspectMode = !isInspectMode },
+            onLongClick = {
+                isInspectMode = false
+                showQuickEditSheet = true
+            }
+        )
+    }
+    }
+
+    activeInlineEditTarget?.let { target ->
+        if (isOfficialImaChat) {
+            val baseStringsForEditor = remember { stringsForLanguage(AppLanguage.TR) }
+            val adminHandle = effectiveMyProfile?.username?.ifBlank { myAccount?.username.orEmpty() }
+                ?.ifBlank { "imachat" } ?: "imachat"
+            LiveElementInlineEditorDialog(
+                target = target,
+                config = liveCustomizationConfig,
+                baseStrings = baseStringsForEditor,
+                isBusy = adminBusy,
+                onPreviewConfigChange = { draft -> previewLiveCustomizationConfig = draft },
+                onSave = { enabled, primaryHex, secondaryHex, bgLightHex, bgDarkHex, surfaceLightHex, surfaceDarkHex, textOverrides ->
+                    previewLiveCustomizationConfig = null
+                    adminViewModel.saveLiveCustomizationConfig(
+                        enabled = enabled,
+                        primaryColorHex = primaryHex,
+                        secondaryColorHex = secondaryHex,
+                        backgroundColorLightHex = bgLightHex,
+                        backgroundColorDarkHex = bgDarkHex,
+                        surfaceColorLightHex = surfaceLightHex,
+                        surfaceColorDarkHex = surfaceDarkHex,
+                        textOverrides = textOverrides,
+                        senderUsername = adminHandle
+                    )
+                    activeInlineEditTarget = null
+                },
+                onOpenAllEditor = {
+                    previewLiveCustomizationConfig = null
+                    activeInlineEditTarget = null
+                    showQuickEditSheet = true
+                },
+                onDismiss = {
+                    previewLiveCustomizationConfig = null
+                    activeInlineEditTarget = null
+                }
+            )
+        }
+    }
+
+    if (showQuickEditSheet && isOfficialImaChat) {
+        val currentScreenContext = remember(
+            openChatId,
+            openChannelId,
+            showNotifications,
+            inspectedUserUid,
+            inspectedOwnProfileFromStatus,
+            showSettingsMain,
+            selectedSettingsCategory,
+            currentTab
+        ) {
+            when {
+                openChatId != null -> LiveEditScreenContext(
+                    screenTitle = "Sohbet Detayı",
+                    prioritizedKeys = listOf("writeMessage", "appName", "splashTagline")
+                )
+                openChannelId != null -> LiveEditScreenContext(
+                    screenTitle = "Kanal",
+                    prioritizedKeys = listOf("channelsTitle", "tabChannels", "appName")
+                )
+                showNotifications -> LiveEditScreenContext(
+                    screenTitle = "Bildirimler",
+                    prioritizedKeys = listOf("notificationsTitle", "noNotificationsTitle", "appName")
+                )
+                showSettingsMain || selectedSettingsCategory != null -> LiveEditScreenContext(
+                    screenTitle = "Ayarlar",
+                    prioritizedKeys = listOf("settingsTitle", "tabSettings", "appName")
+                )
+                inspectedUserUid != null || inspectedOwnProfileFromStatus -> LiveEditScreenContext(
+                    screenTitle = "Profil",
+                    prioritizedKeys = listOf(
+                        "profileTitle", "followers", "following", "postsTitle",
+                        "editProfile", "sharePost", "noPostsTitle", "discoverPeople"
+                    )
+                )
+                currentTab == MainTab.CHAT -> LiveEditScreenContext(
+                    screenTitle = "Sohbetler",
+                    prioritizedKeys = listOf(
+                        "appName", "splashTagline", "tabChat", "searchChatsHint",
+                        "noChatsTitle", "noChatsSubtitle", "startNewChat", "archived"
+                    )
+                )
+                currentTab == MainTab.STATUS -> LiveEditScreenContext(
+                    screenTitle = "Durumlar",
+                    prioritizedKeys = listOf(
+                        "tabStatus", "statusTitle", "myStatus", "recentStories",
+                        "shareStatus", "noStatusesTitle"
+                    )
+                )
+                currentTab == MainTab.CHANNELS -> LiveEditScreenContext(
+                    screenTitle = "Kanallar",
+                    prioritizedKeys = listOf("tabChannels", "channelsTitle", "appName")
+                )
+                currentTab == MainTab.PROFILE -> LiveEditScreenContext(
+                    screenTitle = "Profil",
+                    prioritizedKeys = listOf(
+                        "tabProfile", "profileTitle", "editProfile", "followers",
+                        "following", "postsTitle", "sharePost", "noPostsTitle", "discoverPeople"
+                    )
+                )
+                else -> LiveEditScreenContext(
+                    screenTitle = "Genel",
+                    prioritizedKeys = listOf("appName", "splashTagline", "tabChat", "tabStatus", "tabChannels", "tabProfile")
+                )
+            }
+        }
+        val baseStringsForEditor = remember { stringsForLanguage(AppLanguage.TR) }
+        val adminHandle = effectiveMyProfile?.username?.ifBlank { myAccount?.username.orEmpty() }
+            ?.ifBlank { "imachat" } ?: "imachat"
+        ImaChatQuickEditSheet(
+            screenContext = currentScreenContext,
+            config = liveCustomizationConfig,
+            baseStrings = baseStringsForEditor,
+            isBusy = adminBusy,
+            onPreviewConfigChange = { draft -> previewLiveCustomizationConfig = draft },
+            onSave = { enabled, primaryHex, secondaryHex, bgLightHex, bgDarkHex, surfaceLightHex, surfaceDarkHex, textOverrides ->
+                previewLiveCustomizationConfig = null
+                adminViewModel.saveLiveCustomizationConfig(
+                    enabled = enabled,
+                    primaryColorHex = primaryHex,
+                    secondaryColorHex = secondaryHex,
+                    backgroundColorLightHex = bgLightHex,
+                    backgroundColorDarkHex = bgDarkHex,
+                    surfaceColorLightHex = surfaceLightHex,
+                    surfaceColorDarkHex = surfaceDarkHex,
+                    textOverrides = textOverrides,
+                    senderUsername = adminHandle
+                )
+                showQuickEditSheet = false
+            },
+            onReset = {
+                previewLiveCustomizationConfig = null
+                adminViewModel.resetLiveCustomizationConfig(senderUsername = adminHandle)
+                showQuickEditSheet = false
+            },
+            onOpenFullPanel = {
+                previewLiveCustomizationConfig = null
+                showQuickEditSheet = false
+                adminInitialTab = 2
+                showAdminPanel = true
+            },
+            onDismiss = {
+                previewLiveCustomizationConfig = null
+                showQuickEditSheet = false
+            }
+        )
     }
 
     if (showAccountSwitcherSheet) {
@@ -2259,6 +2561,135 @@ private fun AuthenticatedImaChatShell(
         )
     }
 
+    if (showCreateCallLinkSheet && !isErrorModeActiveForUser) {
+        CreateCallLinkSheet(
+            onCreateLink = { title, mediaType, onCreated, onError ->
+                val me = effectiveMyProfile
+                if (me == null) {
+                    onError("Profil bilgileri henüz yüklenmedi.")
+                } else {
+                    groupCallsViewModel.createCallLink(me, title, mediaType, onCreated, onError)
+                }
+            },
+            onJoinCreatedCall = { invite ->
+                val me = effectiveMyProfile ?: return@CreateCallLinkSheet
+                val isVid = invite.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                val action = {
+                    groupCallsViewModel.joinCallByInvite(invite, me)
+                }
+                if (isVid) {
+                    runWithAvPermission(action)
+                } else {
+                    runWithMicrophonePermission(action)
+                }
+            },
+            onRevokeInvite = { code, onDone ->
+                groupCallsViewModel.revokeCallInvite(code, onDone)
+            },
+            onLookupCode = { code ->
+                pendingCallInviteLookupInput = code
+            },
+            onDismiss = { showCreateCallLinkSheet = false }
+        )
+    }
+
+    if (pendingCallInviteLookupInput != null && !isErrorModeActiveForUser) {
+        val currentCallInvite = callInvitePreview
+        val dismissCallInvitePreview: () -> Unit = {
+            pendingCallInviteLookupInput = null
+            callInvitePreview = null
+            callInviteLookupError = null
+            isLookingUpCallInvite = false
+            isJoiningCallInvite = false
+        }
+        CallInvitePreviewDialog(
+            invite = currentCallInvite,
+            isLoading = isLookingUpCallInvite,
+            isJoining = isJoiningCallInvite,
+            errorMessage = callInviteLookupError,
+            onConfirmJoin = {
+                val invite = currentCallInvite ?: return@CallInvitePreviewDialog
+                val me = effectiveMyProfile ?: return@CallInvitePreviewDialog
+                val isVid = invite.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                val action = {
+                    isJoiningCallInvite = true
+                    groupCallsViewModel.joinCallByInvite(
+                        invite = invite,
+                        joiner = me,
+                        onJoined = { dismissCallInvitePreview() },
+                        onError = { err ->
+                            isJoiningCallInvite = false
+                            callInviteLookupError = err
+                        }
+                    )
+                }
+                if (isVid) {
+                    runWithAvPermission(action)
+                } else {
+                    runWithMicrophonePermission(action)
+                }
+            },
+            onDismiss = dismissCallInvitePreview
+        )
+    }
+
+    if (pendingChannelInviteLookupInput != null && !isErrorModeActiveForUser) {
+        val currentChannelInvite = channelInvitePreview
+        val alreadyJoined = remember(currentChannelInvite?.channelId, channelSubscriptions) {
+            val chId = currentChannelInvite?.channelId.orEmpty()
+            chId.isNotBlank() && channelSubscriptions.any { it.channelId == chId }
+        }
+        val dismissChannelInvitePreview: () -> Unit = {
+            pendingChannelInviteLookupInput = null
+            channelInvitePreview = null
+            channelInviteLookupError = null
+            isLookingUpChannelInvite = false
+            isJoiningChannelInvite = false
+        }
+        val navigateToChannel: (String) -> Unit = { chId ->
+            openChannelId = chId
+            openChatId = null
+            currentTab = MainTab.CHANNELS
+            showNotifications = false
+            inspectedUserUid = null
+            inspectedOwnProfileFromStatus = false
+            showSettingsMain = false
+            showAdminPanel = false
+            selectedSettingsCategoryName = null
+        }
+        ChannelInvitePreviewDialog(
+            invite = currentChannelInvite,
+            isLoading = isLookingUpChannelInvite,
+            isJoining = isJoiningChannelInvite,
+            errorMessage = channelInviteLookupError,
+            alreadyJoined = alreadyJoined,
+            onOpenChannel = {
+                val chId = currentChannelInvite?.channelId
+                dismissChannelInvitePreview()
+                if (!chId.isNullOrBlank()) {
+                    navigateToChannel(chId)
+                }
+            },
+            onConfirmJoin = {
+                val invite = currentChannelInvite ?: return@ChannelInvitePreviewDialog
+                isJoiningChannelInvite = true
+                channelViewModel.joinChannel(
+                    Channel(
+                        id = invite.channelId,
+                        name = invite.channelName,
+                        description = invite.channelDescription,
+                        photoUrl = invite.channelPhotoUrl,
+                        subscribersCount = invite.subscribersCount,
+                        inviteCode = invite.inviteCode
+                    )
+                )
+                dismissChannelInvitePreview()
+                navigateToChannel(invite.channelId)
+            },
+            onDismiss = dismissChannelInvitePreview
+        )
+    }
+
     if (isOfficialImaChat) {
         val adminHandle = effectiveMyProfile?.username?.ifBlank { myAccount?.username.orEmpty() }
             ?.ifBlank { "imachat" } ?: "imachat"
@@ -2289,5 +2720,7 @@ private fun AuthenticatedImaChatShell(
                 }
             )
         }
+    }
+    }
     }
 }

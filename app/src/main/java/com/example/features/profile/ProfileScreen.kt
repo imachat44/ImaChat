@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,10 +51,14 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.PeopleOutline
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
@@ -62,6 +68,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -121,6 +128,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatRoom
 import com.example.core.model.FollowRelation
@@ -398,7 +407,6 @@ fun ProfileScreen(
                         ProfileHeroBanner(
                             coverUrl = account.coverUrl,
                             coverContentDescription = "Kapak fotoğrafı",
-                            bannerHeight = 204.dp,
                             leadingOverlay = {
                                 if (onBack != null) {
                                     ProfileOverlayIconButton(
@@ -408,7 +416,12 @@ fun ProfileScreen(
                                         modifier = Modifier.testTag("own_profile_back_button")
                                     )
                                 } else {
-                                    ProfileOverlayHandlePill(text = strings.profileTitle)
+                                    LiveEditableSpot(
+                                        key = "profileTitle",
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        ProfileOverlayHandlePill(text = strings.profileTitle)
+                                    }
                                 }
                             },
                             trailingOverlay = {
@@ -452,7 +465,7 @@ fun ProfileScreen(
                                                 if (!isMyBirthdayToday) {
                                                     Modifier.border(
                                                         width = 3.dp,
-                                                        brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
+                                                        brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, Color(0xFF0EA5E9))),
                                                         shape = CircleShape
                                                     )
                                                 } else {
@@ -493,10 +506,10 @@ fun ProfileScreen(
                             seamTrailingContent = {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (account.privateAccount) PurpleAccent.copy(alpha = 0.14f) else Turquoise.copy(alpha = 0.15f),
+                                    color = if (account.privateAccount) MaterialTheme.colorScheme.surfaceContainerHigh else Turquoise.copy(alpha = 0.14f),
                                     border = BorderStroke(
                                         0.9.dp,
-                                        if (account.privateAccount) PurpleAccent.copy(alpha = 0.34f) else Turquoise.copy(alpha = 0.36f)
+                                        if (account.privateAccount) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f) else Turquoise.copy(alpha = 0.36f)
                                     ),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -510,14 +523,14 @@ fun ProfileScreen(
                                         Icon(
                                             imageVector = if (account.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
                                             contentDescription = null,
-                                            tint = if (account.privateAccount) PurpleAccent else Turquoise,
+                                            tint = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = if (account.privateAccount) strings.privateLabel else strings.publicLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (account.privateAccount) PurpleAccent else Turquoise
+                                            color = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise
                                         )
                                     }
                                 }
@@ -618,19 +631,25 @@ fun ProfileScreen(
                                     ProfileStatItem(
                                         count = myPosts.size,
                                         label = strings.postsTitle,
-                                        accentColor = PurpleAccent,
+                                        accentColor = Color.White,
+                                        icon = Icons.Rounded.Collections,
+                                        liveEditKey = "postsTitle",
                                         onClick = {}
                                     ),
                                     ProfileStatItem(
                                         count = maxOf(account.followersCount.toInt(), followers.size),
                                         label = strings.followers,
-                                        accentColor = PrimaryBlue,
+                                        accentColor = Color.White,
+                                        icon = Icons.Rounded.Group,
+                                        liveEditKey = "followers",
                                         onClick = { followListInitialTab = 0; subScreen = ProfileSubScreen.FOLLOW_LISTS }
                                     ),
                                     ProfileStatItem(
                                         count = maxOf(account.followingCount.toInt(), following.size),
                                         label = strings.following,
-                                        accentColor = Turquoise,
+                                        accentColor = Color.White,
+                                        icon = Icons.Rounded.PeopleOutline,
+                                        liveEditKey = "following",
                                         onClick = { followListInitialTab = 1; subScreen = ProfileSubScreen.FOLLOW_LISTS }
                                     )
                                 )
@@ -643,13 +662,20 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ProfilePrimaryGradientButton(
-                                    text = strings.editProfile,
-                                    icon = Icons.Rounded.Edit,
-                                    onClick = { subScreen = ProfileSubScreen.EDIT },
-                                    gradientColors = listOf(PrimaryBlue, Color(0xFF199ED6)),
-                                    modifier = Modifier.weight(1.1f)
-                                )
+                                LiveEditableSpot(
+                                    key = "editProfile",
+                                    colorRole = LiveColorRole.PRIMARY,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.weight(1.08f)
+                                ) {
+                                    ProfilePrimaryGradientButton(
+                                        text = strings.editProfile,
+                                        icon = Icons.Rounded.Edit,
+                                        onClick = { subScreen = ProfileSubScreen.EDIT },
+                                        gradientColors = listOf(PrimaryBlue, Color(0xFF199ED6)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 ProfileSecondaryTonalButton(
                                     text = "Paylaş",
                                     icon = Icons.Rounded.Share,
@@ -658,21 +684,8 @@ fun ProfileScreen(
                                         showOwnProfileShareSheet = true
                                     },
                                     modifier = Modifier
-                                        .weight(0.95f)
+                                        .weight(0.92f)
                                         .testTag("profile_share_button")
-                                )
-                                ProfileIconSquircleButton(
-                                    icon = Icons.Rounded.AddPhotoAlternate,
-                                    contentDescription = strings.sharePost,
-                                    tint = PurpleAccent,
-                                    containerColor = PurpleAccent.copy(alpha = 0.13f),
-                                    borderColor = PurpleAccent.copy(alpha = 0.38f),
-                                    onClick = {
-                                        editingPost = null
-                                        draftPostImages = emptyList()
-                                        showPostComposer = true
-                                    },
-                                    modifier = Modifier.testTag("profile_quick_post_button")
                                 )
                             }
 
@@ -729,14 +742,14 @@ fun ProfileScreen(
                                             )
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = Color(0xFFF59E0B).copy(alpha = 0.16f),
-                                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f))
+                                                color = PrimaryBlue.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.34f))
                                             ) {
                                                 Text(
                                                     text = "Yakında",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFD97706),
+                                                    color = PrimaryBlue,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -980,6 +993,9 @@ fun ProfileScreen(
     }
 
     if (showOwnerRequestsSheet) {
+        var respondingRequestIds by remember { mutableStateOf(setOf<String>()) }
+        var sheetStatusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
         ModalBottomSheet(
             onDismissRequest = { showOwnerRequestsSheet = false },
             properties = nonDismissingModalSheetProperties()
@@ -1001,6 +1017,36 @@ fun ProfileScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+
+                sheetStatusMessage?.let { (message, isError) ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                        } else {
+                            Turquoise.copy(alpha = 0.14f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isError) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                            } else {
+                                Turquoise.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isError) MaterialTheme.colorScheme.error else Turquoise,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 if (incomingRequests.isEmpty()) {
                     EmptyStateView(
@@ -1014,39 +1060,154 @@ fun ProfileScreen(
                     LazyColumn(
                         state = reqListState,
                         modifier = Modifier
-                            .heightIn(max = 300.dp)
+                            .heightIn(max = 320.dp)
                             .lazyListScrollbar(reqListState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(incomingRequests, key = { it.id }) { req ->
+                        items(
+                            items = incomingRequests,
+                            key = { it.id.ifBlank { "${it.fromUid}_${it.toUid}" } }
+                        ) { req ->
+                            val reqKey = req.id.ifBlank { "${req.fromUid}_${req.toUid}" }
+                            val isBusy = reqKey in respondingRequestIds
+
                             Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
+                                        .clickable(enabled = req.fromUid.isNotBlank()) {
+                                            showOwnerRequestsSheet = false
+                                            inspectedUserUid = req.fromUid
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        UserAvatar(req.fromPhotoUrl, req.fromDisplayName.ifBlank { req.fromUsername }, size = 44.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = req.fromPhotoUrl,
+                                            displayName = req.fromDisplayName.ifBlank { req.fromUsername },
+                                            size = 44.dp
+                                        )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(req.fromDisplayName.ifBlank { req.fromUsername }, style = MaterialTheme.typography.titleSmall)
-                                                VerifiedAccountBadge(username = req.fromUsername, iconSize = 16.dp)
+                                                Text(
+                                                    text = req.fromDisplayName.ifBlank { req.fromUsername },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                VerifiedAccountBadge(username = req.fromUsername, iconSize = 15.dp)
                                             }
-                                            Text("@${req.fromUsername}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (req.fromUsername.isNotBlank()) {
+                                                Text(
+                                                    text = "@${req.fromUsername}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
-                                    Row {
-                                        IconButton(onClick = { profileViewModel.respondToRequest(req, true) }) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Turquoise)
+
+                                    if (isBusy) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = PrimaryBlue,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                        IconButton(onClick = { profileViewModel.respondToRequest(req, false) }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    } else {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    if (reqKey !in respondingRequestIds) {
+                                                        respondingRequestIds = respondingRequestIds + reqKey
+                                                        sheetStatusMessage = null
+                                                        profileViewModel.respondToRequest(req, true) { ok ->
+                                                            respondingRequestIds = respondingRequestIds - reqKey
+                                                            sheetStatusMessage = if (ok) {
+                                                                "Takip isteği onaylandı." to false
+                                                            } else {
+                                                                val errText = profileViewModel.feedback.value
+                                                                    ?: "İstek onaylanamadı."
+                                                                errText to true
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("accept_follow_request_${req.fromUid}")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(PrimaryBlue.copy(alpha = 0.14f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "Kabul et",
+                                                        tint = PrimaryBlue,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (reqKey !in respondingRequestIds) {
+                                                        respondingRequestIds = respondingRequestIds + reqKey
+                                                        sheetStatusMessage = null
+                                                        profileViewModel.respondToRequest(req, false) { ok ->
+                                                            respondingRequestIds = respondingRequestIds - reqKey
+                                                            sheetStatusMessage = if (ok) {
+                                                                "Takip isteği reddedildi." to false
+                                                            } else {
+                                                                val errText = profileViewModel.feedback.value
+                                                                    ?: "İstek reddedilemedi."
+                                                                errText to true
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("reject_follow_request_${req.fromUid}")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Reddet",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1209,7 +1370,8 @@ private fun EditProfileScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(130.dp)
+                    .aspectRatio(16f / 9f)
+                    .heightIn(min = 165.dp, max = 235.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise)))
                     .clickable {
@@ -1338,7 +1500,7 @@ private fun EditProfileScreen(
                                                         Icon(
                                                             imageVector = Icons.Rounded.Star,
                                                             contentDescription = null,
-                                                            tint = Color(0xFFFDE047),
+                                                            tint = Color.White,
                                                             modifier = Modifier.size(11.dp)
                                                         )
                                                         Text(
@@ -1562,9 +1724,11 @@ private fun FollowListsScreen(
     ImeAwareBackHandler { onBack() }
     val strings = LocalAppStrings.current
     var tab by rememberSaveable { mutableStateOf(initialTab.coerceIn(0, 1)) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val followers by profileViewModel.myFollowers.collectAsStateWithLifecycle()
     val following by profileViewModel.myFollowing.collectAsStateWithLifecycle()
     val directory by profileViewModel.directoryProfiles.collectAsStateWithLifecycle()
+    val directoryMap = remember(directory) { directory.associateBy { it.uid } }
     val activeDirectoryUids = remember(directory) {
         directory.filter { !it.accountFrozen }.map { it.uid }.toSet()
     }
@@ -1574,101 +1738,468 @@ private fun FollowListsScreen(
     val visibleFollowing = remember(following, directory, activeDirectoryUids) {
         if (directory.isEmpty()) following else following.filter { it.targetUid in activeDirectoryUids }
     }
+    val followingUidSet = remember(visibleFollowing) { visibleFollowing.map { it.targetUid }.toSet() }
+    val followerUidSet = remember(visibleFollowers) { visibleFollowers.map { it.followerUid }.toSet() }
+
+    val filteredFollowers = remember(visibleFollowers, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) visibleFollowers
+        else visibleFollowers.filter {
+            it.followerDisplayName.lowercase().contains(q) ||
+                it.followerUsername.lowercase().contains(q)
+        }
+    }
+    val filteredFollowing = remember(visibleFollowing, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) visibleFollowing
+        else visibleFollowing.filter {
+            it.targetDisplayName.lowercase().contains(q) ||
+                it.targetUsername.lowercase().contains(q)
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("follow_lists_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 },
-                title = { Text(strings.connections) }
+                title = {
+                    Column {
+                        Text(
+                            text = strings.connections,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${visibleFollowers.size} ${strings.followers.lowercase()} • ${visibleFollowing.size} ${strings.following.lowercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("${strings.followers} (${visibleFollowers.size})") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("${strings.following} (${visibleFollowing.size})") })
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            when (tab) {
-                0 -> if (visibleFollowers.isEmpty()) {
-                    EmptyStateView(Icons.Rounded.PersonAdd, strings.followers, "-")
-                } else {
-                    val listState = rememberLazyListState()
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().lazyListScrollbar(listState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(visibleFollowers, key = { it.id }) { rel ->
-                            Surface(
-                                onClick = { onUserClick(rel.followerUid) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(modifier = Modifier.height(4.dp))
+                FollowSegmentedTabs(
+                    selectedTab = tab,
+                    followersLabel = strings.followers,
+                    followersCount = visibleFollowers.size,
+                    followingLabel = strings.following,
+                    followingCount = visibleFollowing.size,
+                    onSelectTab = { tab = it }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                FollowSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = if (tab == 0) "Takipçilerde ara..." else "Takip edilenlerde ara..."
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when (tab) {
+                    0 -> {
+                        if (filteredFollowers.isEmpty()) {
+                            FollowEmptyCard(
+                                icon = if (searchQuery.isNotBlank()) Icons.Rounded.PersonSearch else Icons.Rounded.PersonAdd,
+                                title = if (searchQuery.isNotBlank()) "Sonuç bulunamadı" else strings.followers,
+                                subtitle = if (searchQuery.isNotBlank()) {
+                                    "\"$searchQuery\" ile eşleşen takipçi bulunamadı."
+                                } else {
+                                    "Sizi takip eden kişiler burada şık bir liste halinde görünecek."
+                                }
+                            )
+                        } else {
+                            val listState = rememberLazyListState()
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .lazyListScrollbar(listState),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    UserAvatar(rel.followerPhotoUrl, rel.followerDisplayName.ifBlank { rel.followerUsername }, size = 44.dp)
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(rel.followerDisplayName.ifBlank { rel.followerUsername }, style = MaterialTheme.typography.titleSmall)
-                                            VerifiedAccountBadge(username = rel.followerUsername, iconSize = 16.dp)
+                                items(filteredFollowers, key = { it.id }) { rel ->
+                                    val profile = directoryMap[rel.followerUid]
+                                    val isMutual = rel.followerUid in followingUidSet
+                                    FollowUserCard(
+                                        photoUrl = profile?.photoUrl?.ifBlank { rel.followerPhotoUrl } ?: rel.followerPhotoUrl,
+                                        displayName = (profile?.displayName?.ifBlank { rel.followerDisplayName } ?: rel.followerDisplayName)
+                                            .ifBlank { rel.followerUsername },
+                                        username = rel.followerUsername,
+                                        bio = profile?.bio.orEmpty(),
+                                        isOnline = profile?.onlineNow == true,
+                                        relationBadge = if (isMutual) "Takipleşiyorsunuz" else null,
+                                        onClick = { onUserClick(rel.followerUid) },
+                                        trailingContent = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                        Text("@${rel.followerUsername}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    )
                                 }
                             }
                         }
                     }
-                }
-                else -> if (visibleFollowing.isEmpty()) {
-                    EmptyStateView(Icons.Rounded.PersonSearch, strings.following, "-")
-                } else {
-                    val listState = rememberLazyListState()
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().lazyListScrollbar(listState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(visibleFollowing, key = { it.id }) { rel ->
-                            Surface(
-                                onClick = { onUserClick(rel.targetUid) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface
+                    else -> {
+                        if (filteredFollowing.isEmpty()) {
+                            FollowEmptyCard(
+                                icon = Icons.Rounded.PersonSearch,
+                                title = if (searchQuery.isNotBlank()) "Sonuç bulunamadı" else strings.following,
+                                subtitle = if (searchQuery.isNotBlank()) {
+                                    "\"$searchQuery\" ile eşleşen takip edilen hesap bulunamadı."
+                                } else {
+                                    "Takip ettiğiniz hesaplar burada görünecek."
+                                }
+                            )
+                        } else {
+                            val listState = rememberLazyListState()
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .lazyListScrollbar(listState),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        UserAvatar(rel.targetPhotoUrl, rel.targetDisplayName.ifBlank { rel.targetUsername }, size = 44.dp)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(rel.targetDisplayName.ifBlank { rel.targetUsername }, style = MaterialTheme.typography.titleSmall)
-                                                VerifiedAccountBadge(username = rel.targetUsername, iconSize = 16.dp)
+                                items(filteredFollowing, key = { it.id }) { rel ->
+                                    val profile = directoryMap[rel.targetUid]
+                                    val followsMeBack = rel.targetUid in followerUidSet
+                                    FollowUserCard(
+                                        photoUrl = profile?.photoUrl?.ifBlank { rel.targetPhotoUrl } ?: rel.targetPhotoUrl,
+                                        displayName = (profile?.displayName?.ifBlank { rel.targetDisplayName } ?: rel.targetDisplayName)
+                                            .ifBlank { rel.targetUsername },
+                                        username = rel.targetUsername,
+                                        bio = profile?.bio.orEmpty(),
+                                        isOnline = profile?.onlineNow == true,
+                                        relationBadge = if (followsMeBack) "Seni takip ediyor" else null,
+                                        onClick = { onUserClick(rel.targetUid) },
+                                        trailingContent = {
+                                            OutlinedButton(
+                                                onClick = { profileViewModel.unfollow(rel.targetUid) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("follow_list_unfollow_${rel.targetUid}")
+                                            ) {
+                                                Text(
+                                                    text = strings.unfollow,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
                                             }
-                                            Text("@${rel.targetUsername}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                    }
-                                    TextButton(onClick = { profileViewModel.unfollow(rel.targetUid) }) {
-                                        Text(strings.unfollow)
-                                    }
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FollowSegmentedTabs(
+    selectedTab: Int,
+    followersLabel: String,
+    followersCount: Int,
+    followingLabel: String,
+    followingCount: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                Triple(0, followersLabel, followersCount),
+                Triple(1, followingLabel, followingCount)
+            ).forEach { (index, label, count) ->
+                val selected = selectedTab == index
+                Surface(
+                    onClick = { onSelectTab(index) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) PrimaryBlue else Color.Transparent,
+                    shadowElevation = if (selected) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag(if (index == 0) "follow_tab_followers" else "follow_tab_following")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) {
+                                Color.White.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Temizle",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        } else null,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("follow_list_search_input")
+    )
+}
+
+@Composable
+private fun FollowUserCard(
+    photoUrl: String,
+    displayName: String,
+    username: String,
+    bio: String = "",
+    isOnline: Boolean = false,
+    relationBadge: String? = null,
+    onClick: () -> Unit,
+    trailingContent: @Composable (() -> Unit)? = null
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isOnline) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        shape = CircleShape
+                    )
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                UserAvatar(
+                    photoUrl = photoUrl,
+                    displayName = displayName,
+                    size = 46.dp,
+                    isOnline = isOnline
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    VerifiedAccountBadge(username = username, iconSize = 15.dp)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "@$username",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!relationBadge.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = PrimaryBlue.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = relationBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = PrimaryBlue,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                if (bio.isNotBlank()) {
+                    Text(
+                        text = bio.replace('\n', ' ').trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailingContent != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                trailingContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowEmptyCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 20.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(PrimaryBlue.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = PrimaryBlue,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -1868,7 +2399,6 @@ fun OtherUserProfileScreen(
                 ProfileHeroBanner(
                     coverUrl = target.coverUrl,
                     coverContentDescription = "Kapak",
-                    bannerHeight = 196.dp,
                     leadingOverlay = {
                         ProfileOverlayIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -2035,10 +2565,10 @@ fun OtherUserProfileScreen(
                         } else {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (target.privateAccount) PurpleAccent.copy(alpha = 0.14f) else Turquoise.copy(alpha = 0.14f),
+                                color = if (target.privateAccount) MaterialTheme.colorScheme.surfaceContainerHigh else Turquoise.copy(alpha = 0.14f),
                                 border = BorderStroke(
                                     0.9.dp,
-                                    if (target.privateAccount) PurpleAccent.copy(alpha = 0.34f) else Turquoise.copy(alpha = 0.36f)
+                                    if (target.privateAccount) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f) else Turquoise.copy(alpha = 0.36f)
                                 ),
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -2052,14 +2582,14 @@ fun OtherUserProfileScreen(
                                     Icon(
                                         imageVector = if (target.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
                                         contentDescription = null,
-                                        tint = if (target.privateAccount) PurpleAccent else Turquoise,
+                                        tint = if (target.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = if (target.privateAccount) strings.privateLabel else strings.publicLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (target.privateAccount) PurpleAccent else Turquoise
+                                        color = if (target.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise
                                     )
                                 }
                             }
@@ -2109,8 +2639,8 @@ fun OtherUserProfileScreen(
                         if (target.onlineNow) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = OnlineGreen.copy(alpha = 0.14f),
-                                border = BorderStroke(0.8.dp, OnlineGreen.copy(alpha = 0.36f))
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -2127,7 +2657,7 @@ fun OtherUserProfileScreen(
                                         text = "Çevrimiçi",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = OnlineGreen
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -2218,7 +2748,8 @@ fun OtherUserProfileScreen(
                                     ProfileStatItem(
                                         count = targetPosts.size,
                                         label = strings.postsTitle,
-                                        accentColor = PurpleAccent,
+                                        accentColor = Color.White,
+                                        icon = Icons.Rounded.Collections,
                                         onClick = {}
                                     )
                                 )
@@ -2227,7 +2758,9 @@ fun OtherUserProfileScreen(
                                 ProfileStatItem(
                                     count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
                                     label = strings.followers,
-                                    accentColor = PrimaryBlue,
+                                    accentColor = Color.White,
+                                    icon = Icons.Rounded.Group,
+                                    liveEditKey = "followers",
                                     onClick = { openFollowListsSheet(0) }
                                 )
                             )
@@ -2235,7 +2768,9 @@ fun OtherUserProfileScreen(
                                 ProfileStatItem(
                                     count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
                                     label = strings.following,
-                                    accentColor = Turquoise,
+                                    accentColor = Color.White,
+                                    icon = Icons.Rounded.PeopleOutline,
+                                    liveEditKey = "following",
                                     onClick = { openFollowListsSheet(1) }
                                 )
                             )
@@ -2243,7 +2778,8 @@ fun OtherUserProfileScreen(
                                 ProfileStatItem(
                                     count = mutualFollowersCount,
                                     label = "Ortak",
-                                    accentColor = MaterialTheme.colorScheme.onSurface,
+                                    accentColor = Color.White,
+                                    icon = Icons.Rounded.Handshake,
                                     onClick = { openFollowListsSheet(0) }
                                 )
                             )
@@ -2403,7 +2939,7 @@ fun OtherUserProfileScreen(
                                 text = strings.sendMessage,
                                 icon = Icons.AutoMirrored.Rounded.Chat,
                                 onClick = onMessageClick,
-                                gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                                gradientColors = listOf(PrimaryBlue, Color(0xFF199ED6)),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -2550,6 +3086,24 @@ private fun OtherUserFollowListsSheet(
 ) {
     val strings = LocalAppStrings.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredFollowers = remember(followers, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) followers
+        else followers.filter {
+            it.followerDisplayName.lowercase().contains(q) ||
+                it.followerUsername.lowercase().contains(q)
+        }
+    }
+    val filteredFollowing = remember(following, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) following
+        else following.filter {
+            it.targetDisplayName.lowercase().contains(q) ||
+                it.targetUsername.lowercase().contains(q)
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -2561,136 +3115,125 @@ private fun OtherUserFollowListsSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
-            Text(
-                text = "@$targetUsername • ${strings.connections}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("${strings.followers} (${followers.size})") }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("${strings.following} (${following.size})") }
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.connections,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "@$targetUsername",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(12.dp))
+            FollowSegmentedTabs(
+                selectedTab = selectedTab,
+                followersLabel = strings.followers,
+                followersCount = followers.size,
+                followingLabel = strings.following,
+                followingCount = following.size,
+                onSelectTab = { selectedTab = it }
+            )
             Spacer(modifier = Modifier.height(10.dp))
+            FollowSearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = if (selectedTab == 0) "Takipçilerde ara..." else "Takip edilenlerde ara..."
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             val listState = rememberLazyListState()
             if (selectedTab == 0) {
-                if (followers.isEmpty()) {
-                    EmptyStateView(
-                        icon = Icons.Rounded.PersonAdd,
-                        title = strings.followers,
-                        subtitle = "Henüz aktif takipçi yok.",
-                        modifier = Modifier.padding(vertical = 24.dp)
+                if (filteredFollowers.isEmpty()) {
+                    FollowEmptyCard(
+                        icon = if (searchQuery.isNotBlank()) Icons.Rounded.PersonSearch else Icons.Rounded.PersonAdd,
+                        title = if (searchQuery.isNotBlank()) "Sonuç bulunamadı" else strings.followers,
+                        subtitle = if (searchQuery.isNotBlank()) {
+                            "\"$searchQuery\" ile eşleşen takipçi bulunamadı."
+                        } else {
+                            "Henüz aktif takipçi yok."
+                        }
                     )
                 } else {
                     LazyColumn(
                         state = listState,
+                        contentPadding = PaddingValues(bottom = 16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp)
+                            .heightIn(max = 380.dp)
                             .lazyListScrollbar(listState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(followers, key = { it.id }) { rel ->
-                            Surface(
+                        items(filteredFollowers, key = { it.id }) { rel ->
+                            FollowUserCard(
+                                photoUrl = rel.followerPhotoUrl,
+                                displayName = rel.followerDisplayName.ifBlank { rel.followerUsername },
+                                username = rel.followerUsername,
                                 onClick = { onSelectUser(rel.followerUid) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UserAvatar(
-                                        rel.followerPhotoUrl,
-                                        rel.followerDisplayName.ifBlank { rel.followerUsername },
-                                        size = 42.dp
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                rel.followerDisplayName.ifBlank { rel.followerUsername },
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            VerifiedAccountBadge(username = rel.followerUsername, iconSize = 15.dp)
-                                        }
-                                        Text(
-                                            "@${rel.followerUsername}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                 }
-                            }
+                            )
                         }
                     }
                 }
             } else {
-                if (following.isEmpty()) {
-                    EmptyStateView(
+                if (filteredFollowing.isEmpty()) {
+                    FollowEmptyCard(
                         icon = Icons.Rounded.PersonSearch,
-                        title = strings.following,
-                        subtitle = "Henüz takip edilen aktif hesap yok.",
-                        modifier = Modifier.padding(vertical = 24.dp)
+                        title = if (searchQuery.isNotBlank()) "Sonuç bulunamadı" else strings.following,
+                        subtitle = if (searchQuery.isNotBlank()) {
+                            "\"$searchQuery\" ile eşleşen takip edilen hesap bulunamadı."
+                        } else {
+                            "Henüz takip edilen aktif hesap yok."
+                        }
                     )
                 } else {
                     LazyColumn(
                         state = listState,
+                        contentPadding = PaddingValues(bottom = 16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp)
+                            .heightIn(max = 380.dp)
                             .lazyListScrollbar(listState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(following, key = { it.id }) { rel ->
-                            Surface(
+                        items(filteredFollowing, key = { it.id }) { rel ->
+                            FollowUserCard(
+                                photoUrl = rel.targetPhotoUrl,
+                                displayName = rel.targetDisplayName.ifBlank { rel.targetUsername },
+                                username = rel.targetUsername,
                                 onClick = { onSelectUser(rel.targetUid) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UserAvatar(
-                                        rel.targetPhotoUrl,
-                                        rel.targetDisplayName.ifBlank { rel.targetUsername },
-                                        size = 42.dp
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                rel.targetDisplayName.ifBlank { rel.targetUsername },
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            VerifiedAccountBadge(username = rel.targetUsername, iconSize = 15.dp)
-                                        }
-                                        Text(
-                                            "@${rel.targetUsername}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                 }
-                            }
+                            )
                         }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

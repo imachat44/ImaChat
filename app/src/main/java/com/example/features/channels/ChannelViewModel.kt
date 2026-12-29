@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
 import com.example.core.model.Channel
+import com.example.core.model.ChannelInvite
 import com.example.core.model.ChannelMessage
 import com.example.core.model.ChannelSenderMode
 import com.example.core.model.ChannelSubscription
@@ -440,6 +441,45 @@ class ChannelViewModel(
         viewModelScope.launch {
             repository.toggleChannelReaction(channelId, messageId, emoji)
                 .onFailure { _feedback.value = unwrapFirestoreMessage(it, "Tepki güncellenemedi.") }
+        }
+    }
+
+    fun createOrGetChannelInvite(
+        channel: Channel,
+        onResult: (ChannelInvite) -> Unit,
+        onError: (String) -> Unit = { _feedback.value = it }
+    ) {
+        viewModelScope.launch {
+            repository.createOrGetChannelInvite(channel)
+                .onSuccess { onResult(it) }
+                .onFailure { onError(unwrapFirestoreMessage(it, it.message ?: "Kanal bağlantısı oluşturulamadı.")) }
+        }
+    }
+
+    fun resetChannelInvite(
+        channel: Channel,
+        onResult: (ChannelInvite) -> Unit,
+        onError: (String) -> Unit = { _feedback.value = it }
+    ) {
+        viewModelScope.launch {
+            repository.resetChannelInvite(channel)
+                .onSuccess {
+                    _feedback.value = "Kanal bağlantısı yenilendi."
+                    onResult(it)
+                }
+                .onFailure { onError(unwrapFirestoreMessage(it, it.message ?: "Kanal bağlantısı yenilenemedi.")) }
+        }
+    }
+
+    fun lookupChannelInvite(
+        rawInput: String,
+        onFound: (ChannelInvite) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.lookupChannelInvite(rawInput)
+                .onSuccess { onFound(it) }
+                .onFailure { onError(unwrapFirestoreMessage(it, it.message ?: "Kanal bağlantısı kontrol edilemedi.")) }
         }
     }
 }

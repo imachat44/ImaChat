@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -71,6 +72,8 @@ import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -358,7 +361,9 @@ fun StatusViewerDialog(
         ) {
             val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val isCompactWidth = maxWidth < 340.dp
+            val isCompactTopWidth = maxWidth < 380.dp
+            val isCompactBottomWidth = maxWidth < 390.dp
+            var showOwnerActionsMenu by remember(story.id) { mutableStateOf(false) }
 
             // Smooth animated transitions between stories & users
             AnimatedContent(
@@ -728,22 +733,72 @@ fun StatusViewerDialog(
                             )
                         }
                         if (story.authorUid == currentUid) {
-                            IconButton(
-                                onClick = { statusViewModel.toggleAllowShare(story) },
-                                modifier = Modifier.testTag("status_viewer_share_permission_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (story.allowShare) Icons.Rounded.Share else Icons.Rounded.Lock,
-                                    contentDescription = if (story.allowShare) "Sohbette paylaşımı kapat" else "Sohbette paylaşımı aç",
-                                    tint = if (story.allowShare) Turquoise else Color.White.copy(alpha = 0.72f)
-                                )
-                            }
-                            IconButton(onClick = {
-                                statusViewModel.deleteStatus(story.id) {
-                                    if (activeGroup.stories.size <= 1) onDismiss()
+                            if (isCompactTopWidth) {
+                                Box {
+                                    IconButton(
+                                        onClick = { showOwnerActionsMenu = true },
+                                        modifier = Modifier.testTag("status_viewer_owner_more_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Diğer seçenekler",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showOwnerActionsMenu,
+                                        onDismissRequest = { showOwnerActionsMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (story.allowShare) "Sohbette paylaşımı kapat"
+                                                    else "Sohbette paylaşımı aç"
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (story.allowShare) Icons.Rounded.Share else Icons.Rounded.Lock,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showOwnerActionsMenu = false
+                                                statusViewModel.toggleAllowShare(story)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.delete) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOwnerActionsMenu = false
+                                                statusViewModel.deleteStatus(story.id) {
+                                                    if (activeGroup.stories.size <= 1) onDismiss()
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
-                            }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete, tint = Color.White)
+                            } else {
+                                IconButton(
+                                    onClick = { statusViewModel.toggleAllowShare(story) },
+                                    modifier = Modifier.testTag("status_viewer_share_permission_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (story.allowShare) Icons.Rounded.Share else Icons.Rounded.Lock,
+                                        contentDescription = if (story.allowShare) "Sohbette paylaşımı kapat" else "Sohbette paylaşımı aç",
+                                        tint = if (story.allowShare) Turquoise else Color.White.copy(alpha = 0.72f)
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    statusViewModel.deleteStatus(story.id) {
+                                        if (activeGroup.stories.size <= 1) onDismiss()
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete, tint = Color.White)
+                                }
                             }
                         }
                         IconButton(onClick = onDismiss) {
@@ -812,7 +867,7 @@ fun StatusViewerDialog(
                                 .onFocusChanged { isInlineCommentFocused = it.isFocused }
                                 .testTag("status_inline_comment_input")
                         )
-                        if (inlineCommentText.isNotBlank() || isInlineCommentFocused) {
+                        if (inlineCommentText.isNotBlank() || isInlineCommentFocused || isCompactBottomWidth) {
                             IconButton(
                                 onClick = submitInlineComment,
                                 enabled = inlineCommentText.isNotBlank(),
@@ -1004,9 +1059,11 @@ fun StatusViewerDialog(
                             showInlineCommentBox(Modifier.weight(1f))
                         }
                     }
-                    isCompactWidth -> {
+                    isCompactBottomWidth -> {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                         ) {
@@ -1177,18 +1234,20 @@ fun StatusViewerDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = "@${target.commenterUsername} kullanıcısına yanıt veriliyor",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PrimaryBlue
+                                color = PrimaryBlue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             IconButton(
-                                onClick = { replyTargetComment = null },
-                                modifier = Modifier.size(28.dp)
+                                onClick = { replyTargetComment = null }
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Yanıtı iptal et", modifier = Modifier.size(16.dp))
                             }
@@ -1474,20 +1533,38 @@ private fun StatusAudienceFeedbackSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        contentWindowInsets = { WindowInsets(0) },
         properties = nonDismissingModalSheetProperties()
     ) {
         ModalSheetImeBackHandler(onDismiss = onDismiss)
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("${strings.viewers} (${views.size})") }
+                    text = {
+                        Text(
+                            text = "${strings.viewers} (${views.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Beğenenler (${likes.size})") }
+                    text = {
+                        Text(
+                            text = "Beğenenler (${likes.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -1502,6 +1579,7 @@ private fun StatusAudienceFeedbackSheet(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .heightIn(max = 260.dp)
                             .lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1534,6 +1612,7 @@ private fun StatusAudienceFeedbackSheet(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .heightIn(max = 260.dp)
                             .lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
