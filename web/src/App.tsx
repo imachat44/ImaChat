@@ -20,8 +20,14 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { initializeFirebaseBundle, type FirebaseBundle } from "./firebase";
 import {
+  DEFAULT_PROJECT_ID,
+  initializeFirebaseBundle,
+  saveCustomFirebaseOptions,
+  type FirebaseBundle,
+} from "./firebase";
+import {
+  completePendingGoogleRedirect,
   heartbeatWebDevice,
   observeOwnDeviceRevocation,
   signOutWeb,
@@ -84,11 +90,18 @@ export default function App() {
     localStorage.setItem("imachat_web_theme", theme);
   }, [theme]);
 
-  useEffect(() => {
+  const [manualApiKey, setManualApiKey] = useState("");
+  const [manualProjectId, setManualProjectId] = useState(DEFAULT_PROJECT_ID);
+
+  const bootFirebase = () => {
+    setConfigError(false);
+    setAuthReady(false);
+    let unsubAuth: (() => void) | null = null;
     initializeFirebaseBundle()
       .then((b) => {
         setBundle(b);
-        return onAuthStateChanged(b.auth, (u) => {
+        void completePendingGoogleRedirect(b.auth, b.db);
+        unsubAuth = onAuthStateChanged(b.auth, (u) => {
           setUser(u);
           setAuthReady(true);
         });
@@ -97,6 +110,13 @@ export default function App() {
         setConfigError(true);
         setAuthReady(true);
       });
+    return () => {
+      if (unsubAuth) unsubAuth();
+    };
+  };
+
+  useEffect(() => {
+    return bootFirebase();
   }, []);
 
   const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
@@ -104,13 +124,44 @@ export default function App() {
   if (configError) {
     return (
       <div className="auth-page">
-        <div className="card" style={{ maxWidth: 480, textAlign: "center" }}>
-          <h2 style={{ fontSize: 20, fontWeight: 800 }}>Firebase Yapılandırması Gerekli</h2>
-          <p style={{ fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-            Web uygulamasını çalıştırmak için <code>VITE_FIREBASE_API_KEY</code> ortam
-            değişkenini ayarlayın veya uygulamayı doğrudan Firebase Hosting üzerinden yayınlayın.
+        <form
+          className="card"
+          style={{ maxWidth: 460, width: "100%", display: "flex", flexDirection: "column", gap: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!manualApiKey.trim()) return;
+            saveCustomFirebaseOptions(manualApiKey, manualProjectId);
+            bootFirebase();
+          }}
+        >
+          <h2 style={{ fontSize: 20, fontWeight: 800 }}>Firebase Bağlantı Bilgileri</h2>
+          <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+            Web uygulamasını tek başına çalıştırmak için Firebase proje kimliğinizi ve herkese açık
+            Web API anahtarınızı girin.
           </p>
-        </div>
+          <div className="field">
+            <label>Proje ID</label>
+            <input
+              className="input"
+              value={manualProjectId}
+              onChange={(e) => setManualProjectId(e.target.value)}
+              required
+            />
+          </div>
+          <div className="field">
+            <label>Web API Anahtarı</label>
+            <input
+              className="input"
+              placeholder="AIza..."
+              value={manualApiKey}
+              onChange={(e) => setManualApiKey(e.target.value)}
+              required
+            />
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>
+            Bağlan ve Başlat
+          </button>
+        </form>
       </div>
     );
   }

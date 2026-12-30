@@ -178,6 +178,9 @@ export interface StatusComment {
   commenterDisplayName?: string;
   commenterPhotoUrl?: string;
   text: string;
+  parentCommentId?: string;
+  replyToCommentId?: string;
+  replyToUsername?: string;
   createdAt?: Timestamp | null;
 }
 

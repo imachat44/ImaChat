@@ -62,6 +62,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         extractIntentExtras(intent)
         ImaChatNotificationHelper.recordInstallTimeIfNeeded(applicationContext)
+        com.example.core.util.ChatDraftStore.init(applicationContext)
+        com.example.core.util.SpecialDayPrefs.init(applicationContext)
+        com.example.core.util.SectionVisibilityPrefs.init(applicationContext)
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
                 .components {

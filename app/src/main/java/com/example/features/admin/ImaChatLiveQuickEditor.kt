@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PublishedWithChanges
@@ -74,6 +75,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -242,7 +244,8 @@ fun ImaChatDraggableEditButton(
 }
 
 /**
- * Floating top pill banner displayed while @imachat is in tap-to-edit Inspect Mode.
+ * Floating draggable pill banner displayed while @imachat is in tap-to-edit Inspect Mode.
+ * Dragging moves it anywhere within safe screen bounds so it never covers editable UI elements.
  */
 @Composable
 fun ImaChatInspectModeBanner(
@@ -250,25 +253,83 @@ fun ImaChatInspectModeBanner(
     onExit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.TopCenter
+            .navigationBarsPadding()
     ) {
+        val marginPx = with(density) { 10.dp.toPx() }
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+
+        var bannerWidthPx by remember { mutableStateOf(0f) }
+        var bannerHeightPx by remember { mutableStateOf(0f) }
+
+        val offsetX = remember { Animatable(0f) }
+        val offsetY = remember { Animatable(0f) }
+        var initialized by remember { mutableStateOf(false) }
+
+        val minX = marginPx
+        val maxX = (maxWidthPx - bannerWidthPx - marginPx).coerceAtLeast(minX)
+        val minY = marginPx
+        val maxY = (maxHeightPx - bannerHeightPx - marginPx).coerceAtLeast(minY)
+
+        LaunchedEffect(bannerWidthPx, bannerHeightPx, maxWidthPx, maxHeightPx) {
+            if (bannerWidthPx <= 0f || maxWidthPx <= 0f) return@LaunchedEffect
+            if (!initialized) {
+                val initialX = ((maxWidthPx - bannerWidthPx) / 2f).coerceIn(minX, maxX)
+                val initialY = with(density) { 8.dp.toPx() }.coerceIn(minY, maxY)
+                offsetX.snapTo(initialX)
+                offsetY.snapTo(initialY)
+                initialized = true
+            } else {
+                val clampedX = offsetX.value.coerceIn(minX, maxX)
+                val clampedY = offsetY.value.coerceIn(minY, maxY)
+                if (clampedX != offsetX.value) offsetX.snapTo(clampedX)
+                if (clampedY != offsetY.value) offsetY.snapTo(clampedY)
+            }
+        }
+
+        val currentX = if (initialized) offsetX.value else ((maxWidthPx - bannerWidthPx) / 2f).coerceAtLeast(marginPx)
+        val currentY = if (initialized) offsetY.value else with(density) { 8.dp.toPx() }
+
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-            shadowElevation = 8.dp,
-            modifier = Modifier.testTag("imachat_inspect_mode_banner")
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .onSizeChanged { size ->
+                    bannerWidthPx = size.width.toFloat()
+                    bannerHeightPx = size.height.toFloat()
+                }
+                .offset { IntOffset(currentX.roundToInt(), currentY.roundToInt()) }
+                .pointerInput(minX, maxX, minY, maxY) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(minX, maxX))
+                            offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(minY, maxY))
+                        }
+                    }
+                }
+                .testTag("imachat_inspect_mode_banner")
         ) {
             Row(
-                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragIndicator,
+                    contentDescription = "Sürükle",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(18.dp)
+                )
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -293,7 +354,7 @@ fun ImaChatInspectModeBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Düzenlemek istediğiniz alana dokunun",
+                        text = "Sürükle • Bir yere dokun",
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -303,7 +364,7 @@ fun ImaChatInspectModeBanner(
                 }
                 TextButton(
                     onClick = onOpenAllSettings,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.testTag("inspect_banner_all_button")
                 ) {
                     Text("Tümü", fontWeight = FontWeight.Bold, maxLines = 1)

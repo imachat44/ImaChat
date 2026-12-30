@@ -681,12 +681,47 @@ private fun AppearanceSettingsContent(
         }
     }
 
+    val showChannelsPref by com.example.core.util.SectionVisibilityPrefs.showChannelsFlow.collectAsStateWithLifecycle()
+    val showPostsPref by com.example.core.util.SectionVisibilityPrefs.showPostsFlow.collectAsStateWithLifecycle()
+    val hasExplicitSectionPrefs by com.example.core.util.SectionVisibilityPrefs.hasExplicitPrefsFlow.collectAsStateWithLifecycle()
+    val showChannelsEnabled = if (hasExplicitSectionPrefs) showChannelsPref else !settings.hideChannelsTab
+    val showPostsEnabled = if (hasExplicitSectionPrefs) showPostsPref else !settings.hideChannelsTab
+
     ToggleCard(
-        title = "Kanallar Bölümünü Gizle",
-        subtitle = "Açıldığında alt menüdeki Kanallar sekmesi hesabınızda görünmez",
-        checked = settings.hideChannelsTab,
-        switchTestTag = "settings_hide_channels_switch",
-        onCheckedChange = { settingsViewModel.updateSetting("hideChannelsTab", it) }
+        title = "Kanallar Bölümünü Göster",
+        subtitle = "Alt menüde ve bölüm içinde Kanallar sekmesini gösterir",
+        checked = showChannelsEnabled,
+        switchTestTag = "settings_show_channels_switch",
+        onCheckedChange = { show ->
+            com.example.core.util.SectionVisibilityPrefs.setShowChannels(
+                show = show,
+                fallbackShowPosts = showPostsEnabled
+            )
+            settingsViewModel.updateSetting("hideChannelsTab", !show && !showPostsEnabled)
+        }
+    )
+
+    ToggleCard(
+        title = "Gönderiler Bölümünü Göster",
+        subtitle = "Alt menüde ve bölüm içinde Gönderiler akışını gösterir",
+        checked = showPostsEnabled,
+        switchTestTag = "settings_show_posts_switch",
+        onCheckedChange = { show ->
+            com.example.core.util.SectionVisibilityPrefs.setShowPosts(
+                show = show,
+                fallbackShowChannels = showChannelsEnabled
+            )
+            settingsViewModel.updateSetting("hideChannelsTab", !showChannelsEnabled && !show)
+        }
+    )
+
+    val hideSpecialDays by com.example.core.util.SpecialDayPrefs.hideAllFlow.collectAsStateWithLifecycle()
+    ToggleCard(
+        title = "Özel Gün Mesajlarını Göster",
+        subtitle = "Sohbetler listesinde bayram, özel gün ve kutlama kartlarını gösterir",
+        checked = !hideSpecialDays,
+        switchTestTag = "settings_show_special_days_switch",
+        onCheckedChange = { show -> com.example.core.util.SpecialDayPrefs.setHideAll(!show) }
     )
 
     ToggleCard(

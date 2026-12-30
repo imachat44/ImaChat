@@ -505,7 +505,10 @@ class StatusRepository(
         story: StatusStory,
         commenter: PublicProfile,
         text: String,
-        replyToUid: String? = null
+        replyToUid: String? = null,
+        parentCommentId: String? = null,
+        replyToCommentId: String? = null,
+        replyToUsername: String? = null
     ): Result<Unit> {
         val uid = requireUid()
         val clean = text.trim()
@@ -513,19 +516,29 @@ class StatusRepository(
         val commentRef = db.collection("statuses").document(story.id).collection("comments").document()
         return try {
             val batch = db.batch()
-            batch.set(
-                commentRef,
-                mapOf(
-                    "authorUid" to story.authorUid,
-                    "commenterUid" to uid,
-                    "visibilityPublic" to story.visibilityPublic,
-                    "commenterUsername" to commenter.username,
-                    "commenterDisplayName" to commenter.displayName,
-                    "commenterPhotoUrl" to commenter.photoUrl,
-                    "text" to clean.take(500),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
+            val payload = mutableMapOf<String, Any?>(
+                "authorUid" to story.authorUid,
+                "commenterUid" to uid,
+                "visibilityPublic" to story.visibilityPublic,
+                "commenterUsername" to commenter.username,
+                "commenterDisplayName" to commenter.displayName,
+                "commenterPhotoUrl" to commenter.photoUrl,
+                "text" to clean.take(500),
+                "createdAt" to FieldValue.serverTimestamp()
             )
+            val cleanParent = parentCommentId?.trim().orEmpty()
+            val cleanReplyId = replyToCommentId?.trim().orEmpty()
+            val cleanReplyUser = replyToUsername?.trim()?.removePrefix("@").orEmpty().take(30)
+            if (cleanParent.isNotEmpty()) {
+                payload["parentCommentId"] = cleanParent.take(120)
+            }
+            if (cleanReplyId.isNotEmpty()) {
+                payload["replyToCommentId"] = cleanReplyId.take(120)
+            }
+            if (cleanReplyUser.isNotEmpty()) {
+                payload["replyToUsername"] = cleanReplyUser
+            }
+            batch.set(commentRef, payload)
             batch.update(
                 db.collection("statuses").document(story.id),
                 mapOf("commentsCount" to FieldValue.increment(1L))
@@ -540,14 +553,15 @@ class StatusRepository(
                         "actorDisplayName" to commenter.displayName,
                         "actorPhotoUrl" to commenter.photoUrl,
                         "type" to NotificationType.STATUS_COMMENT.name,
-                        "title" to "Duruma yorum",
+                        "title" to if (cleanParent.isNotEmpty()) "Durum yorumuna yanıt" else "Duruma yorum",
                         "body" to "@${commenter.username}: ${clean.take(100)}",
                         "targetId" to story.id,
                         "read" to false,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
-            } else if (!replyToUid.isNullOrBlank() && replyToUid != uid) {
+            }
+            if (!replyToUid.isNullOrBlank() && replyToUid != uid && replyToUid != story.authorUid) {
                 batch.set(
                     db.collection("notifications").document(),
                     mapOf(

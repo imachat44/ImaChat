@@ -853,7 +853,6 @@ private fun StatusGroupPreviewCard(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val latestStory = group.stories.last()
-    val totalLikes = group.stories.sumOf { it.likesCount }
     val totalComments = group.stories.sumOf { it.commentsCount }
     val mentionCount = group.stories.sumOf { s -> s.overlays.count { it.kind == "MENTION" } }
 
@@ -1034,19 +1033,6 @@ private fun StatusGroupPreviewCard(
                 ) {
                     StatusMiniThumbnail(story = latestStory, context = context)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = null,
-                            tint = Color(0xFFFF5C7C),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = totalLikes.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Icon(
                             imageVector = Icons.Rounded.ChatBubbleOutline,
                             contentDescription = null,

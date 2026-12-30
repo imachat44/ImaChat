@@ -1,5 +1,8 @@
 package com.example.features.profile
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
@@ -45,10 +49,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -102,6 +108,16 @@ fun ProfileLinksSection(
     val links = remember(rawWebsite) { ProfileLinksUtils.parseLinks(rawWebsite) }
     if (links.isEmpty()) return
 
+    val canExpand = links.size > 1
+    var isExpanded by rememberSaveable(rawWebsite) { mutableStateOf(false) }
+    val visibleLinks = if (canExpand && !isExpanded) links.take(1) else links
+    val hiddenCount = (links.size - 1).coerceAtLeast(0)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+        label = "links_chevron_rotation"
+    )
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -111,11 +127,16 @@ fun ProfileLinksSection(
             .fillMaxWidth()
             .testTag("profile_links_section")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (links.size > 1) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f))
+        ) {
+            if (canExpand) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
@@ -125,7 +146,9 @@ fun ProfileLinksSection(
                                 )
                             )
                         )
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .clickable { isExpanded = !isExpanded }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("profile_links_toggle_header"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -146,16 +169,29 @@ fun ProfileLinksSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = PrimaryBlue.copy(alpha = 0.12f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "${links.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryBlue,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = PrimaryBlue.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "${links.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (isExpanded) "Bağlantıları daralt" else "Tüm bağlantıları göster",
+                            tint = PrimaryBlue,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(chevronRotation)
                         )
                     }
                 }
@@ -164,7 +200,7 @@ fun ProfileLinksSection(
                 )
             }
 
-            links.forEachIndexed { index, item ->
+            visibleLinks.forEachIndexed { index, item ->
                 if (index > 0) {
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 62.dp, end = 14.dp),
@@ -232,6 +268,42 @@ fun ProfileLinksSection(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+
+            if (canExpand) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { isExpanded = !isExpanded }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("profile_links_expand_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (isExpanded) {
+                            "Daha az göster"
+                        } else {
+                            "Tümünü gör (+$hiddenCount bağlantı)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PrimaryBlue
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = PrimaryBlue,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRotation)
+                    )
                 }
             }
         }

@@ -99,8 +99,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -112,6 +115,7 @@ import com.example.core.model.ChatType
 import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
 import com.example.core.model.effectiveLastMessageText
+import com.example.core.util.ChatDraftStore
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
 import com.example.core.util.MentionAndPresenceUtils
@@ -158,6 +162,7 @@ fun ChatListScreen(
 ) {
     val strings = LocalAppStrings.current
     val chatsState by chatViewModel.chatsState.collectAsStateWithLifecycle()
+    val drafts by ChatDraftStore.draftsFlow.collectAsStateWithLifecycle()
     val uid = chatViewModel.currentUserId
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -269,16 +274,16 @@ fun ChatListScreen(
                         TonalActionIconButton(
                             icon = Icons.Rounded.Link,
                             contentDescription = "Bağlantı ile Gruba Katıl",
-                            tint = PrimaryBlue,
-                            containerColor = PrimaryBlue.copy(alpha = 0.10f),
+                            tint = Color.White,
+                            containerColor = Color.Transparent,
                             onClick = { showJoinByLinkDialog = true },
                             modifier = Modifier.testTag("join_group_link_button")
                         )
                         TonalActionIconButton(
                             icon = Icons.Rounded.GroupAdd,
                             contentDescription = strings.newGroupTitle,
-                            tint = Turquoise,
-                            containerColor = Turquoise.copy(alpha = 0.12f),
+                            tint = Color.White,
+                            containerColor = Color.Transparent,
                             onClick = { showNewGroupSheet = true },
                             modifier = Modifier.testTag("new_group_button")
                         )
@@ -401,7 +406,7 @@ fun ChatListScreen(
             ) {
                 ChatSpecialDayBanner(
                     dayKey = todayKey,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp)
                 )
 
                 LiveEditableSpot(
@@ -517,12 +522,21 @@ fun ChatListScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             item {
-                                ChatFilterPill(
-                                    label = strings.all,
-                                    selected = effectiveFilter == ChatListFilter.ALL,
-                                    onClick = { selectedFilter = ChatListFilter.ALL },
-                                    leadingIcon = Icons.Rounded.Forum
-                                )
+                                LiveEditableSpot(
+                                    key = null,
+                                    label = "Tümü Filtresi",
+                                    group = "Sohbetler",
+                                    colorRole = LiveColorRole.PRIMARY,
+                                    shape = RoundedCornerShape(999.dp),
+                                    showBadge = false
+                                ) {
+                                    ChatFilterPill(
+                                        label = strings.all,
+                                        selected = effectiveFilter == ChatListFilter.ALL,
+                                        onClick = { selectedFilter = ChatListFilter.ALL },
+                                        leadingIcon = Icons.Rounded.Forum
+                                    )
+                                }
                             }
                             item {
                                 ChatFilterPill(
@@ -542,12 +556,19 @@ fun ChatListScreen(
                             }
                             if (archivedCount > 0) {
                                 item {
-                                    ChatFilterPill(
-                                        label = "${strings.archived} ($archivedCount)",
-                                        selected = effectiveFilter == ChatListFilter.ARCHIVED,
-                                        onClick = { selectedFilter = ChatListFilter.ARCHIVED },
-                                        leadingIcon = Icons.Rounded.Archive
-                                    )
+                                    LiveEditableSpot(
+                                        key = "archived",
+                                        colorRole = LiveColorRole.PRIMARY,
+                                        shape = RoundedCornerShape(999.dp),
+                                        showBadge = false
+                                    ) {
+                                        ChatFilterPill(
+                                            label = "${strings.archived} ($archivedCount)",
+                                            selected = effectiveFilter == ChatListFilter.ARCHIVED,
+                                            onClick = { selectedFilter = ChatListFilter.ARCHIVED },
+                                            leadingIcon = Icons.Rounded.Archive
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -626,7 +647,8 @@ fun ChatListScreen(
                                                     onToggleArchive = { chatViewModel.toggleArchive(room) },
                                                     onToggleMute = { chatViewModel.toggleMute(room) },
                                                     onDelete = { chatViewModel.hideChat(room.id) },
-                                                    onRemoveLeftGroup = { chatViewModel.removeLeftGroupFromList(room) }
+                                                    onRemoveLeftGroup = { chatViewModel.removeLeftGroupFromList(room) },
+                                                    draftText = ChatDraftStore.getDraftFromMap(drafts, uid, room.id)
                                                 )
                                                 if (index < orderedRooms.lastIndex) {
                                                     HorizontalDivider(
@@ -828,7 +850,8 @@ private fun ChatRoomRow(
     onToggleArchive: () -> Unit,
     onToggleMute: () -> Unit,
     onDelete: () -> Unit,
-    onRemoveLeftGroup: () -> Unit = {}
+    onRemoveLeftGroup: () -> Unit = {},
+    draftText: String = ""
 ) {
     val strings = LocalAppStrings.current
     val haptics = LocalHapticFeedback.current
@@ -1056,6 +1079,8 @@ private fun ChatRoomRow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val effectivePreview = room.effectiveLastMessageText(currentUid)
+                        val cleanDraft = draftText.replace('\n', ' ').trim()
+                        val showDraft = cleanDraft.isNotEmpty() && !isLeftGroup && !othersTyping
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
@@ -1069,25 +1094,52 @@ private fun ChatRoomRow(
                                         .background(Turquoise)
                                 )
                             }
-                            Text(
-                                text = when {
-                                    isLeftGroup -> "Gruptan ayrıldınız • Salt okunur"
-                                    othersTyping -> strings.typing
-                                    effectivePreview.isNotBlank() -> effectivePreview
-                                    else -> ""
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
-                                color = when {
-                                    isLeftGroup -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    othersTyping -> Turquoise
-                                    unreadCount > 0 -> MaterialTheme.colorScheme.onSurface
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                fontWeight = if (!isLeftGroup && (othersTyping || unreadCount > 0)) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (showDraft) {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = ErrorRed,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        ) {
+                                            append("Taslak: ")
+                                        }
+                                        withStyle(
+                                            SpanStyle(
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        ) {
+                                            append(cleanDraft)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Text(
+                                    text = when {
+                                        isLeftGroup -> "Gruptan ayrıldınız • Salt okunur"
+                                        othersTyping -> strings.typing
+                                        effectivePreview.isNotBlank() -> effectivePreview
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                    color = when {
+                                        isLeftGroup -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        othersTyping -> Turquoise
+                                        unreadCount > 0 -> MaterialTheme.colorScheme.onSurface
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (!isLeftGroup && (othersTyping || unreadCount > 0)) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                         if (unreadCount > 0) {
                             Spacer(modifier = Modifier.width(8.dp))

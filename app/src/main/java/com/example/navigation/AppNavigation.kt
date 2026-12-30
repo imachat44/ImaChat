@@ -1418,18 +1418,30 @@ private fun AuthenticatedImaChatShell(
 
     var channelsSectionTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val visibleTabs = remember(settings.hideChannelsTab) {
-        if (settings.hideChannelsTab) {
+    val showChannelsPref by com.example.core.util.SectionVisibilityPrefs.showChannelsFlow.collectAsStateWithLifecycle()
+    val showPostsPref by com.example.core.util.SectionVisibilityPrefs.showPostsFlow.collectAsStateWithLifecycle()
+    val hasExplicitSectionPrefs by com.example.core.util.SectionVisibilityPrefs.hasExplicitPrefsFlow.collectAsStateWithLifecycle()
+    val showChannelsSection = if (hasExplicitSectionPrefs) showChannelsPref else !settings.hideChannelsTab
+    val showPostsSection = if (hasExplicitSectionPrefs) showPostsPref else !settings.hideChannelsTab
+    val hideChannelsAndPosts = !showChannelsSection && !showPostsSection
+    val channelsTabShowsPostsOnly = showPostsSection && !showChannelsSection
+
+    val visibleTabs = remember(hideChannelsAndPosts) {
+        if (hideChannelsAndPosts) {
             MainTab.entries.filter { it != MainTab.CHANNELS }
         } else {
             MainTab.entries
         }
     }
 
-    LaunchedEffect(settings.hideChannelsTab, currentTab) {
-        if (settings.hideChannelsTab && currentTab == MainTab.CHANNELS) {
+    LaunchedEffect(hideChannelsAndPosts, showChannelsSection, showPostsSection, currentTab) {
+        if (hideChannelsAndPosts && currentTab == MainTab.CHANNELS) {
             openChannelId = null
             currentTab = MainTab.CHAT
+        } else if (showPostsSection && !showChannelsSection) {
+            channelsSectionTab = 1
+        } else if (showChannelsSection && !showPostsSection) {
+            channelsSectionTab = 0
         }
     }
 
@@ -1451,8 +1463,9 @@ private fun AuthenticatedImaChatShell(
                     hasUnseenStatuses = hasUnseenStatuses,
                     profilePhotoUrl = effectiveMyProfile?.photoUrl,
                     profileDisplayName = effectiveMyProfile?.displayName?.ifBlank { effectiveMyProfile.username }.orEmpty(),
+                    channelsTabShowsPostsOnly = channelsTabShowsPostsOnly,
                     onTabSelected = { tab ->
-                        if (tab == MainTab.CHANNELS && currentTab == MainTab.CHANNELS && channelsSectionTab == 1) {
+                        if (tab == MainTab.CHANNELS && currentTab == MainTab.CHANNELS && (channelsSectionTab == 1 || channelsTabShowsPostsOnly) && showPostsSection) {
                             profileViewModel.refreshPublicPostsFeed()
                         } else {
                             currentTab = tab
@@ -1462,11 +1475,34 @@ private fun AuthenticatedImaChatShell(
             }
         }
     ) { outerPadding ->
+        val isDarkForInspect = androidx.compose.material3.MaterialTheme.colorScheme.background.let {
+            (0.2126f * it.red + 0.7152f * it.green + 0.0722f * it.blue) < 0.5f
+        }
+        val rootInspectModifier = if (isOfficialImaChat && isInspectMode && !showAdminPanel && !showQuickEditSheet && activeInlineEditTarget == null) {
+            Modifier.clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) {
+                activeInlineEditTarget = com.example.core.i18n.LiveEditTarget(
+                    key = null,
+                    label = if (isDarkForInspect) "Koyu Arka Plan Rengi" else "Açık Arka Plan Rengi",
+                    group = "Renkler",
+                    colorRole = if (isDarkForInspect) {
+                        com.example.core.i18n.LiveColorRole.BACKGROUND_DARK
+                    } else {
+                        com.example.core.i18n.LiveColorRole.BACKGROUND_LIGHT
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = outerPadding.calculateBottomPadding())
                 .consumeWindowInsets(outerPadding)
+                .then(rootInspectModifier)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (activeCallState.phase != CallPhase.IDLE && activeCallState.isMinimized) {
@@ -1997,7 +2033,7 @@ private fun AuthenticatedImaChatShell(
                             )
 
                             MainTab.CHANNELS -> {
-                                if (!settings.hideChannelsTab) {
+                                if (!hideChannelsAndPosts) {
                                     ChannelsScreen(
                                         channelViewModel = channelViewModel,
                                         isOfficialImaChat = isOfficialImaChat,
@@ -2008,6 +2044,8 @@ private fun AuthenticatedImaChatShell(
                                         directoryProfiles = directoryProfiles,
                                         selectedSectionTabOverride = channelsSectionTab,
                                         onSelectSectionTab = { channelsSectionTab = it },
+                                        showChannelsSection = showChannelsSection,
+                                        showPostsSection = showPostsSection,
                                         onSharePostToChat = sharePostToChatAction,
                                         onSharePostToUser = sharePostToUserAction,
                                         onAddPostToStory = addPostToStoryAction,

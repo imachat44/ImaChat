@@ -554,7 +554,11 @@ service cloud.firestore {
 
     function isValidStatusComment(data) {
       return data.keys().hasAll(['authorUid', 'commenterUid', 'visibilityPublic', 'commenterUsername', 'text', 'createdAt']) &&
-             data.keys().hasOnly(['authorUid', 'commenterUid', 'visibilityPublic', 'commenterUsername', 'commenterDisplayName', 'commenterPhotoUrl', 'text', 'createdAt']) &&
+             data.keys().hasOnly([
+               'authorUid', 'commenterUid', 'visibilityPublic', 'commenterUsername',
+               'commenterDisplayName', 'commenterPhotoUrl', 'text', 'createdAt',
+               'parentCommentId', 'replyToCommentId', 'replyToUsername'
+             ]) &&
              isValidId(data.authorUid) &&
              isValidId(data.commenterUid) &&
              data.visibilityPublic is bool &&
@@ -562,6 +566,9 @@ service cloud.firestore {
              isValidOptionalString(data, 'commenterDisplayName', 60) &&
              isValidOptionalString(data, 'commenterPhotoUrl', 350000) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             isValidOptionalString(data, 'parentCommentId', 120) &&
+             isValidOptionalString(data, 'replyToCommentId', 120) &&
+             isValidOptionalString(data, 'replyToUsername', 30) &&
              isValidTimestamp(data.createdAt);
     }
 

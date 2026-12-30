@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DynamicFeed
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,6 +78,7 @@ fun ImaChatBottomNavBar(
     hasUnseenStatuses: Boolean,
     profilePhotoUrl: String?,
     profileDisplayName: String,
+    channelsTabShowsPostsOnly: Boolean = false,
     onTabSelected: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -153,6 +157,11 @@ fun ImaChatBottomNavBar(
                         MainTab.PROFILE -> "tabProfile"
                         MainTab.CALLS -> null
                     }
+                    val dynamicLabel = if (tab == MainTab.CHANNELS && channelsTabShowsPostsOnly) {
+                        "Gönderiler"
+                    } else {
+                        tab.title(strings)
+                    }
                     LiveEditableSpot(
                         key = tabEditKey,
                         label = if (tab == MainTab.CALLS) "Aramalar Sekmesi" else null,
@@ -163,12 +172,13 @@ fun ImaChatBottomNavBar(
                     ) {
                         BottomNavDockItem(
                             tab = tab,
-                            label = tab.title(strings),
+                            label = dynamicLabel,
                             selected = isSelected,
                             unreadCount = if (tab == MainTab.CHAT) totalUnreadChats else 0,
                             showDot = tab == MainTab.STATUS && hasUnseenStatuses,
                             profilePhotoUrl = profilePhotoUrl,
                             profileDisplayName = profileDisplayName,
+                            channelsTabShowsPostsOnly = channelsTabShowsPostsOnly,
                             isDark = isDark,
                             dockSurfaceColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
                             onClick = { onTabSelected(tab) },
@@ -190,6 +200,7 @@ private fun BottomNavDockItem(
     showDot: Boolean,
     profilePhotoUrl: String?,
     profileDisplayName: String,
+    channelsTabShowsPostsOnly: Boolean,
     isDark: Boolean,
     dockSurfaceColor: Color,
     onClick: () -> Unit,
@@ -360,8 +371,13 @@ private fun BottomNavDockItem(
                         )
                     }
                 } else {
+                    val resolvedIcon = if (tab == MainTab.CHANNELS && channelsTabShowsPostsOnly) {
+                        if (selected) Icons.Rounded.DynamicFeed else Icons.Outlined.DynamicFeed
+                    } else {
+                        if (selected) tab.selectedIcon else tab.unselectedIcon
+                    }
                     Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        imageVector = resolvedIcon,
                         contentDescription = label,
                         tint = iconTint,
                         modifier = Modifier

@@ -1,6 +1,10 @@
 import {
+  getRedirectResult,
+  GoogleAuthProvider,
   signInWithCustomToken,
   signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
 } from "firebase/auth";
@@ -78,6 +82,42 @@ export async function signInWithIdentifier(
   const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
   await registerCurrentWebDevice(db, cred.user.uid, linkMethod, sessionId);
   await updatePresence(db, cred.user.uid, true);
+}
+
+export async function signInWithGoogle(
+  auth: Auth,
+  db: Firestore
+): Promise<boolean> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    await registerCurrentWebDevice(db, cred.user.uid, "PASSWORD").catch(() => {});
+    await updatePresence(db, cred.user.uid, true).catch(() => {});
+    return true;
+  } catch (err) {
+    const code = err instanceof Error ? err.message : "";
+    if (code.includes("popup-blocked") || code.includes("operation-not-supported-in-this-environment")) {
+      await signInWithRedirect(auth, provider);
+      return false;
+    }
+    throw err;
+  }
+}
+
+export async function completePendingGoogleRedirect(
+  auth: Auth,
+  db: Firestore
+): Promise<void> {
+  try {
+    const cred = await getRedirectResult(auth);
+    if (cred?.user?.uid) {
+      await registerCurrentWebDevice(db, cred.user.uid, "PASSWORD").catch(() => {});
+      await updatePresence(db, cred.user.uid, true).catch(() => {});
+    }
+  } catch {
+    // Ignore stale redirect errors on normal page load
+  }
 }
 
 export async function registerCurrentWebDevice(
@@ -283,6 +323,15 @@ export function mapAuthError(err: unknown): string {
   }
   if (message.includes("too-many-requests")) {
     return "Çok fazla deneme yaptınız. Lütfen biraz bekleyin.";
+  }
+  if (message.includes("unauthorized-domain")) {
+    return `Bu alan adı (${window.location.hostname}) Firebase Yetkili Alan Adları listesinde değil. Firebase Console → Authentication → Settings → Authorized domains bölümüne ekleyin.`;
+  }
+  if (message.includes("popup-closed-by-user")) {
+    return "Google giriş penceresi kapatıldı.";
+  }
+  if (message.includes("operation-not-allowed")) {
+    return "Bu giriş yöntemi Firebase Authentication ayarlarında henüz etkin değil.";
   }
   if (message.includes("network-request-failed")) {
     return "İnternet bağlantısı hatası.";

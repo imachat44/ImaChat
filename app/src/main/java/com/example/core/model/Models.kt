@@ -483,6 +483,9 @@ data class StatusComment(
     val commenterDisplayName: String = "",
     val commenterPhotoUrl: String = "",
     val text: String = "",
+    val parentCommentId: String = "",
+    val replyToCommentId: String = "",
+    val replyToUsername: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

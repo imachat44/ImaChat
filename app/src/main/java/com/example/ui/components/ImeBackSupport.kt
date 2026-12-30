@@ -14,11 +14,16 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -26,11 +31,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
@@ -374,6 +383,60 @@ fun imeAwareDialogProperties(
  * with transparent edge-to-edge system bars, proper display cutout support, and fresh insets
  * so bottom capture/action buttons never get clipped under system navigation bars on any device.
  */
+@Immutable
+data class DialogSafeInsets(
+    val top: Dp,
+    val bottom: Dp,
+    val left: Dp,
+    val right: Dp,
+    val imeBottom: Dp
+)
+
+/**
+ * Computes reliable edge-to-edge safe insets inside Compose [androidx.compose.ui.window.Dialog]
+ * windows across all Android versions and OEM ROMs by taking the maximum of the Dialog's own
+ * Compose insets and the host Activity's root window insets. This prevents bottom camera shutter,
+ * mode tabs, and status like/comment controls from ever being clipped under 3-button or gesture
+ * navigation bars on devices where Dialog windows temporarily report 0 insets.
+ */
+@Composable
+fun rememberDialogSafeInsets(): DialogSafeInsets {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+
+    val composeSystem = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val composeImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+
+    val hostInsets = remember(context) {
+        val activity = context.findActivity()
+        activity?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+    }
+    val hostBar = hostInsets?.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+    )
+    val hostIme = hostInsets?.getInsets(WindowInsetsCompat.Type.ime())
+
+    val hostTop = with(density) { (hostBar?.top ?: 0).toDp() }
+    val hostBottom = with(density) { (hostBar?.bottom ?: 0).toDp() }
+    val hostLeft = with(density) { (hostBar?.left ?: 0).toDp() }
+    val hostRight = with(density) { (hostBar?.right ?: 0).toDp() }
+    val hostImeBottom = with(density) { (hostIme?.bottom ?: 0).toDp() }
+
+    val compTop = composeSystem.calculateTopPadding()
+    val compBottom = composeSystem.calculateBottomPadding()
+    val compLeft = composeSystem.calculateLeftPadding(layoutDirection)
+    val compRight = composeSystem.calculateRightPadding(layoutDirection)
+
+    return DialogSafeInsets(
+        top = max(compTop, hostTop),
+        bottom = max(compBottom, hostBottom),
+        left = max(compLeft, hostLeft),
+        right = max(compRight, hostRight),
+        imeBottom = max(composeImeBottom, hostImeBottom)
+    )
+}
+
 @Composable
 fun ConfigureFullscreenDialogWindow(
     lightStatusBars: Boolean = false,
@@ -387,6 +450,7 @@ fun ConfigureFullscreenDialogWindow(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
+        dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         @Suppress("DEPRECATION")
         dialogWindow.statusBarColor = AndroidColor.TRANSPARENT
@@ -415,3 +479,4 @@ fun ConfigureFullscreenDialogWindow(
         ViewCompat.requestApplyInsets(dialogView)
     }
 }
+

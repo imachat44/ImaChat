@@ -38,6 +38,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +63,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -116,9 +119,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.unit.max
 import com.example.ui.components.ConfigureFullscreenDialogWindow
 import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.rememberDialogSafeInsets
 import com.example.ui.theme.PrimaryBlue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -171,6 +176,7 @@ fun ChatInAppCameraDialog(
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCaptureUseCase by remember { mutableStateOf<ImageCapture?>(null) }
     var videoCaptureUseCase by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var isSingleUseCaseFallback by remember { mutableStateOf(false) }
     var focusIndicatorOffset by remember { mutableStateOf<Offset?>(null) }
 
     // Gallery state
@@ -266,8 +272,8 @@ fun ChatInAppCameraDialog(
         }
     }
 
-    // Bind CameraX whenever lensFacing, previewViewRef, or flashState changes
-    LaunchedEffect(previewViewRef, lensFacing) {
+    // Bind CameraX whenever lensFacing, previewViewRef, or (in fallback mode) captureMode changes
+    LaunchedEffect(previewViewRef, lensFacing, if (isSingleUseCaseFallback) captureMode else null) {
         val pv = previewViewRef ?: return@LaunchedEffect
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
@@ -298,21 +304,51 @@ fun ChatInAppCameraDialog(
                     .build()
                 val videoCapture = VideoCapture.withOutput(recorder)
 
-                val selector = CameraSelector.Builder()
+                val preferredSelector = CameraSelector.Builder()
                     .requireLensFacing(lensFacing)
                     .build()
+                val alternateSelector = CameraSelector.Builder()
+                    .requireLensFacing(
+                        if (lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT
+                        else CameraSelector.LENS_FACING_BACK
+                    )
+                    .build()
+                val selector = when {
+                    runCatching { cameraProvider.hasCamera(preferredSelector) }.getOrDefault(true) -> preferredSelector
+                    runCatching { cameraProvider.hasCamera(alternateSelector) }.getOrDefault(false) -> alternateSelector
+                    else -> CameraSelector.DEFAULT_BACK_CAMERA
+                }
 
                 cameraProvider.unbindAll()
-                val camera = cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    selector,
-                    preview,
-                    imageCapture,
-                    videoCapture
-                )
+                val camera = if (!isSingleUseCaseFallback) {
+                    runCatching {
+                        cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            imageCapture,
+                            videoCapture
+                        )
+                    }.getOrElse {
+                        // LEGACY/LIMITED devices cannot bind Preview + ImageCapture + VideoCapture simultaneously.
+                        isSingleUseCaseFallback = true
+                        cameraProvider.unbindAll()
+                        if (captureMode == CameraCaptureMode.PHOTO) {
+                            cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+                        } else {
+                            cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                        }
+                    }
+                } else {
+                    if (captureMode == CameraCaptureMode.PHOTO) {
+                        cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+                    } else {
+                        cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                    }
+                }
                 activeCamera = camera
-                imageCaptureUseCase = imageCapture
-                videoCaptureUseCase = videoCapture
+                imageCaptureUseCase = if (!isSingleUseCaseFallback || captureMode == CameraCaptureMode.PHOTO) imageCapture else null
+                videoCaptureUseCase = if (!isSingleUseCaseFallback || captureMode == CameraCaptureMode.VIDEO) videoCapture else null
                 cameraUnavailableMessage = null
             }.onFailure {
                 cameraUnavailableMessage = "Kamera bu cihazda başlatılamadı.\nGaleriden fotoğraf veya video seçebilirsiniz."
@@ -477,10 +513,11 @@ fun ChatInAppCameraDialog(
             }
         }
 
-        val topSafeInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
-        val bottomSafeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-        val topInsetDp = topSafeInsets.asPaddingValues().calculateTopPadding()
-        val bottomInsetDp = bottomSafeInsets.asPaddingValues().calculateBottomPadding()
+        val safeInsets = rememberDialogSafeInsets()
+        val topInsetDp = safeInsets.top
+        val bottomInsetDp = safeInsets.bottom
+        val startInsetDp = safeInsets.left
+        val endInsetDp = safeInsets.right
 
         BoxWithConstraints(
             modifier = Modifier
@@ -490,14 +527,16 @@ fun ChatInAppCameraDialog(
             val maxHeightDp = maxHeight
             val maxWidthDp = maxWidth
             val usableHeightDp = (maxHeightDp - topInsetDp - bottomInsetDp).coerceAtLeast(240.dp)
-            val isUltraCompactHeight = usableHeightDp < 520.dp
-            val isCompactHeight = usableHeightDp < 680.dp
-            val isNarrowWidth = maxWidthDp < 360.dp
+            val usableWidthDp = (maxWidthDp - startInsetDp - endInsetDp).coerceAtLeast(240.dp)
+            val isLargeFont = density.fontScale > 1.2f
+            val isUltraCompactHeight = usableHeightDp < 540.dp || (isLargeFont && usableHeightDp < 620.dp)
+            val isCompactHeight = usableHeightDp < 700.dp
+            val isNarrowWidth = usableWidthDp < 360.dp || isLargeFont
 
             val shutterOuterSize = when {
-                isUltraCompactHeight -> 58.dp
-                isCompactHeight -> 68.dp
-                else -> 76.dp
+                isUltraCompactHeight -> 56.dp
+                isCompactHeight -> 66.dp
+                else -> 74.dp
             }
             val shutterInnerSize = when {
                 isUltraCompactHeight -> 46.dp
@@ -629,14 +668,19 @@ fun ChatInAppCameraDialog(
                             colors = listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
                         )
                     )
-                    .windowInsetsPadding(
-                        topSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    .padding(
+                        top = topInsetDp + if (isUltraCompactHeight) 4.dp else 8.dp,
+                        bottom = if (isUltraCompactHeight) 4.dp else 8.dp,
+                        start = startInsetDp + 8.dp,
+                        end = endInsetDp + 8.dp
                     )
-                    .padding(horizontal = 8.dp, vertical = if (isUltraCompactHeight) 4.dp else 8.dp)
-                    .align(Alignment.TopCenter)
+                    .align(Alignment.TopCenter),
+                contentAlignment = Alignment.Center
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -703,7 +747,7 @@ fun ChatInAppCameraDialog(
             }
 
             // Bottom stack: Gallery thumbnail strip ABOVE mode switcher & shutter/flash/flip controls
-            Column(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -711,14 +755,22 @@ fun ChatInAppCameraDialog(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.90f)
+                                Color.Black.copy(alpha = 0.68f),
+                                Color.Black.copy(alpha = 0.92f)
                             )
                         )
                     )
-                    .windowInsetsPadding(
-                        bottomSafeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-                    )
+                    .padding(
+                        bottom = bottomInsetDp,
+                        start = startInsetDp,
+                        end = endInsetDp
+                    ),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
             ) {
                 // Quick floating send button if items were selected directly from collapsed thumbnail strip
                 AnimatedVisibility(
@@ -782,6 +834,7 @@ fun ChatInAppCameraDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -965,6 +1018,7 @@ fun ChatInAppCameraDialog(
                         }
                     }
                 }
+            }
             }
 
             // Dim backdrop behind expanded gallery drawer

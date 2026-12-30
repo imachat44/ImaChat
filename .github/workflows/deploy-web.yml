@@ -1,4 +1,4 @@
-name: Deploy İmaChat Web (Firebase Hosting + Functions)
+name: Deploy İmaChat Web (Free GitHub Pages + Optional Firebase Hosting)
 
 on:
   push:
@@ -6,15 +6,29 @@ on:
       - main
     paths:
       - 'web/**'
+      - 'pages/**'
+      - 'app/google-services.json'
       - 'functions/**'
       - 'firebase.json'
       - '.github/workflows/deploy-web.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages-and-release'
+  cancel-in-progress: false
+
 jobs:
   build_and_deploy_web:
-    name: Build & Deploy İmaChat Web
+    name: Build & Deploy İmaChat Web (GitHub Pages)
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Checkout repository
@@ -24,8 +38,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: 'web/package-lock.json'
 
       - name: Install web dependencies
         run: npm --prefix web install --no-audit --no-fund
@@ -42,13 +54,35 @@ jobs:
           VITE_QR_AUTH_ENDPOINT: ${{ secrets.VITE_QR_AUTH_ENDPOINT }}
         run: npm --prefix web run build
 
+      - name: Assemble GitHub Pages site (APK portal + free Web app at /web/)
+        run: |
+          rm -rf _site
+          mkdir -p _site/web
+          if [ -d pages ]; then
+            cp -r pages/. _site/
+          fi
+          cp -r web/dist/. _site/web/
+          touch _site/.nojekyll
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+      - name: Deploy to GitHub Pages (Free)
+        id: deployment
+        uses: actions/deploy-pages@v4
+
       - name: Upload web build artifact
         uses: actions/upload-artifact@v4
         with:
           name: imachat-web-dist
           path: web/dist
 
-      - name: Validate Firebase deploy secret
+      - name: Check optional Firebase Hosting deploy secret
         id: check_secret
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -57,10 +91,9 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::FIREBASE_SERVICE_ACCOUNT secret tanımlı değil. Otomatik Firebase Hosting yayını için bu secret'ı GitHub repository ayarlarına ekleyin."
           fi
 
-      - name: Deploy to Firebase Hosting
+      - name: Deploy to Firebase Hosting (optional)
         if: steps.check_secret.outputs.enabled == 'true'
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:

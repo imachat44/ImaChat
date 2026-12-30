@@ -114,10 +114,10 @@ fun ProfileHeroBanner(
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFF163D7A),
-                            PrimaryBlue,
-                            Turquoise.copy(alpha = 0.88f),
-                            Color(0xFF0E7490)
+                            Color(0xFF102A4C),
+                            Color(0xFF1A4B84),
+                            PrimaryBlue.copy(alpha = 0.90f),
+                            Color(0xFF147494)
                         ),
                         start = Offset(0f, 0f),
                         end = Offset(1100f, 650f)
@@ -128,21 +128,21 @@ fun ProfileHeroBanner(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.20f),
+                                    Color.White.copy(alpha = 0.16f),
                                     Color.Transparent
                                 ),
-                                center = Offset(size.width * 0.18f, size.height * 0.25f),
-                                radius = size.width * 0.48f
+                                center = Offset(size.width * 0.16f, size.height * 0.22f),
+                                radius = size.width * 0.50f
                             )
                         )
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Turquoise.copy(alpha = 0.28f),
+                                    Turquoise.copy(alpha = 0.22f),
                                     Color.Transparent
                                 ),
-                                center = Offset(size.width * 0.84f, size.height * 0.62f),
-                                radius = size.width * 0.44f
+                                center = Offset(size.width * 0.86f, size.height * 0.68f),
+                                radius = size.width * 0.46f
                             )
                         )
                     }
@@ -191,15 +191,20 @@ fun ProfileHeroBanner(
             )
         }
 
-        // Curved sheet transition overlapping the bottom of the cover
-        Box(
+        // Curved sheet transition overlapping the bottom of the cover with subtle top hairline
+        val isDarkBanner = surfaceBg.luminance() < 0.5f
+        Surface(
+            shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+            color = surfaceBg,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = if (isDarkBanner) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = effectiveBannerHeight - curveOverlap)
-                .height(66.dp)
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(surfaceBg)
-        )
+                .height(68.dp)
+        ) {}
 
         // Floating top bar inside status bar insets
         Row(
@@ -698,3 +703,62 @@ fun ProfileIconSquircleButton(
         }
     }
 }
+
+/**
+ * Sleek editorial bio card with a slim primary vertical accent bar and soft matte surface.
+ */
+@Composable
+fun ProfileEditorialBioCard(
+    text: androidx.compose.ui.text.AnnotatedString,
+    modifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val containerColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = 0.09f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(0.8.dp, borderColor),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 3.dp)
+                    .width(3.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(PrimaryBlue, Turquoise)
+                        )
+                    )
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+

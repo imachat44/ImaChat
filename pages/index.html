@@ -63,6 +63,7 @@
     <div class="meta" id="meta">Hazırlanıyor...</div>
     <button class="btn" id="openBtn" type="button" style="display:none">Uygulamada Aç</button>
     <a class="btn disabled" id="downloadBtn" href="#">APK Hazırlanıyor</a>
+    <a class="btn secondary" id="webAppBtn" href="./web/">Web Sürümünü Aç (Ücretsiz)</a>
     <a class="btn secondary" id="storeHint" href="#" style="display:none">Tarayıcıda kal</a>
   </main>
   <script>
@@ -87,6 +88,7 @@
       var meta = document.getElementById('meta');
       var openBtn = document.getElementById('openBtn');
       var downloadBtn = document.getElementById('downloadBtn');
+      var webAppBtn = document.getElementById('webAppBtn');
 
       function deepLinks() {
         if (!type || !value) return null;
@@ -150,13 +152,16 @@
         meta.textContent = 'Sürüm bilgisi yükleniyor...';
       }
 
-      // Resolve version.json relative to this site (works for project pages)
-      var versionUrl = new URL('updates/version.json', window.location.href).toString();
+      // Resolve version.json and /web/ relative to this site (works for project pages)
+      var siteRoot = window.location.href;
       if (type) {
         var root = window.location.pathname.replace(/\/(post|join|call|channel)\/[^/]+\/?$/, '/');
-        versionUrl = window.location.origin + root + (root.endsWith('/') ? '' : '/') + 'updates/version.json';
-        versionUrl = versionUrl.replace(/([^:]\/)\/+/g, '$1');
+        siteRoot = (window.location.origin + root + (root.endsWith('/') ? '' : '/')).replace(/([^:]\/)\/+/g, '$1');
       }
+      if (webAppBtn) {
+        webAppBtn.href = new URL('web/', siteRoot).toString();
+      }
+      var versionUrl = new URL('updates/version.json', siteRoot).toString();
       versionUrl += (versionUrl.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
 
       fetch(versionUrl, { cache: 'no-store' })

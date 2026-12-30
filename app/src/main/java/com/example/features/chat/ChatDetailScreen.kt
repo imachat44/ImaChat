@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -192,7 +193,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -225,6 +228,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.i18n.LiveColorRole
+import com.example.core.i18n.LiveEditableSpot
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
@@ -239,6 +244,7 @@ import com.example.core.model.UiState
 import com.example.core.model.UserSettings
 import com.example.core.util.ChatBackgroundConfig
 import com.example.core.util.ChatBackgroundMode
+import com.example.core.util.ChatDraftStore
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
 import com.example.core.util.GroupInviteUtils
@@ -394,9 +400,28 @@ fun ChatDetailScreen(
     val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked && !isLeftGroupMember
 
     val scope = rememberCoroutineScope()
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var inputText by rememberSaveable(uid, chatId) {
+        mutableStateOf(ChatDraftStore.getDraft(uid, chatId))
+    }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val latestInputText by androidx.compose.runtime.rememberUpdatedState(inputText)
+    val latestEditingMessage by androidx.compose.runtime.rememberUpdatedState(editingMessage)
+    LaunchedEffect(uid, chatId) {
+        if (inputText.isEmpty() && editingMessage == null) {
+            val savedDraft = ChatDraftStore.getDraft(uid, chatId)
+            if (savedDraft.isNotEmpty()) {
+                inputText = savedDraft
+            }
+        }
+    }
+    DisposableEffect(uid, chatId) {
+        onDispose {
+            if (latestEditingMessage == null) {
+                ChatDraftStore.saveDraft(uid, chatId, latestInputText)
+            }
+        }
+    }
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedMessageIds by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedMessageIds.isNotEmpty()
@@ -1243,10 +1268,16 @@ fun ChatDetailScreen(
                         Box {
                             TonalActionIconButton(
                                 icon = Icons.Rounded.MoreVert,
-                                contentDescription = "Seçenekler",
-                                onClick = { showTopMenu = true }
+                                contentDescription = if (isGroupChat) "Grup Bilgileri" else "Seçenekler",
+                                onClick = {
+                                    if (isGroupChat) {
+                                        showGroupMembersSheet = true
+                                    } else {
+                                        showTopMenu = true
+                                    }
+                                }
                             )
-                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
+                            DropdownMenu(expanded = !isGroupChat && showTopMenu, onDismissRequest = { showTopMenu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("${strings.starredMessages} (${starredMessages.size})") },
                                     leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = PrimaryBlue) },
@@ -1720,10 +1751,6 @@ fun ChatDetailScreen(
                     }
                 }
             }
-
-            ChatSpecialDayBanner(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
 
             if (pinnedMessages.isNotEmpty() && room != null) {
                 PinnedMessagesBanner(
@@ -2649,21 +2676,30 @@ fun ChatDetailScreen(
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         if (inputText.isEmpty()) {
-                                            Text(
-                                                text = when {
-                                                    selectedPhotoUris.isNotEmpty() -> "Açıklama ekle..."
-                                                    else -> strings.writeMessage
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            LiveEditableSpot(
+                                                key = "writeMessage",
+                                                colorRole = LiveColorRole.SURFACE_DARK,
+                                                showBadge = false
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        selectedPhotoUris.isNotEmpty() -> "Açıklama ekle..."
+                                                        else -> strings.writeMessage
+                                                    },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         BasicTextField(
                                             value = inputText,
                                             onValueChange = {
                                                 inputText = it
+                                                if (editingMessage == null) {
+                                                    ChatDraftStore.saveDraft(uid, room?.id ?: chatId, it)
+                                                }
                                                 if (room != null) {
                                                     chatViewModel.onTypingChanged(room.id, it.isNotBlank())
                                                 }
@@ -2699,11 +2735,13 @@ fun ChatDetailScreen(
                                                             selectedPhotoUris = emptyList()
                                                             inputText = ""
                                                             replyTarget = null
+                                                            ChatDraftStore.clearDraft(uid, r.id)
                                                         }
                                                         inputText.isNotBlank() -> {
                                                             chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
                                                             replyTarget = null
                                                             inputText = ""
+                                                            ChatDraftStore.clearDraft(uid, r.id)
                                                         }
                                                     }
                                                 }
@@ -2801,11 +2839,13 @@ fun ChatDetailScreen(
                                                 selectedPhotoUris = emptyList()
                                                 inputText = ""
                                                 replyTarget = null
+                                                ChatDraftStore.clearDraft(uid, r.id)
                                             }
                                             else -> {
                                                 chatViewModel.sendTextMessage(r, me, inputText, replyTarget)
                                                 replyTarget = null
                                                 inputText = ""
+                                                ChatDraftStore.clearDraft(uid, r.id)
                                             }
                                         }
                                     },
@@ -2895,18 +2935,47 @@ fun ChatDetailScreen(
     }
 
     if (showAttachmentSheet) {
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         ModalBottomSheet(
             onDismissRequest = { showAttachmentSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             properties = nonDismissingModalSheetProperties()
         ) {
             ModalSheetImeBackHandler(onDismiss = { showAttachmentSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 26.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .navigationBarsPadding()
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    PrimaryBlue.copy(alpha = if (isDark) 0.16f else 0.09f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.16f, 0f),
+                                radius = size.width * 0.65f
+                            ),
+                            center = Offset(size.width * 0.16f, 0f),
+                            radius = size.width * 0.65f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Turquoise.copy(alpha = if (isDark) 0.12f else 0.07f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.88f, size.height * 0.15f),
+                                radius = size.width * 0.50f
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.15f),
+                            radius = size.width * 0.50f
+                        )
+                    }
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2920,23 +2989,34 @@ fun ChatDetailScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                                .size(46.dp)
+                                .shadow(
+                                    elevation = if (isDark) 0.dp else 6.dp,
+                                    shape = RoundedCornerShape(15.dp),
+                                    ambientColor = PrimaryBlue.copy(alpha = 0.35f),
+                                    spotColor = PrimaryBlue.copy(alpha = 0.42f)
+                                )
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise)))
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.34f),
+                                    RoundedCornerShape(15.dp)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AttachFile,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "Paylaşım Seç",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = "Sohbete medya, dosya veya etkileşim ekleyin",
@@ -2950,81 +3030,105 @@ fun ChatDetailScreen(
                     IconButton(onClick = { showAttachmentSheet = false }) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(
+                                    0.8.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = strings.close,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
                     }
                 }
-                Row(
+
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    AttachmentOption(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        label = strings.photo,
-                        accentColor = PrimaryBlue,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        showAttachmentSheet = false
-                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        AttachmentOption(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            label = strings.photo,
+                            subtitle = "Galeri",
+                            accentStart = Color(0xFF2563EB),
+                            accentEnd = Color(0xFF38BDF8),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        AttachmentOption(
+                            icon = Icons.Rounded.VideoLibrary,
+                            label = strings.video,
+                            subtitle = "Klip",
+                            accentStart = Color(0xFF0891B2),
+                            accentEnd = Color(0xFF22D3EE),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        }
+                        AttachmentOption(
+                            icon = Icons.Rounded.FolderOpen,
+                            label = strings.file,
+                            subtitle = "Belge",
+                            accentStart = Color(0xFF059669),
+                            accentEnd = Color(0xFF34D399),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            filePicker.launch(arrayOf("*/*"))
+                        }
                     }
-                    AttachmentOption(
-                        icon = Icons.Rounded.VideoLibrary,
-                        label = strings.video,
-                        accentColor = Color(0xFF0284C7),
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        showAttachmentSheet = false
-                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    }
-                    AttachmentOption(
-                        icon = Icons.Rounded.FolderOpen,
-                        label = strings.file,
-                        accentColor = Color(0xFF0E9F8E),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        showAttachmentSheet = false
-                        filePicker.launch(arrayOf("*/*"))
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AttachmentOption(
-                        icon = Icons.Rounded.GifBox,
-                        label = "GIF",
-                        accentColor = Color(0xFF475569),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        showAttachmentSheet = false
-                        showGifSheet = true
-                    }
-                    AttachmentOption(
-                        icon = Icons.Rounded.LocationOn,
-                        label = strings.location,
-                        accentColor = Color(0xFF0EA5E9),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        showAttachmentSheet = false
-                        showLocationSheet = true
-                    }
-                    AttachmentOption(
-                        icon = Icons.Rounded.Poll,
-                        label = strings.poll,
-                        accentColor = PrimaryBlue,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        showAttachmentSheet = false
-                        showPollDialog = true
+                        AttachmentOption(
+                            icon = Icons.Rounded.GifBox,
+                            label = "GIF",
+                            subtitle = "Hareketli",
+                            accentStart = Color(0xFFE11D48),
+                            accentEnd = Color(0xFFFB7185),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            showGifSheet = true
+                        }
+                        AttachmentOption(
+                            icon = Icons.Rounded.LocationOn,
+                            label = strings.location,
+                            subtitle = "Harita",
+                            accentStart = Color(0xFFEA580C),
+                            accentEnd = Color(0xFFFBBF24),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            showLocationSheet = true
+                        }
+                        AttachmentOption(
+                            icon = Icons.Rounded.Poll,
+                            label = strings.poll,
+                            subtitle = "Oylama",
+                            accentStart = Color(0xFF7C3AED),
+                            accentEnd = Color(0xFFA78BFA),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachmentSheet = false
+                            showPollDialog = true
+                        }
                     }
                 }
             }
@@ -3404,15 +3508,28 @@ fun ChatDetailScreen(
                     .padding(bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Hero Group Card
+                val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val onlineMemberCount = remember(room.memberUids, directoryProfiles, uid) {
+                    room.memberUids.count { mUid ->
+                        mUid != uid && MentionAndPresenceUtils.isProfileActiveNow(
+                            directoryProfiles.firstOrNull { it.uid == mUid }
+                        )
+                    }
+                }
+
+                // Sleek Centered Hero Group Card
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 2.dp,
+                    shadowElevation = if (isDark) 0.dp else 2.dp,
                     border = BorderStroke(
                         1.dp,
-                        Brush.horizontalGradient(
-                            listOf(PrimaryBlue.copy(alpha = 0.32f), Turquoise.copy(alpha = 0.28f))
+                        Brush.linearGradient(
+                            listOf(
+                                PrimaryBlue.copy(alpha = if (isDark) 0.36f else 0.25f),
+                                Turquoise.copy(alpha = if (isDark) 0.28f else 0.18f),
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+                            )
                         )
                     ),
                     modifier = Modifier.fillMaxWidth()
@@ -3420,163 +3537,242 @@ fun ChatDetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        PrimaryBlue.copy(alpha = 0.12f),
-                                        Turquoise.copy(alpha = 0.08f),
-                                        PurpleAccent.copy(alpha = 0.04f)
-                                    )
-                                )
-                            )
-                            .padding(16.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(modifier = Modifier.size(76.dp)) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        border = BorderStroke(
-                                            2.2.dp,
-                                            Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                            .drawBehind {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            PrimaryBlue.copy(alpha = if (isDark) 0.24f else 0.13f),
+                                            Color.Transparent
                                         ),
-                                        color = Color.Transparent,
-                                        modifier = Modifier.size(74.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            UserAvatar(
-                                                photoUrl = editPhotoUrl.ifBlank { room.groupPhotoUrl },
-                                                displayName = room.groupName.ifBlank { "Grup" },
-                                                size = 66.dp
-                                            )
-                                        }
-                                    }
-                                    if (isAdmin) {
-                                        Surface(
-                                            onClick = {
-                                                groupPhotoPicker.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
-                                            },
-                                            shape = CircleShape,
-                                            color = Color.Transparent,
-                                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(28.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.AddAPhoto,
-                                                    contentDescription = strings.groupPhotoSelect,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        center = Offset(size.width * 0.5f, 0f),
+                                        radius = size.width * 0.72f
+                                    ),
+                                    center = Offset(size.width * 0.5f, 0f),
+                                    radius = size.width * 0.72f
+                                )
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Turquoise.copy(alpha = if (isDark) 0.16f else 0.10f),
+                                            Color.Transparent
+                                        ),
+                                        center = Offset(size.width * 0.90f, size.height * 0.22f),
+                                        radius = size.width * 0.44f
+                                    ),
+                                    center = Offset(size.width * 0.90f, size.height * 0.22f),
+                                    radius = size.width * 0.44f
+                                )
+                            }
+                            .padding(horizontal = 16.dp, vertical = 20.dp)
+                    ) {
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = { isEditingInfo = !isEditingInfo },
+                                modifier = Modifier.align(Alignment.TopEnd)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                        .border(
+                                            1.dp,
+                                            if (isEditingInfo) ErrorRed.copy(alpha = 0.35f) else PrimaryBlue.copy(alpha = 0.28f),
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = room.groupName.ifBlank { "Grup Sohbeti" },
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                    Icon(
+                                        imageVector = if (isEditingInfo) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                        contentDescription = strings.edit,
+                                        tint = if (isEditingInfo) ErrorRed else PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = PrimaryBlue.copy(alpha = 0.13f),
-                                            border = BorderStroke(0.8.dp, PrimaryBlue.copy(alpha = 0.24f))
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Groups,
-                                                    contentDescription = null,
-                                                    tint = PrimaryBlue,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Text(
-                                                    text = "${room.memberUids.size} üye",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = PrimaryBlue
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = Turquoise.copy(alpha = 0.14f),
-                                            border = BorderStroke(0.8.dp, Turquoise.copy(alpha = 0.26f))
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Shield,
-                                                    contentDescription = null,
-                                                    tint = Turquoise,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Text(
-                                                    text = "$adminCount yönetici",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Turquoise
-                                                )
-                                            }
-                                        }
-                                    }
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Centered Group Avatar with Gradient Halo & Camera Badge
+                            Box(
+                                modifier = Modifier.size(100.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .shadow(
+                                            elevation = if (isDark) 0.dp else 10.dp,
+                                            shape = CircleShape,
+                                            ambientColor = PrimaryBlue.copy(alpha = 0.30f),
+                                            spotColor = PrimaryBlue.copy(alpha = 0.36f)
+                                        )
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(
+                                            2.6.dp,
+                                            Brush.linearGradient(listOf(PrimaryBlue, Turquoise, PurpleAccent)),
+                                            CircleShape
+                                        )
+                                        .padding(3.5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = editPhotoUrl.ifBlank { room.groupPhotoUrl },
+                                        displayName = room.groupName.ifBlank { "Grup" },
+                                        size = 82.dp
+                                    )
                                 }
                                 if (isAdmin) {
-                                    IconButton(onClick = { isEditingInfo = !isEditingInfo }) {
+                                    Surface(
+                                        onClick = {
+                                            groupPhotoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        shape = CircleShape,
+                                        color = Color.Transparent,
+                                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .minimumInteractiveComponentSize()
+                                            .size(30.dp)
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
-                                                .border(1.dp, PrimaryBlue.copy(alpha = 0.25f), CircleShape),
+                                                .fillMaxSize()
+                                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = if (isEditingInfo) Icons.Rounded.Close else Icons.Rounded.Edit,
-                                                contentDescription = strings.edit,
-                                                tint = PrimaryBlue,
-                                                modifier = Modifier.size(18.dp)
+                                                imageVector = Icons.Rounded.AddAPhoto,
+                                                contentDescription = strings.groupPhotoSelect,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
                                 }
                             }
+
+                            // Centered Group Title
+                            Text(
+                                text = room.groupName.ifBlank { "Grup Sohbeti" },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            )
+
+                            // Compact Pill Stats Row
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = PrimaryBlue.copy(alpha = if (isDark) 0.18f else 0.11f),
+                                    border = BorderStroke(0.8.dp, PrimaryBlue.copy(alpha = 0.25f))
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Groups,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "${room.memberUids.size} üye",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PrimaryBlue
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Turquoise.copy(alpha = if (isDark) 0.18f else 0.11f),
+                                    border = BorderStroke(0.8.dp, Turquoise.copy(alpha = 0.26f))
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = null,
+                                            tint = Turquoise,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "$adminCount yönetici",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Turquoise
+                                        )
+                                    }
+                                }
+                                if (onlineMemberCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFF10B981).copy(alpha = if (isDark) 0.18f else 0.11f),
+                                        border = BorderStroke(0.8.dp, Color(0xFF10B981).copy(alpha = 0.28f))
+                                    ) {
+                                        Text(
+                                            text = "$onlineMemberCount aktif",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10B981),
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             val visibleGroupDesc = com.example.core.util.ChatPinUtils.cleanGroupDescription(room.groupDescription)
                             if (visibleGroupDesc.isNotBlank()) {
-                                Text(
-                                    text = visibleGroupDesc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.9f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue.copy(alpha = 0.85f),
+                                            modifier = Modifier
+                                                .padding(top = 1.dp)
+                                                .size(16.dp)
+                                        )
+                                        Text(
+                                            text = visibleGroupDesc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 18.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -3587,13 +3783,14 @@ fun ChatDetailScreen(
                     val canCall = !room.onlyAdminsCanCall || isGroupAdmin
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (onStartGroupCall != null) {
                             GroupQuickActionTile(
                                 icon = Icons.Rounded.Call,
                                 label = "Sesli",
-                                accentColor = PrimaryBlue,
+                                accentStart = Color(0xFF2563EB),
+                                accentEnd = Color(0xFF38BDF8),
                                 enabled = canCall,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -3604,7 +3801,8 @@ fun ChatDetailScreen(
                             GroupQuickActionTile(
                                 icon = Icons.Rounded.Videocam,
                                 label = "Görüntülü",
-                                accentColor = PurpleAccent,
+                                accentStart = Color(0xFF0891B2),
+                                accentEnd = Color(0xFF22D3EE),
                                 enabled = canCall,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -3616,7 +3814,8 @@ fun ChatDetailScreen(
                         GroupQuickActionTile(
                             icon = Icons.Rounded.Search,
                             label = "Ara",
-                            accentColor = Color(0xFF0EA5E9),
+                            accentStart = Color(0xFFE11D48),
+                            accentEnd = Color(0xFFFB7185),
                             enabled = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -3627,7 +3826,8 @@ fun ChatDetailScreen(
                         GroupQuickActionTile(
                             icon = Icons.Rounded.Wallpaper,
                             label = "Tema",
-                            accentColor = Turquoise,
+                            accentStart = Color(0xFFEA580C),
+                            accentEnd = Color(0xFFFB923C),
                             enabled = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -3650,19 +3850,165 @@ fun ChatDetailScreen(
                     }
                 )
 
+                // Chat Tools Card (consolidates 3-dot menu actions cleanly into Group Info)
+                Text(
+                    text = "SOHBET ARAÇLARI",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(start = 6.dp, top = 2.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showGroupMembersSheet = false
+                                    showStarredSheet = true
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("group_info_starred_messages_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Color(0xFFF59E0B).copy(alpha = if (isDark) 0.20f else 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.starredMessages,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (starredMessages.isEmpty()) {
+                                        "Henüz yıldızlı mesaj yok"
+                                    } else {
+                                        "${starredMessages.size} mesaj kaydedildi"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (starredMessages.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = if (isDark) 0.20f else 0.13f)
+                                ) {
+                                    Text(
+                                        text = starredMessages.size.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF59E0B),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        if (allMessages.isNotEmpty()) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showGroupMembersSheet = false
+                                        allMessages.lastOrNull()?.let { selectedMessageIds = setOf(it.id) }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .testTag("group_info_select_messages_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(PrimaryBlue.copy(alpha = if (isDark) 0.20f else 0.13f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircleOutline,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.selectMessages,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Çoklu seçim ve toplu işlem başlat",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 AnimatedVisibility(visible = isAdmin && isEditingInfo) {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shadowElevation = if (isDark) 0.dp else 1.dp,
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = if (isDark) 0.30f else 0.22f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Text(
+                                text = "Grup Bilgilerini Düzenle",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
                             OutlinedTextField(
                                 value = editName,
                                 onValueChange = { editName = it.take(80) },
@@ -3720,9 +4066,13 @@ fun ChatDetailScreen(
                     modifier = Modifier.padding(start = 6.dp, top = 2.dp)
                 )
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -4000,16 +4350,15 @@ fun ChatDetailScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(PrimaryBlue.copy(alpha = 0.12f))
-                                    .border(0.8.dp, PrimaryBlue.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Color(0xFFEA580C).copy(alpha = 0.13f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Wallpaper,
                                     contentDescription = null,
-                                    tint = PrimaryBlue,
+                                    tint = Color(0xFFEA580C),
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -4045,16 +4394,25 @@ fun ChatDetailScreen(
                         GroupInviteUtils.buildInviteUrl(room.inviteCode)
                     } else ""
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = PrimaryBlue.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f)),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = if (isDark) 0.dp else 1.dp,
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = if (isDark) 0.30f else 0.22f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            PrimaryBlue.copy(alpha = if (isDark) 0.12f else 0.06f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -4211,7 +4569,13 @@ fun ChatDetailScreen(
                             }
                         } else null,
                         singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = PrimaryBlue.copy(alpha = 0.55f),
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("group_member_search_input")
@@ -4219,9 +4583,13 @@ fun ChatDetailScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -4371,9 +4739,13 @@ fun ChatDetailScreen(
                         modifier = Modifier.padding(start = 6.dp, top = 4.dp)
                     )
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shadowElevation = if (isDark) 0.dp else 1.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -6152,20 +6524,24 @@ private fun MessageBubble(
 private fun GroupQuickActionTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    accentColor: Color,
+    accentStart: Color,
+    accentEnd: Color,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val labelColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = if (enabled) 1.dp else 0.dp,
+        shadowElevation = if (enabled && !isDark) 2.dp else 0.dp,
         border = BorderStroke(
             1.dp,
-            if (enabled) accentColor.copy(alpha = 0.28f)
+            if (enabled) accentStart.copy(alpha = if (isDark) 0.36f else 0.22f)
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = modifier.alpha(if (enabled) 1f else 0.45f)
@@ -6176,41 +6552,52 @@ private fun GroupQuickActionTile(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            accentColor.copy(alpha = if (enabled) 0.08f else 0.02f),
-                            Color.Transparent
+                            accentStart.copy(alpha = if (enabled) (if (isDark) 0.16f else 0.09f) else 0.02f),
+                            accentEnd.copy(alpha = if (enabled) (if (isDark) 0.05f else 0.02f) else 0f)
                         )
                     )
                 )
-                .padding(vertical = 12.dp, horizontal = 6.dp),
+                .padding(vertical = 13.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(44.dp)
+                    .shadow(
+                        elevation = if (enabled) 5.dp else 0.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        ambientColor = accentStart.copy(alpha = 0.40f),
+                        spotColor = accentStart.copy(alpha = 0.45f)
+                    )
+                    .clip(RoundedCornerShape(16.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(
-                                accentColor.copy(alpha = 0.20f),
-                                accentColor.copy(alpha = 0.10f)
-                            )
+                            colors = listOf(accentStart, accentEnd)
                         )
                     )
-                    .border(0.8.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.32f),
+                        shape = RoundedCornerShape(16.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = accentColor,
-                    modifier = Modifier.size(19.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.1.sp
+                ),
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -6222,62 +6609,95 @@ private fun GroupQuickActionTile(
 private fun AttachmentOption(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    accentColor: Color,
+    subtitle: String,
+    accentStart: Color,
+    accentEnd: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.24f)),
+        shadowElevation = if (isDark) 0.dp else 2.dp,
+        border = BorderStroke(
+            1.dp,
+            accentStart.copy(alpha = if (isDark) 0.34f else 0.22f)
+        ),
         modifier = modifier
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            accentColor.copy(alpha = 0.08f),
-                            Color.Transparent
+                            accentStart.copy(alpha = if (isDark) 0.16f else 0.10f),
+                            accentEnd.copy(alpha = if (isDark) 0.04f else 0.02f)
                         )
                     )
                 )
-                .padding(vertical = 14.dp, horizontal = 8.dp)
+                .padding(vertical = 15.dp, horizontal = 8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(15.dp))
+                    .size(54.dp)
+                    .shadow(
+                        elevation = if (isDark) 0.dp else 6.dp,
+                        shape = RoundedCornerShape(18.dp),
+                        ambientColor = accentStart.copy(alpha = 0.42f),
+                        spotColor = accentStart.copy(alpha = 0.48f)
+                    )
+                    .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(
-                                accentColor.copy(alpha = 0.22f),
-                                accentColor.copy(alpha = 0.11f)
-                            )
+                            colors = listOf(accentStart, accentEnd)
                         )
                     )
-                    .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(15.dp)),
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(18.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = accentColor,
-                    modifier = Modifier.size(24.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(25.dp)
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.1.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

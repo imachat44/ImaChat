@@ -297,11 +297,16 @@ export async function addStatusComment(
   db: Firestore,
   story: StatusStory,
   me: PublicProfile,
-  text: string
+  text: string,
+  reply?: {
+    parentCommentId: string;
+    replyToCommentId: string;
+    replyToUsername: string;
+  }
 ): Promise<void> {
   const clean = text.trim().slice(0, 500);
   if (!clean) return;
-  await addDoc(collection(db, "statuses", story.id, "comments"), {
+  const payload: Record<string, unknown> = {
     authorUid: story.authorUid,
     commenterUid: me.uid,
     visibilityPublic: Boolean(story.visibilityPublic),
@@ -310,7 +315,11 @@ export async function addStatusComment(
     commenterPhotoUrl: (me.photoUrl || "").slice(0, 350000),
     text: clean,
     createdAt: serverTimestamp(),
-  });
+  };
+  if (reply?.parentCommentId) payload.parentCommentId = reply.parentCommentId.slice(0, 120);
+  if (reply?.replyToCommentId) payload.replyToCommentId = reply.replyToCommentId.slice(0, 120);
+  if (reply?.replyToUsername) payload.replyToUsername = reply.replyToUsername.slice(0, 30);
+  await addDoc(collection(db, "statuses", story.id, "comments"), payload);
   await updateDoc(doc(db, "statuses", story.id), {
     commentsCount: (story.commentsCount || 0) + 1,
   });

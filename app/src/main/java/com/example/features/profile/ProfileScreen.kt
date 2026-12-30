@@ -224,6 +224,7 @@ fun ProfileScreen(
     var showOwnProfileShareSheet by remember { mutableStateOf(false) }
     var ownProfileShareTargetKey by remember { mutableStateOf<String?>(null) }
     var ownProfileShareError by remember { mutableStateOf<String?>(null) }
+    var showOwnMoreMenu by remember { mutableStateOf(false) }
 
     val postGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -432,25 +433,85 @@ fun ProfileScreen(
                                     onClick = { showOwnerRequestsSheet = true },
                                     modifier = Modifier.testTag("profile_owner_requests_button")
                                 )
-                                if (onOpenAccountSwitcher != null) {
+                                Box {
                                     ProfileOverlayIconButton(
-                                        icon = Icons.Rounded.SwapHoriz,
-                                        contentDescription = "Hesap Değiştir",
-                                        onClick = onOpenAccountSwitcher,
-                                        modifier = Modifier.testTag("profile_account_switcher_button")
+                                        icon = Icons.Rounded.MoreVert,
+                                        contentDescription = "Diğer seçenekler",
+                                        onClick = { showOwnMoreMenu = true },
+                                        modifier = Modifier.testTag("profile_more_menu_button")
                                     )
+                                    DropdownMenu(
+                                        expanded = showOwnMoreMenu,
+                                        onDismissRequest = { showOwnMoreMenu = false },
+                                        modifier = Modifier.testTag("profile_more_dropdown_menu")
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Cihazlar") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Devices, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOwnMoreMenu = false
+                                                subScreen = ProfileSubScreen.DEVICES
+                                            },
+                                            modifier = Modifier.testTag("profile_menu_devices_item")
+                                        )
+                                        if (onOpenAccountSwitcher != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Hesap Değiştir") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    showOwnMoreMenu = false
+                                                    onOpenAccountSwitcher()
+                                                },
+                                                modifier = Modifier.testTag("profile_menu_switch_account_item")
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Profili Paylaş") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Share, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOwnMoreMenu = false
+                                                ownProfileShareError = null
+                                                showOwnProfileShareSheet = true
+                                            },
+                                            modifier = Modifier.testTag("profile_menu_share_item")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.settingsTitle) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.SettingsSuggest, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOwnMoreMenu = false
+                                                onOpenSettings()
+                                            },
+                                            modifier = Modifier.testTag("profile_menu_settings_item")
+                                        )
+                                        if (onOpenAdminPanel != null && isOfficialVerifiedUsername(account.username)) {
+                                            DropdownMenuItem(
+                                                text = { Text("@imachat Yönetim", color = PrimaryBlue, fontWeight = FontWeight.SemiBold) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = PrimaryBlue)
+                                                },
+                                                onClick = {
+                                                    showOwnMoreMenu = false
+                                                    onOpenAdminPanel()
+                                                },
+                                                modifier = Modifier.testTag("profile_menu_admin_item")
+                                            )
+                                        }
+                                    }
                                 }
-                                ProfileOverlayIconButton(
-                                    icon = Icons.Rounded.SettingsSuggest,
-                                    contentDescription = strings.settingsTitle,
-                                    onClick = onOpenSettings,
-                                    modifier = Modifier.testTag("profile_settings_button")
-                                )
                             },
                             avatarContent = {
                                 BirthdayCelebrationAvatarFrame(
                                     birthday = myBirthday,
-                                    avatarSize = 102.dp,
+                                    avatarSize = 108.dp,
                                     isActive = isMyBirthdayToday,
                                     modifier = Modifier.padding(
                                         start = if (isMyBirthdayToday) 10.dp else 18.dp
@@ -458,14 +519,14 @@ fun ProfileScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(102.dp)
+                                            .size(108.dp)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.background)
                                             .then(
                                                 if (!isMyBirthdayToday) {
                                                     Modifier.border(
                                                         width = 3.dp,
-                                                        brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, Color(0xFF0EA5E9))),
+                                                        brush = Brush.linearGradient(listOf(PrimaryBlue, Turquoise)),
                                                         shape = CircleShape
                                                     )
                                                 } else {
@@ -479,7 +540,7 @@ fun ProfileScreen(
                                         UserAvatar(
                                             photoUrl = account.photoUrl,
                                             displayName = account.displayName,
-                                            size = 94.dp
+                                            size = 100.dp
                                         )
                                         if (ownPhotosCount > 1) {
                                             Surface(
@@ -488,7 +549,7 @@ fun ProfileScreen(
                                                 border = BorderStroke(2.dp, MaterialTheme.colorScheme.background),
                                                 modifier = Modifier
                                                     .align(Alignment.BottomEnd)
-                                                    .size(25.dp)
+                                                    .size(26.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
@@ -506,10 +567,18 @@ fun ProfileScreen(
                             seamTrailingContent = {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (account.privateAccount) MaterialTheme.colorScheme.surfaceContainerHigh else Turquoise.copy(alpha = 0.14f),
+                                    color = if (account.privateAccount) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        PrimaryBlue.copy(alpha = 0.12f)
+                                    },
                                     border = BorderStroke(
-                                        0.9.dp,
-                                        if (account.privateAccount) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f) else Turquoise.copy(alpha = 0.36f)
+                                        0.8.dp,
+                                        if (account.privateAccount) {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        } else {
+                                            PrimaryBlue.copy(alpha = 0.30f)
+                                        }
                                     ),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -523,14 +592,14 @@ fun ProfileScreen(
                                         Icon(
                                             imageVector = if (account.privateAccount) Icons.Rounded.Lock else Icons.Rounded.Public,
                                             contentDescription = null,
-                                            tint = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise,
-                                            modifier = Modifier.size(14.dp)
+                                            tint = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else PrimaryBlue,
+                                            modifier = Modifier.size(13.5.dp)
                                         )
                                         Text(
                                             text = if (account.privateAccount) strings.privateLabel else strings.publicLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else Turquoise
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (account.privateAccount) MaterialTheme.colorScheme.onSurfaceVariant else PrimaryBlue
                                         )
                                     }
                                 }
@@ -547,18 +616,19 @@ fun ProfileScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = account.displayName,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        letterSpacing = (-0.4).sp
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontSize = 24.sp,
+                                        letterSpacing = (-0.5).sp
                                     ),
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 2,
@@ -573,14 +643,25 @@ fun ProfileScreen(
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            ProfileUsernameChip(
-                                username = account.username,
-                                showSwitcherChevron = onOpenAccountSwitcher != null,
-                                onClick = onOpenAccountSwitcher
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProfileUsernameChip(
+                                    username = account.username,
+                                    showSwitcherChevron = onOpenAccountSwitcher != null,
+                                    onClick = onOpenAccountSwitcher
+                                )
+                                if (myBirthday != null && myBirthday.showOnProfile) {
+                                    BirthdayDateChip(
+                                        birthday = myBirthday,
+                                        isBirthdayToday = isMyBirthdayToday
+                                    )
+                                }
+                            }
 
                             if (account.bio.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
                                 val bioContext = LocalContext.current
                                 val linkedBio = ChatLinkUtils.buildLinkedMessageText(
                                     text = account.bio,
@@ -588,26 +669,16 @@ fun ProfileScreen(
                                     clickable = true,
                                     onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
                                 )
-                                Surface(
+                                LiveEditableSpot(
+                                    key = null,
+                                    label = "Biyografi Kartı",
+                                    group = "Profil",
+                                    colorRole = LiveColorRole.SURFACE_DARK,
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                    showBadge = false
                                 ) {
-                                    Text(
-                                        text = linkedBio,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    )
+                                    ProfileEditorialBioCard(text = linkedBio)
                                 }
-                            }
-
-                            if (myBirthday != null && myBirthday.showOnProfile) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                BirthdayDateChip(
-                                    birthday = myBirthday,
-                                    isBirthdayToday = isMyBirthdayToday
-                                )
                             }
 
                             if (isMyBirthdayToday && myBirthday != null) {
@@ -624,7 +695,7 @@ fun ProfileScreen(
                                 ProfileLinksSection(rawWebsite = account.website)
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
 
                             ProfileStatsStrip(
                                 items = listOf(
@@ -666,7 +737,7 @@ fun ProfileScreen(
                                     key = "editProfile",
                                     colorRole = LiveColorRole.PRIMARY,
                                     shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier.weight(1.08f)
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     ProfilePrimaryGradientButton(
                                         text = strings.editProfile,
@@ -676,163 +747,98 @@ fun ProfileScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                ProfileSecondaryTonalButton(
-                                    text = "Paylaş",
-                                    icon = Icons.Rounded.Share,
-                                    onClick = {
-                                        ownProfileShareError = null
-                                        showOwnProfileShareSheet = true
-                                    },
-                                    modifier = Modifier
-                                        .weight(0.92f)
-                                        .testTag("profile_share_button")
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Surface(
-                                onClick = { subScreen = ProfileSubScreen.DEVICES },
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("profile_devices_card")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                LiveEditableSpot(
+                                    key = null,
+                                    label = "Paylaş Butonu",
+                                    group = "Profil",
+                                    colorRole = LiveColorRole.SURFACE_DARK,
+                                    shape = RoundedCornerShape(18.dp),
+                                    showBadge = false,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(
+                                    ProfileSecondaryTonalButton(
+                                        text = "Paylaş",
+                                        icon = Icons.Rounded.Share,
+                                        onClick = {
+                                            ownProfileShareError = null
+                                            showOwnProfileShareSheet = true
+                                        },
                                         modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(13.dp))
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        Turquoise.copy(alpha = 0.22f),
-                                                        PrimaryBlue.copy(alpha = 0.16f)
-                                                    )
-                                                )
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Devices,
-                                            contentDescription = "Cihazlar",
-                                            tint = Turquoise,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = "Cihazlar",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = PrimaryBlue.copy(alpha = 0.14f),
-                                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.34f))
-                                            ) {
-                                                Text(
-                                                    text = "Yakında",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = PrimaryBlue,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "İmaChat Web & QR kod ile bağlan • Çok yakında yayında",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            .fillMaxWidth()
+                                            .testTag("profile_share_button")
                                     )
                                 }
                             }
 
                             if (onOpenAdminPanel != null && isOfficialVerifiedUsername(account.username)) {
                                 Spacer(modifier = Modifier.height(14.dp))
-                                Surface(
-                                    onClick = onOpenAdminPanel,
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.38f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(
-                                                    PrimaryBlue.copy(alpha = 0.15f),
-                                                    Turquoise.copy(alpha = 0.10f)
-                                                )
-                                            )
-                                        )
-                                        .testTag("profile_imachat_admin_card")
+                                LiveEditableSpot(
+                                    key = null,
+                                    label = "Yönetim Merkezi",
+                                    group = "Profil",
+                                    colorRole = LiveColorRole.PRIMARY,
+                                    shape = RoundedCornerShape(18.dp),
+                                    showBadge = false
                                 ) {
-                                    Row(
+                                    Surface(
+                                        onClick = onOpenAdminPanel,
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = PrimaryBlue.copy(alpha = 0.10f),
+                                        border = BorderStroke(0.9.dp, PrimaryBlue.copy(alpha = 0.34f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .testTag("profile_imachat_admin_card")
                                     ) {
-                                        Box(
+                                        Row(
                                             modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(RoundedCornerShape(13.dp))
-                                                .background(PrimaryBlue.copy(alpha = 0.18f)),
-                                            contentAlignment = Alignment.Center
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                                contentDescription = null,
-                                                tint = PrimaryBlue,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(PrimaryBlue.copy(alpha = 0.18f)),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = "@imachat Yönetim Merkezi",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = PrimaryBlue
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                                    contentDescription = null,
+                                                    tint = PrimaryBlue,
+                                                    modifier = Modifier.size(21.dp)
                                                 )
-                                                VerifiedAccountBadge(username = account.username, iconSize = 15.dp)
                                             }
-                                            Text(
-                                                text = "Bakım modu ve uygulama dışı bildirim gönderimi",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "@imachat Yönetim Merkezi",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = PrimaryBlue,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    VerifiedAccountBadge(username = account.username, iconSize = 15.dp)
+                                                }
+                                                Text(
+                                                    text = "Bakım, moderasyon ve canlı görünüm",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = PrimaryBlue
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = PrimaryBlue
-                                        )
                                     }
                                 }
                             }
@@ -2607,16 +2613,17 @@ fun OtherUserProfileScreen(
                     )
                 }
 
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = target.displayName,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                letterSpacing = (-0.4).sp
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 24.sp,
+                                letterSpacing = (-0.5).sp
                             ),
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 2,
@@ -2639,8 +2646,8 @@ fun OtherUserProfileScreen(
                         if (target.onlineNow) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -2662,10 +2669,16 @@ fun OtherUserProfileScreen(
                                 }
                             }
                         }
+                        if (targetBirthday != null && targetBirthday.showOnProfile) {
+                            BirthdayDateChip(
+                                birthday = targetBirthday,
+                                isBirthdayToday = isTargetBirthdayToday
+                            )
+                        }
                     }
 
                     if (target.bio.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         val bioContext = LocalContext.current
                         val linkedBio = ChatLinkUtils.buildLinkedMessageText(
                             text = target.bio,
@@ -2673,26 +2686,16 @@ fun OtherUserProfileScreen(
                             clickable = true,
                             onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
                         )
-                        Surface(
+                        LiveEditableSpot(
+                            key = null,
+                            label = "Biyografi Kartı",
+                            group = "Profil",
+                            colorRole = LiveColorRole.SURFACE_DARK,
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                            showBadge = false
                         ) {
-                            Text(
-                                text = linkedBio,
-                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
+                            ProfileEditorialBioCard(text = linkedBio)
                         }
-                    }
-
-                    if (targetBirthday != null && targetBirthday.showOnProfile) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        BirthdayDateChip(
-                            birthday = targetBirthday,
-                            isBirthdayToday = isTargetBirthdayToday
-                        )
                     }
 
                     if (isTargetBirthdayToday && targetBirthday != null) {
@@ -2710,38 +2713,8 @@ fun OtherUserProfileScreen(
                         ProfileLinksSection(rawWebsite = target.website)
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    if (isTargetOfficialAccount) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = PrimaryBlue.copy(alpha = 0.08f),
-                            border = BorderStroke(0.9.dp, PrimaryBlue.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = PrimaryBlue,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Takipçi ve takip edilen sayıları yalnızca @imachat tarafından görülebilir",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    } else {
+                    if (!isTargetOfficialAccount) {
+                        Spacer(modifier = Modifier.height(16.dp))
                         val statsItems = buildList {
                             if (canViewPosts) {
                                 add(

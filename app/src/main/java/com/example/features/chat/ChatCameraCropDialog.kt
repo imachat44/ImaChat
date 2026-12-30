@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -73,9 +75,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.core.util.MediaUtils
+import androidx.compose.ui.unit.max
 import com.example.ui.components.ConfigureFullscreenDialogWindow
 import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.nonDismissingDialogProperties
+import com.example.ui.components.rememberDialogSafeInsets
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.Dispatchers
@@ -176,14 +180,22 @@ fun ChatCameraCropDialog(
             adjustResize = true
         )
         DialogImeBackHandler(onDismiss = { if (!isSending) onCancel() })
+        val safeInsets = rememberDialogSafeInsets()
+        val effectiveBottomPadding = max(safeInsets.bottom, safeInsets.imeBottom)
         Surface(
             color = Color(0xFF0A0F1A),
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .imePadding()
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = safeInsets.top,
+                        bottom = effectiveBottomPadding,
+                        start = safeInsets.left,
+                        end = safeInsets.right
+                    )
+            ) {
                 // Top action bar
                 Row(
                     modifier = Modifier
@@ -501,12 +513,15 @@ fun ChatCameraCropDialog(
                     shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 640.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                         OutlinedTextField(
                             value = caption,
                             onValueChange = { caption = it },
@@ -601,6 +616,7 @@ fun ChatCameraCropDialog(
                                     Text("Gönder", fontWeight = FontWeight.Bold)
                                 }
                             }
+                        }
                         }
                     }
                 }

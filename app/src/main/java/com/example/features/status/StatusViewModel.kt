@@ -496,10 +496,21 @@ class StatusViewModel(
         story: StatusStory,
         commenter: PublicProfile,
         text: String,
-        replyToUid: String? = null
+        replyToUid: String? = null,
+        parentCommentId: String? = null,
+        replyToCommentId: String? = null,
+        replyToUsername: String? = null
     ) {
         viewModelScope.launch {
-            repository.addComment(story, commenter, text, replyToUid)
+            repository.addComment(
+                story = story,
+                commenter = commenter,
+                text = text,
+                replyToUid = replyToUid,
+                parentCommentId = parentCommentId,
+                replyToCommentId = replyToCommentId,
+                replyToUsername = replyToUsername
+            )
                 .onSuccess { _feedback.value = "Yorum gönderildi." }
                 .onFailure { _feedback.value = it.message ?: "Yorum gönderilemedi." }
         }

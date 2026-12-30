@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -94,6 +95,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -109,6 +111,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -119,6 +122,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -149,6 +153,7 @@ import com.example.core.model.safeEnum
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.example.ui.components.ConfigureFullscreenDialogWindow
 import com.example.ui.components.DialogImeBackHandler
 import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
@@ -157,6 +162,7 @@ import com.example.ui.components.dismissImeAndFocus
 import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
+import com.example.ui.components.rememberDialogSafeInsets
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.delay
@@ -319,22 +325,14 @@ fun StatusViewerDialog(
         val dialogView = LocalView.current
         val dialogFocusManager = LocalFocusManager.current
         val dialogKeyboardController = LocalSoftwareKeyboardController.current
-        SideEffect {
-            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
-            if (dialogWindow != null) {
-                dialogWindow.setLayout(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                @Suppress("DEPRECATION")
-                dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
-                WindowInsetsControllerCompat(dialogWindow, dialogView).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = false
-                }
-            }
-        }
+        val density = LocalDensity.current
+        ConfigureFullscreenDialogWindow(
+            lightStatusBars = false,
+            lightNavigationBars = false,
+            adjustResize = true
+        )
+        val safeInsets = rememberDialogSafeInsets()
+        val effectiveBottomInset = max(safeInsets.bottom, safeInsets.imeBottom)
         val anyViewerSheetOpen = audienceSheetTab != null ||
             showCommentsSheet ||
             showShareSheet ||
@@ -361,8 +359,12 @@ fun StatusViewerDialog(
         ) {
             val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val isCompactTopWidth = maxWidth < 380.dp
-            val isCompactBottomWidth = maxWidth < 390.dp
+            val usableWidthDp = (maxWidth - safeInsets.left - safeInsets.right).coerceAtLeast(240.dp)
+            val usableHeightDp = (maxHeight - safeInsets.top - safeInsets.bottom).coerceAtLeast(260.dp)
+            val isLargeFont = density.fontScale > 1.2f
+            val isCompactTopWidth = usableWidthDp < 380.dp || isLargeFont
+            val isCompactBottomWidth = usableWidthDp < 395.dp || isLargeFont
+            val isUltraCompactHeight = usableHeightDp < 540.dp
             var showOwnerActionsMenu by remember(story.id) { mutableStateOf(false) }
 
             // Smooth animated transitions between stories & users
@@ -618,17 +620,23 @@ fun StatusViewerDialog(
             }
 
             // Top Segmented Progress Bars & Author Bar
-            Column(
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent)))
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars.union(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-                        )
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(
+                        top = safeInsets.top + if (isUltraCompactHeight) 4.dp else 8.dp,
+                        bottom = if (isUltraCompactHeight) 4.dp else 8.dp,
+                        start = safeInsets.left + 12.dp,
+                        end = safeInsets.right + 12.dp
+                    ),
+                contentAlignment = Alignment.TopCenter
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -807,11 +815,10 @@ fun StatusViewerDialog(
                     }
                 }
             }
+            }
 
             // Bottom Bar: Owner Insights + Inline Comment Box + Like + Comments + Share
-            val bottomInsets = WindowInsets.navigationBars
-                .union(WindowInsets.ime)
-                .union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            val isStoryOwner = story.authorUid == currentUid
             val submitInlineComment: () -> Unit = {
                 val me = myProfile
                 val clean = inlineCommentText.trim()
@@ -887,33 +894,44 @@ fun StatusViewerDialog(
                 }
             }
             val showActionButtons: @Composable () -> Unit = {
-                // Like / Unlike Button
+                // Like / Unlike Button (numeric count visible ONLY to the status owner)
                 Surface(
                     onClick = { myProfile?.let { statusViewModel.toggleLike(story, it) } },
                     color = Color.White.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = if (isStoryOwner) RoundedCornerShape(22.dp) else CircleShape,
                     modifier = Modifier
-                        .height(48.dp)
+                        .then(if (isStoryOwner) Modifier.height(48.dp) else Modifier.size(48.dp))
                         .testTag("status_like_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isLikedByMe) "Beğeniyi kaldır" else "Beğen",
-                            tint = if (isLikedByMe) Color(0xFFFF5C7C) else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = likesCountDisplay.toString(),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                    if (isStoryOwner) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isLikedByMe) "Beğeniyi kaldır" else "Beğen",
+                                tint = if (isLikedByMe) Color(0xFFFF5C7C) else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = likesCountDisplay.toString(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isLikedByMe) "Beğeniyi kaldır" else "Beğen",
+                                tint = if (isLikedByMe) Color(0xFFFF5C7C) else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
 
@@ -948,7 +966,7 @@ fun StatusViewerDialog(
                 }
 
                 // Share Button
-                if (story.allowShare || story.authorUid == currentUid) {
+                if (story.allowShare || isStoryOwner) {
                     Surface(
                         onClick = { showShareSheet = true },
                         color = Color.White.copy(alpha = 0.2f),
@@ -969,7 +987,7 @@ fun StatusViewerDialog(
                 }
             }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -977,16 +995,26 @@ fun StatusViewerDialog(
                         Brush.verticalGradient(
                             listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.56f),
-                                Color.Black.copy(alpha = 0.84f)
+                                Color.Black.copy(alpha = 0.60f),
+                                Color.Black.copy(alpha = 0.88f)
                             )
                         )
                     )
-                    .windowInsetsPadding(bottomInsets)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(
+                        bottom = effectiveBottomInset + if (isUltraCompactHeight) 6.dp else 10.dp,
+                        top = if (isUltraCompactHeight) 6.dp else 10.dp,
+                        start = safeInsets.left + 10.dp,
+                        end = safeInsets.right + 10.dp
+                    ),
+                contentAlignment = Alignment.BottomCenter
             ) {
-                if (story.authorUid == currentUid && !isInlineCommentFocused) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isUltraCompactHeight) 6.dp else 8.dp)
+            ) {
+                if (isStoryOwner && !isInlineCommentFocused) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1083,6 +1111,7 @@ fun StatusViewerDialog(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1153,6 +1182,48 @@ fun StatusViewerDialog(
 
     if (showCommentsSheet) {
         val commentsListState = rememberLazyListState()
+        val sheetSafeInsets = rememberDialogSafeInsets()
+        val expandedThreads = remember(story.id) { mutableStateMapOf<String, Boolean>() }
+
+        // Group comments into root parents + replies nested cleanly beneath each root parent
+        val commentById = remember(comments) { comments.associateBy { it.id } }
+        val resolveRootId: (StatusComment) -> String = remember(commentById) {
+            { item ->
+                var curParent = item.parentCommentId.ifBlank { item.replyToCommentId }
+                val visited = mutableSetOf(item.id)
+                var rootId = ""
+                while (curParent.isNotBlank() && curParent !in visited) {
+                    visited.add(curParent)
+                    val parentObj = commentById[curParent]
+                    if (parentObj == null) {
+                        rootId = curParent
+                        break
+                    }
+                    val nextParent = parentObj.parentCommentId.ifBlank { parentObj.replyToCommentId }
+                    if (nextParent.isBlank()) {
+                        rootId = parentObj.id
+                        break
+                    }
+                    curParent = nextParent
+                }
+                rootId
+            }
+        }
+        val (rootComments, repliesByRootId) = remember(comments, resolveRootId) {
+            val roots = mutableListOf<StatusComment>()
+            val replyMap = mutableMapOf<String, MutableList<StatusComment>>()
+            val knownIds = comments.map { it.id }.toSet()
+            comments.forEach { item ->
+                val resolved = resolveRootId(item)
+                if (resolved.isNotBlank() && resolved in knownIds && resolved != item.id) {
+                    replyMap.getOrPut(resolved) { mutableListOf() }.add(item)
+                } else {
+                    roots.add(item)
+                }
+            }
+            roots to replyMap
+        }
+
         ModalBottomSheet(
             onDismissRequest = { showCommentsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1160,137 +1231,298 @@ fun StatusViewerDialog(
             properties = nonDismissingModalSheetProperties()
         ) {
             ModalSheetImeBackHandler(onDismiss = { showCommentsSheet = false })
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(
+                        bottom = max(sheetSafeInsets.bottom, sheetSafeInsets.imeBottom),
+                        start = sheetSafeInsets.left,
+                        end = sheetSafeInsets.right
+                    ),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Text("${strings.comments} (${comments.size})", style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(8.dp))
-                StatusNonPlayingCommentPreviewCard(story = story)
-                if (story.authorUid != currentUid) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Yorumunuz bu durum önizlemesiyle sohbete mesaj olarak da gönderilir.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                if (comments.isEmpty()) {
-                    Text(
-                        text = "Henüz yorum yok. İlk yorumu yazabilirsin!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 18.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        state = commentsListState,
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    val sheetScreenHeightDp = (LocalView.current.resources.displayMetrics.heightPixels /
+                        LocalDensity.current.density).dp
+                    val maxCommentsListHeight = (sheetScreenHeightDp * 0.42f).coerceIn(130.dp, 380.dp)
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = 280.dp)
-                            .lazyListScrollbar(commentsListState),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        items(comments, key = { it.id }) { comment ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top
+                        Text("${strings.comments} (${comments.size})", style = MaterialTheme.typography.titleLarge)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StatusNonPlayingCommentPreviewCard(story = story)
+                        if (story.authorUid != currentUid) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Yorumunuz bu durum önizlemesiyle sohbete mesaj olarak da gönderilir.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (comments.isEmpty()) {
+                            Text(
+                                text = "Henüz yorum yok. İlk yorumu yazabilirsin!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 18.dp)
+                            )
+                        } else {
+                            LazyColumn(
+                                state = commentsListState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false)
+                                    .heightIn(max = maxCommentsListHeight)
+                                    .lazyListScrollbar(commentsListState),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                UserAvatar(comment.commenterPhotoUrl, comment.commenterDisplayName, size = 34.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = comment.commenterDisplayName.ifBlank { "@${comment.commenterUsername}" },
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
-                                }
-                                TextButton(
-                                    onClick = {
-                                        replyTargetComment = comment
-                                        val handle = "@${comment.commenterUsername} "
-                                        if (!sheetCommentText.startsWith(handle)) {
-                                            sheetCommentText = handle + sheetCommentText
+                                items(rootComments, key = { it.id }) { comment ->
+                                    val threadReplies = repliesByRootId[comment.id].orEmpty()
+                                    val isReplyingInThisThread = replyTargetComment?.let { tgt ->
+                                        tgt.id == comment.id || resolveRootId(tgt) == comment.id
+                                    } == true
+                                    val isExpanded = expandedThreads[comment.id] == true ||
+                                        isReplyingInThisThread ||
+                                        threadReplies.size <= 2
+                                    val visibleReplies = if (isExpanded) threadReplies else threadReplies.take(1)
+                                    val hiddenCount = (threadReplies.size - visibleReplies.size).coerceAtLeast(0)
+
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        // Top-level comment
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            UserAvatar(comment.commenterPhotoUrl, comment.commenterDisplayName, size = 34.dp)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = comment.commenterDisplayName.ifBlank { "@${comment.commenterUsername}" },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = comment.text,
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    TextButton(
+                                                        onClick = { replyTargetComment = comment },
+                                                        modifier = Modifier.testTag("status_reply_comment_${comment.id}")
+                                                    ) {
+                                                        Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text("Yanıtla", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Threaded replies nested cleanly underneath parent comment
+                                        if (threadReplies.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, top = 2.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .heightIn(min = 24.dp)
+                                                        .align(Alignment.CenterVertically)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                                            shape = RoundedCornerShape(999.dp)
+                                                        )
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    visibleReplies.forEach { reply ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("status_comment_reply_${reply.id}"),
+                                                            verticalAlignment = Alignment.Top
+                                                        ) {
+                                                            UserAvatar(reply.commenterPhotoUrl, reply.commenterDisplayName, size = 26.dp)
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = reply.commenterDisplayName.ifBlank { "@${reply.commenterUsername}" },
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                        modifier = Modifier.weight(1f, fill = false)
+                                                                    )
+                                                                    if (reply.replyToUsername.isNotBlank() &&
+                                                                        reply.replyToUsername != comment.commenterUsername
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "@${reply.replyToUsername}",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = PrimaryBlue,
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = reply.text,
+                                                                    style = MaterialTheme.typography.bodySmall
+                                                                )
+                                                                TextButton(
+                                                                    onClick = { replyTargetComment = reply },
+                                                                    modifier = Modifier.testTag("status_reply_comment_${reply.id}")
+                                                                ) {
+                                                                    Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                                    Text("Yanıtla", style = MaterialTheme.typography.labelSmall)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if (hiddenCount > 0) {
+                                                        TextButton(
+                                                            onClick = { expandedThreads[comment.id] = true },
+                                                            modifier = Modifier.testTag("status_expand_replies_${comment.id}")
+                                                        ) {
+                                                            Text(
+                                                                text = "$hiddenCount yanıtı daha gör",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = PrimaryBlue
+                                                            )
+                                                        }
+                                                    } else if (threadReplies.size > 2 && expandedThreads[comment.id] == true && !isReplyingInThisThread) {
+                                                        TextButton(
+                                                            onClick = { expandedThreads[comment.id] = false }
+                                                        ) {
+                                                            Text(
+                                                                text = "Yanıtları gizle",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Yanıtla")
                                 }
                             }
                         }
-                    }
-                }
-                replyTargetComment?.let { target ->
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = PrimaryBlue.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "@${target.commenterUsername} kullanıcısına yanıt veriliyor",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = PrimaryBlue,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { replyTargetComment = null }
+                        replyTargetComment?.let { target ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = PrimaryBlue.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Yanıtı iptal et", modifier = Modifier.size(16.dp))
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "@${target.commenterUsername} yorumuna yanıt veriliyor",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PrimaryBlue,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { replyTargetComment = null }
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Yanıtı iptal et", modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = sheetCommentText,
-                        onValueChange = { sheetCommentText = it },
-                        placeholder = { Text(strings.writeComment) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("status_comment_input")
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val submitSheetComment: () -> Unit = {
                             val me = myProfile
                             val clean = sheetCommentText.trim()
                             if (me != null && clean.isNotEmpty()) {
+                                val target = replyTargetComment
+                                val rootParentId = target?.let { t ->
+                                    t.parentCommentId.ifBlank { resolveRootId(t).ifBlank { t.id } }
+                                }
                                 statusViewModel.addComment(
                                     story = story,
                                     commenter = me,
                                     text = clean,
-                                    replyToUid = replyTargetComment?.commenterUid
+                                    replyToUid = target?.commenterUid,
+                                    parentCommentId = rootParentId,
+                                    replyToCommentId = target?.id,
+                                    replyToUsername = target?.commenterUsername
                                 )
+                                if (rootParentId != null) {
+                                    expandedThreads[rootParentId] = true
+                                }
                                 if (story.authorUid != currentUid) {
                                     onReplyToChat(story, me, clean)
                                 }
                                 sheetCommentText = ""
                                 replyTargetComment = null
                             }
-                        },
-                        modifier = Modifier.testTag("status_comment_send_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.send, tint = PrimaryBlue)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = sheetCommentText,
+                                onValueChange = { sheetCommentText = it },
+                                placeholder = {
+                                    Text(
+                                        text = replyTargetComment?.let { "@${it.commenterUsername} kullanıcısına yanıt yaz..." }
+                                            ?: strings.writeComment,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submitSheetComment() }),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("status_comment_input")
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(
+                                onClick = submitSheetComment,
+                                enabled = sheetCommentText.isNotBlank(),
+                                modifier = Modifier.testTag("status_comment_send_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = strings.send,
+                                    tint = if (sheetCommentText.isNotBlank()) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

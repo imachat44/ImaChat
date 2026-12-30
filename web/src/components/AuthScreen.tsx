@@ -16,6 +16,7 @@ import {
   createWebLinkSession,
   mapAuthError,
   observeWebLinkSession,
+  signInWithGoogle,
   signInWithIdentifier,
   tryCompleteQrSignIn,
 } from "../services/authService";
@@ -36,7 +37,7 @@ export function AuthScreen({
   onToggleTheme,
   notice,
 }: AuthScreenProps) {
-  const [mode, setMode] = useState<"qr" | "password">("qr");
+  const [mode, setMode] = useState<"qr" | "password">("password");
   const [session, setSession] = useState<WebLinkSession | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(300);
@@ -48,6 +49,7 @@ export function AuthScreen({
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const handledApprovalRef = useRef<string | null>(null);
@@ -151,6 +153,18 @@ export function AuthScreen({
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setGoogleSubmitting(true);
+    try {
+      await signInWithGoogle(auth, db);
+    } catch (err) {
+      setError(mapAuthError(err));
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  };
+
   const mins = Math.floor(secondsLeft / 60);
   const secs = String(secondsLeft % 60).padStart(2, "0");
 
@@ -197,6 +211,19 @@ export function AuthScreen({
         <div className="auth-left">
           <div className="auth-tabs" role="tablist">
             <button
+              className={`auth-tab ${mode === "password" ? "active" : ""}`}
+              onClick={() => {
+                setMode("password");
+                setError(null);
+              }}
+              role="tab"
+              aria-selected={mode === "password"}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <KeyRound size={15} /> Giriş Yap
+              </span>
+            </button>
+            <button
               className={`auth-tab ${mode === "qr" ? "active" : ""}`}
               onClick={() => {
                 setMode("qr");
@@ -207,19 +234,6 @@ export function AuthScreen({
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <QrCode size={15} /> QR ile Bağla
-              </span>
-            </button>
-            <button
-              className={`auth-tab ${mode === "password" ? "active" : ""}`}
-              onClick={() => {
-                setMode("password");
-                setError(null);
-              }}
-              role="tab"
-              aria-selected={mode === "password"}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <KeyRound size={15} /> Şifre ile Giriş
               </span>
             </button>
           </div>
@@ -267,7 +281,7 @@ export function AuthScreen({
                   Hesabınıza giriş yapın
                 </h2>
                 <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
-                  Mobil uygulamada kullandığınız kullanıcı adı veya e-posta ve şifrenizi girin.
+                  Google hesabınızla tek tıkla ya da kullanıcı adı/e-posta ve şifrenizle giriş yapın.
                 </p>
               </div>
 
@@ -275,6 +289,43 @@ export function AuthScreen({
                 <div className="alert alert-info">{qrApprovedHint}</div>
               ) : null}
               {error ? <div className="alert alert-error">{error}</div> : null}
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void handleGoogleSignIn()}
+                disabled={googleSubmitting || submitting}
+                style={{
+                  width: "100%",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 10,
+                  fontWeight: 700,
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24z" />
+                  <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4.01-3.1z" />
+                  <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6L5.3 9.7c.94-2.83 3.58-4.95 6.7-4.95z" />
+                </svg>
+                {googleSubmitting ? "Google açılıyor..." : "Google ile Giriş Yap"}
+              </button>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  fontSize: 12,
+                  color: "var(--text-muted)",
+                }}
+              >
+                <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
+                <span>veya</span>
+                <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
+              </div>
 
               <div className="field">
                 <label htmlFor="auth-identifier">Kullanıcı adı veya e-posta</label>
@@ -307,7 +358,7 @@ export function AuthScreen({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting}
+                disabled={submitting || googleSubmitting}
                 style={{ width: "100%", marginTop: 4 }}
               >
                 {submitting ? "Giriş yapılıyor..." : "Giriş Yap"}

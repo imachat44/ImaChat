@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Search
@@ -131,6 +132,8 @@ fun ChannelsScreen(
     directoryProfiles: List<PublicProfile> = emptyList(),
     selectedSectionTabOverride: Int? = null,
     onSelectSectionTab: ((Int) -> Unit)? = null,
+    showChannelsSection: Boolean = true,
+    showPostsSection: Boolean = true,
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onAddPostToStory: ((ProfilePost) -> Unit)? = null,
@@ -148,7 +151,13 @@ fun ChannelsScreen(
     }
 
     var localSelectedSectionTab by rememberSaveable { mutableIntStateOf(0) }
-    val selectedSectionTab = selectedSectionTabOverride ?: localSelectedSectionTab
+    val rawSelectedSectionTab = selectedSectionTabOverride ?: localSelectedSectionTab
+    val selectedSectionTab = when {
+        showChannelsSection && showPostsSection -> rawSelectedSectionTab.coerceIn(0, 1)
+        showPostsSection && !showChannelsSection -> 1
+        else -> 0
+    }
+    val postsOnlyMode = showPostsSection && !showChannelsSection
     val setSelectedSectionTab: (Int) -> Unit = { newTab ->
         localSelectedSectionTab = newTab
         onSelectSectionTab?.invoke(newTab)
@@ -188,25 +197,33 @@ fun ChannelsScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GradientIconBadge(
-                            icon = Icons.Rounded.Campaign,
+                            icon = if (postsOnlyMode) Icons.Rounded.DynamicFeed else Icons.Rounded.Campaign,
                             gradientColors = listOf(PrimaryBlue, Turquoise),
                             size = 34.dp,
                             iconSize = 20.dp,
                             cornerRadius = 10.dp,
-                            contentDescription = strings.channelsTitle
+                            contentDescription = if (postsOnlyMode) "Gönderiler" else strings.channelsTitle
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        LiveEditableSpot(
-                            key = "channelsTitle",
-                            colorRole = LiveColorRole.PRIMARY,
-                            shape = RoundedCornerShape(8.dp),
-                            showBadge = false
-                        ) {
+                        if (postsOnlyMode) {
                             Text(
-                                text = strings.channelsTitle,
+                                text = "Gönderiler",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
+                        } else {
+                            LiveEditableSpot(
+                                key = "channelsTitle",
+                                colorRole = LiveColorRole.PRIMARY,
+                                shape = RoundedCornerShape(8.dp),
+                                showBadge = false
+                            ) {
+                                Text(
+                                    text = strings.channelsTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 },
@@ -255,10 +272,12 @@ fun ChannelsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            ChannelSectionPillTabs(
-                selectedTab = selectedSectionTab,
-                onSelectTab = setSelectedSectionTab
-            )
+            if (showChannelsSection && showPostsSection) {
+                ChannelSectionPillTabs(
+                    selectedTab = selectedSectionTab,
+                    onSelectTab = setSelectedSectionTab
+                )
+            }
 
             val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
             OutlinedTextField(
