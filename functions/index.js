@@ -12,6 +12,15 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
   .map((o) => o.trim())
   .filter(Boolean);
+const ALLOWED_ORIGINS = Array.from(
+  new Set([
+    "https://imachat44.github.io",
+    ...(process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean),
+  ])
+);
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -25,11 +34,16 @@ function setCors(req, res) {
     origin &&
     (ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes(origin))
   ) {
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
     res.set("Access-Control-Allow-Origin", origin);
     res.set("Vary", "Origin");
   }
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.set("Access-Control-Allow-Headers", "Content-Type");
+  res.set(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-Firebase-AppCheck"
+  );
+  res.set("Access-Control-Max-Age", "3600");
 }
 
 function isValidSessionId(val) {
@@ -108,7 +122,14 @@ exports.exchangeWebLinkToken = onRequest(
           .doc(data.approvedByUid)
           .collection("linked_devices")
           .doc(data.deviceId);
+        // Firestore transactions require all reads to finish before any writes.
         const deviceSnap = await tx.get(deviceRef);
+
+        tx.update(ref, {
+          status: "COMPLETED",
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
         const deviceData = {
           deviceId: data.deviceId,
           uid: data.approvedByUid,

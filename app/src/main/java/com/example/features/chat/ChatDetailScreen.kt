@@ -445,6 +445,7 @@ fun ChatDetailScreen(
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var showDetailsAndMediaDialog by remember { mutableStateOf(false) }
     var detailsMediaInitialTab by remember { mutableStateOf(0) }
+    var returnToDetailsAfterMediaViewer by remember { mutableStateOf(false) }
     val chatLockEnabled by com.example.core.util.AppAndChatLockStore.chatLockEnabledFlow.collectAsStateWithLifecycle()
     val chatLockType by com.example.core.util.AppAndChatLockStore.chatLockTypeFlow.collectAsStateWithLifecycle()
     val lockedChatIds by com.example.core.util.AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
@@ -5136,6 +5137,7 @@ fun ChatDetailScreen(
             allMessages = allMessages,
             onDismiss = { showDetailsAndMediaDialog = false },
             onOpenPhoto = { msg ->
+                returnToDetailsAfterMediaViewer = true
                 showDetailsAndMediaDialog = false
                 if (msg.messageType == MessageType.IMAGE.name) {
                     val albumEntry = allGroupedMessages.firstOrNull { entry ->
@@ -5155,6 +5157,7 @@ fun ChatDetailScreen(
                 }
             },
             onOpenVideo = { msg ->
+                returnToDetailsAfterMediaViewer = true
                 showDetailsAndMediaDialog = false
                 previewVideoState = Triple(
                     msg.mediaUrl,
@@ -5273,6 +5276,14 @@ fun ChatDetailScreen(
         )
     }
 
+    val dismissImageViewer: () -> Unit = {
+        previewImageState = null
+        if (returnToDetailsAfterMediaViewer) {
+            returnToDetailsAfterMediaViewer = false
+            showDetailsAndMediaDialog = true
+        }
+    }
+
     previewImageState?.let { (imageUrl, imageName, sourceMessage) ->
         val galleryItems = remember(allMessages, imageUrl, imageName, sourceMessage) {
             val collected = allMessages.mapNotNull { msg ->
@@ -5312,6 +5323,7 @@ fun ChatDetailScreen(
 
         Dialog(
             onDismissRequest = { previewImageState = null },
+            onDismissRequest = dismissImageViewer,
             properties = nonDismissingDialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false
@@ -5322,6 +5334,7 @@ fun ChatDetailScreen(
                 lightNavigationBars = false
             )
             DialogImeBackHandler(onDismiss = { previewImageState = null })
+            DialogImeBackHandler(onDismiss = dismissImageViewer)
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -5529,6 +5542,7 @@ fun ChatDetailScreen(
                         Surface(
                             onClick = {
                                 previewImageState = null
+                                returnToDetailsAfterMediaViewer = false
                                 forwardMessageTargets = listOf(activeMessage)
                             },
                             shape = CircleShape,
@@ -5579,6 +5593,7 @@ fun ChatDetailScreen(
                     }
                     Surface(
                         onClick = { previewImageState = null },
+                        onClick = dismissImageViewer,
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.58f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
@@ -5691,6 +5706,13 @@ fun ChatDetailScreen(
                 albumCaption = "",
                 isDownloading = isDownloadingMedia,
                 onDismiss = { viewerAlbumState = null },
+                onDismiss = {
+                    viewerAlbumState = null
+                    if (returnToDetailsAfterMediaViewer) {
+                        returnToDetailsAfterMediaViewer = false
+                        showDetailsAndMediaDialog = true
+                    }
+                },
                 onDeletePhoto = { viewerItem ->
                     val targetEntry = allChatPhotoEntries.firstOrNull { it.message.id == viewerItem.id }
                     if (targetEntry != null) {
@@ -5719,10 +5741,18 @@ fun ChatDetailScreen(
             videoUrl = videoUrl,
             videoTitle = videoTitle,
             onDismiss = { previewVideoState = null },
+            onDismiss = {
+                previewVideoState = null
+                if (returnToDetailsAfterMediaViewer) {
+                    returnToDetailsAfterMediaViewer = false
+                    showDetailsAndMediaDialog = true
+                }
+            },
             onDownloadClick = { triggerGalleryDownload(videoUrl, true, videoTitle) },
             onForwardClick = if (sourceMessage != null && !sourceMessage.deletedForEveryone) {
                 {
                     previewVideoState = null
+                    returnToDetailsAfterMediaViewer = false
                     forwardMessageTargets = listOf(sourceMessage)
                 }
             } else null,
@@ -5730,6 +5760,7 @@ fun ChatDetailScreen(
                 val resolved = MediaUtils.resolvePlayableVideoUri(context, videoUrl)
                 if (resolved != null) {
                     previewVideoState = null
+                    returnToDetailsAfterMediaViewer = false
                     trimmingVideoState = resolved to videoTitle
                 } else {
                     Toast.makeText(context, "Video düzenleme için açılamadı.", Toast.LENGTH_SHORT).show()
