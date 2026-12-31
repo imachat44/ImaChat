@@ -5,7 +5,6 @@ import type { Firestore } from "firebase/firestore";
 import {
   CheckCircle2,
   KeyRound,
-  MessageSquare,
   Moon,
   QrCode,
   RefreshCw,
@@ -51,12 +50,18 @@ export function AuthScreen({
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
+  const [qrApprovedUser, setQrApprovedUser] = useState<{
+    displayName: string;
+    username: string;
+  } | null>(null);
+
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const handledApprovalRef = useRef<string | null>(null);
 
   const startNewQrSession = async () => {
     setError(null);
     setQrApprovedHint(null);
+    setQrApprovedUser(null);
     setQrStatusText("");
     setQrLoading(true);
     handledApprovalRef.current = null;
@@ -65,15 +70,17 @@ export function AuthScreen({
       setSession(created);
       setSecondsLeft(300);
       setPendingSessionId(created.sessionId);
-    } catch {
-      setError("QR oturumu oluşturulamadı. İnternet bağlantınızı kontrol edin.");
+    } catch (err) {
+      setError(
+        `QR oturumu oluşturulamadı. ${err instanceof Error && err.message.includes("permission") ? "Güvenlik kurallarını veya cihaz saatini kontrol edin." : "İnternet bağlantınızı kontrol edin."}`
+      );
     } finally {
       setQrLoading(false);
     }
   };
 
   useEffect(() => {
-    if (mode === "qr" && !session) {
+    if (mode === "qr" && !session && !qrApprovedUser) {
       void startNewQrSession();
     }
   }, [mode]);
@@ -83,14 +90,14 @@ export function AuthScreen({
     const payload = `imachat-web://link?session=${encodeURIComponent(session.sessionId)}&code=${encodeURIComponent(session.pairingCode)}`;
     QRCode.toCanvas(qrCanvasRef.current, payload, {
       width: 212,
-      margin: 1,
+      margin: 2,
       errorCorrectionLevel: "M",
-      color: { dark: "#0f172a", light: "#ffffff" },
+      color: { dark: "#000000", light: "#ffffff" },
     }).catch(() => {});
-  }, [session]);
+  }, [session, mode, qrApprovedUser]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || qrApprovedUser) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -101,35 +108,46 @@ export function AuthScreen({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [session]);
+  }, [session, qrApprovedUser]);
 
   useEffect(() => {
     if (!session) return;
-    const unsub = observeWebLinkSession(db, session.sessionId, async (updated) => {
-      if (!updated) return;
-      if (updated.status === "APPROVED" && handledApprovalRef.current !== updated.sessionId) {
-        handledApprovalRef.current = updated.sessionId;
-        setQrStatusText(
-          `${updated.approvedByDisplayName || updated.approvedByUsername || "Telefon"} oturumu onayladı, doğrulanıyor...`
-        );
-        const exchange = await tryCompleteQrSignIn(
-          auth,
-          updated.sessionId,
-          updated.pairingCode
-        );
-        if (!exchange.ok) {
-          setQrStatusText("");
-          setQrApprovedHint(exchange.message);
-          if (updated.approvedByUsername) {
-            setIdentifier(updated.approvedByUsername);
+    const unsub = observeWebLinkSession(
+      db,
+      session.sessionId,
+      async (updated) => {
+        if (!updated) return;
+        if (updated.status === "APPROVED" && handledApprovalRef.current !== updated.sessionId) {
+          handledApprovalRef.current = updated.sessionId;
+          const approvedName =
+            updated.approvedByDisplayName || updated.approvedByUsername || "Telefonunuz";
+          setQrStatusText(`${approvedName} oturumu onayladı, doğrulanıyor...`);
+          const exchange = await tryCompleteQrSignIn(
+            auth,
+            updated.sessionId,
+            updated.pairingCode
+          );
+          if (!exchange.ok) {
+            setQrStatusText("");
+            setQrApprovedUser({
+              displayName: approvedName,
+              username: updated.approvedByUsername || "",
+            });
+            setQrApprovedHint(exchange.message);
+            if (updated.approvedByUsername) {
+              setIdentifier(updated.approvedByUsername);
+            }
           }
-          setMode("password");
+        } else if (updated.status === "REVOKED") {
+          setQrStatusText("Oturum telefondan iptal edildi.");
+          setQrApprovedUser(null);
+          setSession(null);
         }
-      } else if (updated.status === "REVOKED") {
-        setQrStatusText("Oturum telefondan iptal edildi.");
-        setSession(null);
+      },
+      () => {
+        setError("QR oturumu dinlenemedi. Kodu yenileyip tekrar deneyin.");
       }
-    });
+    );
     return () => unsub();
   }, [auth, db, session]);
 
@@ -157,7 +175,12 @@ export function AuthScreen({
     setError(null);
     setGoogleSubmitting(true);
     try {
-      await signInWithGoogle(auth, db);
+      await signInWithGoogle(
+        auth,
+        db,
+        qrApprovedHint ? "QR" : "PASSWORD",
+        qrApprovedHint ? pendingSessionId : undefined
+      );
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -182,7 +205,7 @@ export function AuthScreen({
       >
         <div className="auth-brand" style={{ marginBottom: 0 }}>
           <div className="brand-mark">
-            <MessageSquare size={22} />
+            <img src="./imachat-logo.png" alt="İmaChat" className="brand-logo-img" />
           </div>
           <div>
             <h1>İmaChat Web</h1>
@@ -369,37 +392,110 @@ export function AuthScreen({
 
         <div className="auth-right">
           {mode === "qr" ? (
-            <>
-              <div className="qr-frame">
-                {qrLoading ? (
-                  <span style={{ fontSize: 13, color: "#475569" }}>QR hazırlanıyor...</span>
-                ) : (
-                  <canvas ref={qrCanvasRef} />
-                )}
+            qrApprovedUser ? (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, maxWidth: 280 }}>
+                <div
+                  style={{
+                    width: 68,
+                    height: 68,
+                    borderRadius: 20,
+                    background: "rgba(16, 185, 129, 0.14)",
+                    color: "#059669",
+                    display: "grid",
+                    placeItems: "center",
+                  }}
+                >
+                  <CheckCircle2 size={34} />
+                </div>
+                <h3 style={{ fontSize: 17, fontWeight: 800 }}>Telefon Onayladı!</h3>
+                <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                  <strong>{qrApprovedUser.displayName}</strong>
+                  {qrApprovedUser.username ? ` (@${qrApprovedUser.username})` : ""} hesabı için bağlantı onaylandı.
+                  {qrApprovedHint ? ` ${qrApprovedHint}` : ""}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: "100%" }}
+                  disabled={googleSubmitting}
+                  onClick={() => void handleGoogleSignIn()}
+                >
+                  {googleSubmitting ? "Google açılıyor..." : "Google ile Tamamla"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ width: "100%" }}
+                  onClick={() => setMode("password")}
+                >
+                  <KeyRound size={15} /> Şifre ile Tamamla
+                </button>
               </div>
-              {session ? (
-                <>
-                  <div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 6 }}>
-                      Tek kullanımlık bağlantı kodu
+            ) : (
+              <>
+                <div className="qr-frame">
+                  {qrLoading ? (
+                    <span style={{ fontSize: 13, color: "#475569" }}>QR hazırlanıyor...</span>
+                  ) : (
+                    <>
+                      <canvas
+                        ref={qrCanvasRef}
+                        style={{ opacity: secondsLeft === 0 ? 0.2 : 1 }}
+                      />
+                      {secondsLeft === 0 && session ? (
+                        <div
+                          style={{
+                            position: "absolute",
+                            inset: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 10,
+                            background: "rgba(255,255,255,0.82)",
+                            borderRadius: 20,
+                            padding: 16,
+                          }}
+                        >
+                          <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                            Süresi doldu
+                          </span>
+                          <button
+                            className="btn btn-primary"
+                            onClick={startNewQrSession}
+                            disabled={qrLoading}
+                          >
+                            <RefreshCw size={14} /> Yenile
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+                {session ? (
+                  <>
+                    <div>
+                      <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 6 }}>
+                        Tek kullanımlık bağlantı kodu
+                      </div>
+                      <div className="pairing-code-pill">{session.pairingCode}</div>
                     </div>
-                    <div className="pairing-code-pill">{session.pairingCode}</div>
-                  </div>
-                  <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                    {secondsLeft > 0
-                      ? `Geçerlilik süresi: ${mins}:${secs}`
-                      : "QR kodunun süresi doldu"}
-                  </div>
-                </>
-              ) : null}
-              <button
-                className="btn btn-secondary"
-                onClick={startNewQrSession}
-                disabled={qrLoading}
-              >
-                <RefreshCw size={15} /> Kodu Yenile
-              </button>
-            </>
+                    <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                      {secondsLeft > 0
+                        ? `Geçerlilik süresi: ${mins}:${secs}`
+                        : "QR kodunun süresi doldu"}
+                    </div>
+                  </>
+                ) : null}
+                <button
+                  className="btn btn-secondary"
+                  onClick={startNewQrSession}
+                  disabled={qrLoading}
+                >
+                  <RefreshCw size={15} /> Kodu Yenile
+                </button>
+              </>
+            )
           ) : (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, maxWidth: 260 }}>
               <div

@@ -142,6 +142,7 @@ fun LinkedDevicesScreen(
     }
 
     fun handleLinkPayload(raw: String, sourceMethod: String) {
+        if (isBusy) return
         val parsed = WebLinkPayloadParser.parse(raw)
         if (parsed == null) {
             if (showManualCodeDialog) {
@@ -746,7 +747,7 @@ fun LinkedDevicesScreen(
                             isBusy = false
                             pendingApprovalSession = null
                             result.onSuccess {
-                                snackbarHostState.showSnackbar("Cihaz onaylandı ve listeye eklendi.")
+                                snackbarHostState.showSnackbar("Cihaz onaylandı! Web ekranına dönebilirsiniz.")
                             }.onFailure { err ->
                                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Onaylama başarısız.")
                             }

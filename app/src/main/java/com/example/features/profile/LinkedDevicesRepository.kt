@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -165,7 +166,8 @@ class LinkedDevicesRepository(
                 return Result.failure(IllegalStateException("Bu bağlantı kodu zaten kullanılmış veya iptal edilmiş."))
             }
             val expiresMs = session.expiresAt?.toDate()?.time ?: 0L
-            if (expiresMs <= System.currentTimeMillis()) {
+            // Allow minor clock skew between browser and phone; Firestore rules enforce server time on approve.
+            if (expiresMs > 0L && expiresMs + 60_000L <= System.currentTimeMillis()) {
                 return Result.failure(IllegalStateException("QR kodunun süresi doldu. Web sayfasında kodu yenileyin."))
             }
             Result.success(session)
@@ -191,6 +193,15 @@ class LinkedDevicesRepository(
             val sessionRef = db.collection("web_link_sessions").document(session.sessionId)
             val deviceRef = db.collection("users").document(uid)
                 .collection("linked_devices").document(session.deviceId)
+            val existingDeviceSnap = runCatching { deviceRef.get().await() }.getOrNull()
+            val normalizedPlatform =
+                if (session.platform in setOf("WEB", "DESKTOP", "TABLET", "MOBILE_WEB", "ANDROID")) {
+                    session.platform
+                } else {
+                    "WEB"
+                }
+            val normalizedMethod =
+                if (linkMethod in setOf("QR", "PAIRING_CODE", "PASSWORD")) linkMethod else "QR"
 
             val batch = db.batch()
             batch.update(
@@ -204,27 +215,54 @@ class LinkedDevicesRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.set(
-                deviceRef,
-                mapOf(
-                    "deviceId" to session.deviceId,
-                    "uid" to uid,
-                    "deviceName" to session.deviceName.take(80),
-                    "browser" to session.browser.take(60),
-                    "os" to session.os.take(60),
-                    "platform" to if (session.platform in setOf("WEB", "DESKTOP", "TABLET", "MOBILE_WEB", "ANDROID")) session.platform else "WEB",
-                    "linkMethod" to if (linkMethod in setOf("QR", "PAIRING_CODE", "PASSWORD")) linkMethod else "QR",
-                    "sessionId" to session.sessionId.take(64),
-                    "revoked" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "lastActiveAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (existingDeviceSnap != null && existingDeviceSnap.exists()) {
+                // Preserve immutable createdAt field required by Firestore security rules.
+                batch.update(
+                    deviceRef,
+                    mapOf(
+                        "deviceName" to session.deviceName.ifBlank { "Web Tarayıcı" }.take(80),
+                        "browser" to session.browser.ifBlank { "Tarayıcı" }.take(60),
+                        "os" to session.os.ifBlank { "Web" }.take(60),
+                        "platform" to normalizedPlatform,
+                        "linkMethod" to normalizedMethod,
+                        "sessionId" to session.sessionId.take(64),
+                        "revoked" to false,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
+            } else {
+                batch.set(
+                    deviceRef,
+                    mapOf(
+                        "deviceId" to session.deviceId,
+                        "uid" to uid,
+                        "deviceName" to session.deviceName.ifBlank { "Web Tarayıcı" }.take(80),
+                        "browser" to session.browser.ifBlank { "Tarayıcı" }.take(60),
+                        "os" to session.os.ifBlank { "Web" }.take(60),
+                        "platform" to normalizedPlatform,
+                        "linkMethod" to normalizedMethod,
+                        "sessionId" to session.sessionId.take(64),
+                        "revoked" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            val msg = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Onay reddedildi. QR kodunun süresi dolmuş veya zaten kullanılmış olabilir."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "İnternet bağlantısı kurulamadı. Lütfen tekrar deneyin."
+                else -> "Cihaz bağlama onaylanamadı (${e.code.name})."
+            }
+            Result.failure(IllegalStateException(msg))
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Cihaz bağlama onaylanamadı. Kodun süresi dolmuş olabilir."))
         }

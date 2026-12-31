@@ -35,12 +35,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headset
@@ -308,6 +311,329 @@ fun CallControlDockColumn(
             horizontalAlignment = Alignment.CenterHorizontally,
             content = content
         )
+    }
+}
+
+/**
+ * Dedicated incoming VOICE call action bar.
+ * Adapts automatically across ultra-narrow phones, standard portrait phones,
+ * short/landscape/split-screen windows, foldables, and tablets.
+ */
+@Composable
+fun IncomingVoiceCallActionBar(
+    acceptLabel: String,
+    rejectLabel: String = "Reddet",
+    isCompactHeight: Boolean,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+    acceptTestTag: String,
+    rejectTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    IncomingCallAdaptiveBar(
+        isVideo = false,
+        acceptLabel = acceptLabel,
+        acceptCompactLabel = acceptLabel,
+        rejectLabel = rejectLabel,
+        acceptIcon = androidx.compose.material.icons.Icons.Rounded.Call,
+        rejectIcon = androidx.compose.material.icons.Icons.Rounded.CallEnd,
+        acceptContainerColor = Color(0xFF10B981),
+        cardColor = Color(0xFF0A1628).copy(alpha = 0.78f),
+        borderColor = Color(0xFF34D399).copy(alpha = 0.24f),
+        isCompactHeight = isCompactHeight,
+        onAccept = onAccept,
+        onReject = onReject,
+        acceptTestTag = acceptTestTag,
+        rejectTestTag = rejectTestTag,
+        modifier = modifier
+    )
+}
+
+/**
+ * Dedicated incoming VIDEO call action bar.
+ * Uses a distinct darker translucent video-call frame and adapts smoothly to
+ * every screen width, height, orientation, and font scale.
+ */
+@Composable
+fun IncomingVideoCallActionBar(
+    acceptLabel: String,
+    acceptCompactLabel: String = "Aç",
+    rejectLabel: String = "Reddet",
+    isCompactHeight: Boolean,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+    acceptTestTag: String,
+    rejectTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    IncomingCallAdaptiveBar(
+        isVideo = true,
+        acceptLabel = acceptLabel,
+        acceptCompactLabel = acceptCompactLabel,
+        rejectLabel = rejectLabel,
+        acceptIcon = Icons.Rounded.Videocam,
+        rejectIcon = androidx.compose.material.icons.Icons.Rounded.CallEnd,
+        acceptContainerColor = Color(0xFF0EA5E9),
+        cardColor = Color.Black.copy(alpha = 0.68f),
+        borderColor = Turquoise.copy(alpha = 0.34f),
+        isCompactHeight = isCompactHeight,
+        onAccept = onAccept,
+        onReject = onReject,
+        acceptTestTag = acceptTestTag,
+        rejectTestTag = rejectTestTag,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun IncomingCallAdaptiveBar(
+    isVideo: Boolean,
+    acceptLabel: String,
+    acceptCompactLabel: String,
+    rejectLabel: String,
+    acceptIcon: ImageVector,
+    rejectIcon: ImageVector,
+    acceptContainerColor: Color,
+    cardColor: Color,
+    borderColor: Color,
+    isCompactHeight: Boolean,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+    acceptTestTag: String,
+    rejectTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "incoming_answer_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.16f,
+        targetValue = 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "incoming_answer_alpha"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        val availableWidth = maxWidth
+        val useHorizontalPills = isCompactHeight || availableWidth < 260.dp
+        val isUltraNarrow = availableWidth < 320.dp
+        val isNarrow = availableWidth < 360.dp
+        val isWide = availableWidth >= 600.dp
+
+        val maxCardWidth = when {
+            isWide -> 440.dp
+            useHorizontalPills -> 460.dp
+            else -> 380.dp
+        }
+        val effectiveAcceptLabel = when {
+            isUltraNarrow || (isVideo && isNarrow) -> acceptCompactLabel
+            else -> acceptLabel
+        }
+
+        Surface(
+            shape = RoundedCornerShape(if (useHorizontalPills) 24.dp else 32.dp),
+            color = cardColor,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = maxCardWidth)
+        ) {
+            if (useHorizontalPills) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (isUltraNarrow) 8.dp else 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isUltraNarrow) 8.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IncomingCallPillButton(
+                        icon = rejectIcon,
+                        label = rejectLabel,
+                        containerColor = ErrorRed,
+                        onClick = onReject,
+                        testTag = rejectTestTag,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IncomingCallPillButton(
+                        icon = acceptIcon,
+                        label = effectiveAcceptLabel,
+                        containerColor = acceptContainerColor,
+                        onClick = onAccept,
+                        testTag = acceptTestTag,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                val circleSize = when {
+                    isUltraNarrow -> 50.dp
+                    isNarrow -> 56.dp
+                    isWide -> 68.dp
+                    else -> 62.dp
+                }
+                val glowSize = circleSize + if (isNarrow) 8.dp else 12.dp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (isUltraNarrow) 8.dp else 16.dp,
+                            vertical = if (isNarrow) 12.dp else 14.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CallDockButton(
+                            icon = rejectIcon,
+                            label = rejectLabel,
+                            destructive = true,
+                            buttonSize = circleSize,
+                            onClick = onReject,
+                            testTag = rejectTestTag
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(glowSize)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(glowSize)
+                                        .clip(CircleShape)
+                                        .background(acceptContainerColor.copy(alpha = pulseAlpha))
+                                )
+                                IncomingCallCircleButton(
+                                    icon = acceptIcon,
+                                    contentDescription = acceptLabel,
+                                    containerColor = acceptContainerColor,
+                                    buttonSize = circleSize,
+                                    onClick = onAccept,
+                                    testTag = acceptTestTag
+                                )
+                            }
+                            Text(
+                                text = effectiveAcceptLabel,
+                                color = Color.White.copy(alpha = 0.96f),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    buttonSize: Dp,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "incoming_circle_scale"
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        interactionSource = interactionSource,
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(buttonSize)
+            .scale(scale)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(buttonSize * 0.44f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallPillButton(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "incoming_pill_scale"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        interactionSource = interactionSource,
+        shadowElevation = 3.dp,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(50.dp)
+            .scale(scale)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

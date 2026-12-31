@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>İmaChat</title>
+  <link rel="icon" type="image/png" href="./imachat-logo.png" />
+  <link rel="apple-touch-icon" href="./imachat-logo.png" />
   <style>
     :root {
       color-scheme: light dark;
@@ -57,8 +59,13 @@
 </head>
 <body>
   <main class="card">
-    <span class="badge" id="badge">İmaChat</span>
-    <h1 id="title">İmaChat</h1>
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+      <img src="./imachat-logo.png" alt="İmaChat" style="width:52px;height:52px;border-radius:14px;object-fit:cover;flex-shrink:0;box-shadow:0 8px 20px rgba(37,99,235,0.28);" />
+      <div>
+        <span class="badge" id="badge" style="margin-bottom:4px;">İmaChat</span>
+        <h1 id="title" style="margin:0;">İmaChat</h1>
+      </div>
+    </div>
     <p id="desc">Uygulamayı açın veya en güncel sürümü indirin.</p>
     <div class="meta" id="meta">Hazırlanıyor...</div>
     <button class="btn" id="openBtn" type="button" style="display:none">Uygulamada Aç</button>

@@ -119,10 +119,9 @@ fun ProfileLinksSection(
     )
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("profile_links_section")
@@ -130,81 +129,13 @@ fun ProfileLinksSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f))
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f))
         ) {
-            if (canExpand) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    PrimaryBlue.copy(alpha = 0.08f),
-                                    Turquoise.copy(alpha = 0.05f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                        .clickable { isExpanded = !isExpanded }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("profile_links_toggle_header"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Bağlantılar",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = PrimaryBlue.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = "${links.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PrimaryBlue,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = if (isExpanded) "Bağlantıları daralt" else "Tüm bağlantıları göster",
-                            tint = PrimaryBlue,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .rotate(chevronRotation)
-                        )
-                    }
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                )
-            }
-
             visibleLinks.forEachIndexed { index, item ->
                 if (index > 0) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(start = 62.dp, end = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                        modifier = Modifier.padding(start = 50.dp, end = 10.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
                     )
                 }
                 val platform = ProfileLinksUtils.detectPlatform(item.url)
@@ -214,16 +145,19 @@ fun ProfileLinksSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 54.dp)
+                        .heightIn(min = 48.dp)
                         .clickable { ChatLinkUtils.openUrlInBrowser(context, item.url) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(
+                            start = 10.dp,
+                            end = if (canExpand && index == 0) 2.dp else 10.dp
+                        )
                         .testTag("profile_link_item_$index"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(accent.copy(alpha = 0.13f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -231,14 +165,19 @@ fun ProfileLinksSection(
                             imageVector = platformIcon(platform),
                             contentDescription = null,
                             tint = accent,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 6.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -247,63 +186,62 @@ fun ProfileLinksSection(
                         if (subtitle.isNotBlank() && !subtitle.equals(title, ignoreCase = true)) {
                             Text(
                                 text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = PrimaryBlue,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    if (canExpand && index == 0) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { isExpanded = !isExpanded }
+                                .padding(horizontal = 8.dp)
+                                .testTag("profile_links_expand_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = PrimaryBlue.copy(alpha = 0.11f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (!isExpanded) {
+                                        Text(
+                                            text = "+$hiddenCount",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PrimaryBlue
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = if (isExpanded) {
+                                            "Bağlantıları daralt"
+                                        } else {
+                                            "Tüm bağlantıları göster"
+                                        },
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .rotate(chevronRotation)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "Bağlantıyı aç",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-            }
-
-            if (canExpand) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable { isExpanded = !isExpanded }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("profile_links_expand_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = if (isExpanded) {
-                            "Daha az göster"
-                        } else {
-                            "Tümünü gör (+$hiddenCount bağlantı)"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PrimaryBlue
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = PrimaryBlue,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .rotate(chevronRotation)
-                    )
                 }
             }
         }

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Firestore } from "firebase/firestore";
 import {
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   MonitorUp,
   Phone,
   PhoneOff,
@@ -44,23 +46,63 @@ export function CallOverlay({
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [sharingScreen, setSharingScreen] = useState(false);
+  const [fitMode, setFitMode] = useState<"contain" | "cover">("contain");
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [localPortrait, setLocalPortrait] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [callError, setCallError] = useState<string | null>(null);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const controllerRef = useRef<WebRtcCallController | null>(null);
   const connectedAtRef = useRef<number | null>(null);
+
+  const attachStreamsToElements = () => {
+    if (localVideoRef.current && localStreamRef.current) {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      localVideoRef.current.play().catch(() => {});
+    }
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.play().catch(() => {});
+    }
+    if (remoteAudioRef.current && remoteStreamRef.current) {
+      if (remoteAudioRef.current.srcObject !== remoteStreamRef.current) {
+        remoteAudioRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteAudioRef.current.play().catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    if (!accepted) return;
+    attachStreamsToElements();
+  }, [accepted, isVideo, hasRemoteVideo]);
 
   useEffect(() => {
     if (!accepted) return;
     const ctrl = new WebRtcCallController(db, call.id, myUid, {
       onLocalStream: (stream) => {
-        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        localStreamRef.current = stream;
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
+        }
       },
       onRemoteStream: (stream) => {
-        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+        remoteStreamRef.current = stream;
+        setHasRemoteVideo(stream.getVideoTracks().length > 0);
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = stream;
+          remoteVideoRef.current.play().catch(() => {});
+        }
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = stream;
           remoteAudioRef.current.play().catch(() => {});
@@ -110,6 +152,8 @@ export function CallOverlay({
     return () => {
       ctrl.dispose();
       controllerRef.current = null;
+      localStreamRef.current = null;
+      remoteStreamRef.current = null;
     };
   }, [accepted, call.id, call.mediaType, db, direction, myUid]);
 
@@ -153,6 +197,7 @@ export function CallOverlay({
       const next = !sharingScreen;
       const active = await controllerRef.current?.toggleScreenShare(next);
       setSharingScreen(Boolean(active));
+      if (active) setFitMode("contain");
     } catch {
       setSharingScreen(false);
     }
@@ -167,7 +212,13 @@ export function CallOverlay({
             ref={remoteVideoRef}
             autoPlay
             playsInline
-            className="call-remote-video"
+            onLoadedMetadata={() => {
+              const v = remoteVideoRef.current;
+              if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+                setHasRemoteVideo(true);
+              }
+            }}
+            className={`call-remote-video ${fitMode === "cover" ? "cover" : "contain"}`}
           />
         ) : (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, padding: 24, textAlign: "center" }}>
@@ -189,26 +240,38 @@ export function CallOverlay({
 
         {isVideo && accepted ? (
           <>
-            <div
-              style={{
-                position: "absolute",
-                top: 16,
-                left: 16,
-                background: "rgba(15, 23, 42, 0.65)",
-                padding: "6px 12px",
-                borderRadius: 999,
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              {otherName} • {connState === "Bağlandı" ? formatCallDuration(elapsedSec) : connState}
+            <div className="call-top-bar">
+              <div className="call-status-pill">
+                {otherName} • {connState === "Bağlandı" ? formatCallDuration(elapsedSec) : connState}
+              </div>
+              <button
+                type="button"
+                className="call-fit-btn"
+                onClick={() => setFitMode((prev) => (prev === "contain" ? "cover" : "contain"))}
+                title={fitMode === "contain" ? "Ekranı doldur" : "Ekrana sığdır"}
+                aria-label={fitMode === "contain" ? "Ekranı doldur" : "Ekrana sığdır"}
+              >
+                {fitMode === "contain" ? <Maximize2 size={15} /> : <Minimize2 size={15} />}
+                <span>{fitMode === "contain" ? "Doldur" : "Sığdır"}</span>
+              </button>
             </div>
+            {callError ? (
+              <div className="alert alert-error call-error-toast">
+                {callError}
+              </div>
+            ) : null}
             <video
               ref={localVideoRef}
               autoPlay
               playsInline
               muted
-              className="call-local-video"
+              onLoadedMetadata={() => {
+                const v = localVideoRef.current;
+                if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+                  setLocalPortrait(v.videoHeight > v.videoWidth);
+                }
+              }}
+              className={`call-local-video ${localPortrait ? "portrait" : "landscape"} ${sharingScreen ? "screen-share" : ""}`}
             />
           </>
         ) : null}

@@ -65,6 +65,14 @@ class MainActivity : ComponentActivity() {
         com.example.core.util.ChatDraftStore.init(applicationContext)
         com.example.core.util.SpecialDayPrefs.init(applicationContext)
         com.example.core.util.SectionVisibilityPrefs.init(applicationContext)
+        com.example.core.util.AppAndChatLockStore.init(applicationContext)
+        runCatching {
+            com.google.firebase.Firebase.let {
+                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { signedInUid ->
+            com.example.core.notifications.BackgroundCallWatcher.ensureStarted(applicationContext, signedInUid)
+        }
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
                 .components {

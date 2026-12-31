@@ -239,7 +239,7 @@ fun VerticalStatusComposerScreen(
     var selectedAudienceUids by remember { mutableStateOf<List<String>>(emptyList()) }
     var allowShare by remember { mutableStateOf(true) }
     var selectedMediaUrl by remember { mutableStateOf<String?>(null) }
-    var mediaContentScaleFit by remember { mutableStateOf(true) }
+    var mediaContentScaleFit by remember { mutableStateOf(false) }
     var isPreviewMode by remember { mutableStateOf(false) }
     var videoThumbnail by remember(selectedMediaUrl) { mutableStateOf<Bitmap?>(null) }
 
@@ -296,13 +296,15 @@ fun VerticalStatusComposerScreen(
     var questionReplyScale by remember { mutableFloatStateOf(1f) }
     var isQuestionReplySelected by remember { mutableStateOf(false) }
 
-    // Templates, Layers & Settings Sheets + Organized Studio Dock Tab
+    // Templates, Layers, Sticker Tray & Settings Sheets
     var showTemplateSheet by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showStudioSettingsSheet by remember { mutableStateOf(false) }
+    var showStickerTraySheet by remember { mutableStateOf(false) }
     val isAnyComposerSheetOpen = showTextEditorSheet ||
         showEmojiPickerSheet ||
         showStickerSheet ||
+        showStickerTraySheet ||
         showTagPeopleSheet ||
         showQuestionBoxEditorSheet ||
         showPollEditorSheet ||
@@ -318,7 +320,6 @@ fun VerticalStatusComposerScreen(
             onBack()
         }
     }
-    var activeDockTab by remember { mutableStateOf(StudioDockTab.DESIGN) }
     var showVerticalGuide by remember { mutableStateOf(false) }
     var showHorizontalGuide by remember { mutableStateOf(false) }
 
@@ -464,6 +465,7 @@ fun VerticalStatusComposerScreen(
         if (postPhotos.isNotEmpty()) {
             selectedType = StatusType.IMAGE
             isGifBackground = false
+            mediaContentScaleFit = true
             selectedMediaUrl = postPhotos.first()
             bgColorHex = "#0F172A"
             mediaScale = 0.88f
@@ -591,27 +593,116 @@ fun VerticalStatusComposerScreen(
     val totalLayerCount = overlays.size + (if (hasPoll) 1 else 0) + (if (hasQuestionBox) 1 else 0) +
         (if (hasQuestionReply) 1 else 0) + (if (selectedMusic != null) 1 else 0)
 
-    val ambientTop = lerp(Color(0xFF0A1020), bgColor, 0.22f)
-    val ambientMid = lerp(Color(0xFF070C17), bgColor, 0.10f)
+    val triggerPublish: () -> Unit = {
+        if (canPublish && !isPublishing) {
+            if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
+                showStudioSettingsSheet = true
+                Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
+            } else {
+                isComposerMusicPlaying = false
+                val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
+                val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
+                val fallbackSummary = primaryText?.text
+                    ?: overlays.joinToString(" ") { it.text }.trim().take(200)
+                        .ifBlank {
+                            when {
+                                hasQuestionReply -> "💬 $questionReplyText".take(200)
+                                hasQuestionBox -> "❓ $questionBoxPrompt"
+                                hasPoll -> "📊 $pollQuestion"
+                                selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
+                                else -> ""
+                            }
+                        }
+                val snapshotOverlays = overlays.toList()
+                val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+                val questionDraft = StatusQuestionDraft(
+                    boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
+                    boxOffsetX = questionBoxOffsetX,
+                    boxOffsetY = questionBoxOffsetY,
+                    boxScale = questionBoxScale,
+                    replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
+                    replyText = if (hasQuestionReply) questionReplyText.trim() else "",
+                    replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
+                    replyOffsetX = questionReplyOffsetX,
+                    replyOffsetY = questionReplyOffsetY,
+                    replyScale = questionReplyScale
+                )
+
+                if (selectedType == StatusType.TEXT) {
+                    onPublishText(
+                        fallbackSummary,
+                        primaryText?.fontSizeSp?.toInt() ?: 24,
+                        primaryText?.textColorHex ?: "#FFFFFF",
+                        bgColorHex,
+                        safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
+                        TextPositionOption.CENTER,
+                        privacy,
+                        selectedAudienceUids,
+                        primaryText?.scale?.toFloat() ?: 1f,
+                        primaryText?.x?.toFloat() ?: 0f,
+                        primaryText?.y?.toFloat() ?: 0f,
+                        clampedDuration,
+                        selectedMusic,
+                        snapshotOverlays,
+                        if (hasPoll) pollQuestion else "",
+                        if (hasPoll) cleanPollOpts else emptyList(),
+                        pollOffsetX,
+                        pollOffsetY,
+                        pollScale,
+                        allowShare,
+                        questionDraft
+                    )
+                } else if (!selectedMediaUrl.isNullOrBlank()) {
+                    onPublishMedia(
+                        selectedType,
+                        fallbackSummary,
+                        selectedMediaUrl!!,
+                        privacy,
+                        selectedAudienceUids,
+                        primaryText?.textColorHex ?: "#FFFFFF",
+                        bgColorHex,
+                        primaryText?.fontSizeSp?.toInt() ?: 24,
+                        mediaScale,
+                        mediaOffsetX,
+                        mediaOffsetY,
+                        primaryText?.scale?.toFloat() ?: 1f,
+                        primaryText?.x?.toFloat() ?: 0f,
+                        primaryText?.y?.toFloat() ?: 0f,
+                        clampedDuration,
+                        selectedMusic,
+                        snapshotOverlays,
+                        if (hasPoll) pollQuestion else "",
+                        if (hasPoll) cleanPollOpts else emptyList(),
+                        pollOffsetX,
+                        pollOffsetY,
+                        pollScale,
+                        allowShare,
+                        questionDraft
+                    )
+                }
+            }
+        }
+    }
+
+    val hasAnySelection = !isPreviewMode && (
+        overlays.any { it.id == selectedOverlayId } ||
+            isPollSelected ||
+            isQuestionBoxSelected ||
+            isQuestionReplySelected ||
+            (selectedMusic != null && isMusicSelected)
+        )
+
     Surface(
-        color = Color(0xFF070C17),
+        color = Color.Black,
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(ambientTop, ambientMid, Color(0xFF050810))
-                )
-            )
+            .background(Color.Black)
             .safeDrawingPadding()
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(ambientTop.copy(alpha = 0.72f), ambientMid.copy(alpha = 0.85f), Color(0xFF070B14))
-                    )
-                )
+                .background(Color.Black)
         ) {
             // Hidden audio-only preview engine outside scrolling areas
             if (selectedMusic != null && !showMusicPickerSheet) {
@@ -628,342 +719,30 @@ fun VerticalStatusComposerScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // 1. Clean Top Header Bar with Undo, Preview & Live Settings Summary
-                AnimatedVisibility(visible = !isPreviewMode) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val isNarrowHeader = maxWidth < 360.dp
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (isNarrowHeader) 4.dp else 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowHeader) 0.dp else 2.dp)
-                        ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("status_composer_back")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = strings.back,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-
-                            // Clickable Studio Summary Pill (opens Settings)
-                            Surface(
-                                onClick = { showStudioSettingsSheet = true },
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color.White.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 2.dp)
-                                    .testTag("status_bg_settings_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = if (isNarrowHeader) 8.dp else 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Yeni Durum",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            val privacyIcon = when (privacy) {
-                                                StatusPrivacy.PUBLIC -> Icons.Rounded.Public
-                                                StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
-                                                StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
-                                            }
-                                            Icon(
-                                                imageVector = privacyIcon,
-                                                contentDescription = null,
-                                                tint = Turquoise,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            val privacySummary = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
-                                                "${privacy.label} (${selectedAudienceUids.size})"
-                                            } else {
-                                                privacy.label
-                                            }
-                                            Text(
-                                                text = "$privacySummary • ${durationSec.toInt()} sn",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.75f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    if (!isNarrowHeader) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = "Durum Ayarları",
-                                            tint = Turquoise,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            IconButton(
-                                onClick = performUndo,
-                                enabled = undoStack.isNotEmpty(),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("status_composer_undo_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = if (undoStack.isNotEmpty()) 0.10f else 0.04f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                                        contentDescription = "Geri al",
-                                        tint = Color.White.copy(alpha = if (undoStack.isNotEmpty()) 1f else 0.35f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    selectedOverlayId = null
-                                    isPollSelected = false
-                                    isQuestionBoxSelected = false
-                                    isQuestionReplySelected = false
-                                    isMusicSelected = false
-                                    isPreviewMode = true
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("status_composer_preview_toggle")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.10f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Visibility,
-                                        contentDescription = "Önizle",
-                                        tint = Turquoise,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            val publishGradient = if (canPublish && !isPublishing) {
-                                Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
-                            } else {
-                                Brush.horizontalGradient(
-                                    listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    if (!canPublish || isPublishing) return@Surface
-                                    if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
-                                        showStudioSettingsSheet = true
-                                        Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
-                                        return@Surface
-                                    }
-                                    isComposerMusicPlaying = false
-                                    val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
-                                    val primaryText = overlays.firstOrNull { it.kind == "TEXT" && it.text.isNotBlank() }
-                                    val fallbackSummary = primaryText?.text
-                                        ?: overlays.joinToString(" ") { it.text }.trim().take(200)
-                                            .ifBlank {
-                                                when {
-                                                    hasQuestionReply -> "💬 $questionReplyText".take(200)
-                                                    hasQuestionBox -> "❓ $questionBoxPrompt"
-                                                    hasPoll -> "📊 $pollQuestion"
-                                                    selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
-                                                    else -> ""
-                                                }
-                                            }
-                                    val snapshotOverlays = overlays.toList()
-                                    val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
-                                    val questionDraft = StatusQuestionDraft(
-                                        boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
-                                        boxOffsetX = questionBoxOffsetX,
-                                        boxOffsetY = questionBoxOffsetY,
-                                        boxScale = questionBoxScale,
-                                        replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
-                                        replyText = if (hasQuestionReply) questionReplyText.trim() else "",
-                                        replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
-                                        replyOffsetX = questionReplyOffsetX,
-                                        replyOffsetY = questionReplyOffsetY,
-                                        replyScale = questionReplyScale
-                                    )
-
-                                    if (selectedType == StatusType.TEXT) {
-                                        onPublishText(
-                                            fallbackSummary,
-                                            primaryText?.fontSizeSp?.toInt() ?: 24,
-                                            primaryText?.textColorHex ?: "#FFFFFF",
-                                            bgColorHex,
-                                            safeEnum(primaryText?.textAlign, TextAlignOption.CENTER),
-                                            TextPositionOption.CENTER,
-                                            privacy,
-                                            selectedAudienceUids,
-                                            primaryText?.scale?.toFloat() ?: 1f,
-                                            primaryText?.x?.toFloat() ?: 0f,
-                                            primaryText?.y?.toFloat() ?: 0f,
-                                            clampedDuration,
-                                            selectedMusic,
-                                            snapshotOverlays,
-                                            if (hasPoll) pollQuestion else "",
-                                            if (hasPoll) cleanPollOpts else emptyList(),
-                                            pollOffsetX,
-                                            pollOffsetY,
-                                            pollScale,
-                                            allowShare,
-                                            questionDraft
-                                        )
-                                    } else if (!selectedMediaUrl.isNullOrBlank()) {
-                                        onPublishMedia(
-                                            selectedType,
-                                            fallbackSummary,
-                                            selectedMediaUrl!!,
-                                            privacy,
-                                            selectedAudienceUids,
-                                            primaryText?.textColorHex ?: "#FFFFFF",
-                                            bgColorHex,
-                                            primaryText?.fontSizeSp?.toInt() ?: 24,
-                                            mediaScale,
-                                            mediaOffsetX,
-                                            mediaOffsetY,
-                                            primaryText?.scale?.toFloat() ?: 1f,
-                                            primaryText?.x?.toFloat() ?: 0f,
-                                            primaryText?.y?.toFloat() ?: 0f,
-                                            clampedDuration,
-                                            selectedMusic,
-                                            snapshotOverlays,
-                                            if (hasPoll) pollQuestion else "",
-                                            if (hasPoll) cleanPollOpts else emptyList(),
-                                            pollOffsetX,
-                                            pollOffsetY,
-                                            pollScale,
-                                            allowShare,
-                                            questionDraft
-                                        )
-                                    }
-                                },
-                                enabled = canPublish && !isPublishing,
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color.Transparent,
-                                shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .then(if (isNarrowHeader) Modifier.widthIn(min = 48.dp) else Modifier)
-                                    .testTag("status_publish_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(vertical = 4.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(publishGradient)
-                                        .padding(horizontal = if (isNarrowHeader) 12.dp else 13.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isPublishing) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else if (isNarrowHeader) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = strings.publish,
-                                            tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Text(
-                                                text = strings.publish,
-                                                color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
-                                            )
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                                contentDescription = null,
-                                                tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. Vertical 9:16 WYSIWYG Story Canvas
-                BoxWithConstraints(
+                // 1. Immersive Full-Bleed Instagram Stories / WhatsApp Status Canvas
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
-                            .widthIn(max = maxWidth)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(canvasBgBrush)
-                            .border(
-                                width = 1.2.dp,
-                                brush = Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.36f),
-                                        Color.White.copy(alpha = 0.12f),
-                                        Turquoise.copy(alpha = 0.32f)
-                                    )
-                                ),
-                                shape = RoundedCornerShape(28.dp)
-                            )
-                            .onSizeChanged { canvasSize = it }
-                            .pointerInput(isPreviewMode) {
-                                detectTapGestures(
-                                    onTap = {
-                                        if (!isPreviewMode) {
+                        .padding(horizontal = if (isPreviewMode) 0.dp else 4.dp, vertical = if (isPreviewMode) 0.dp else 2.dp)
+                        .clip(RoundedCornerShape(if (isPreviewMode) 0.dp else 22.dp))
+                        .background(canvasBgBrush)
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(isPreviewMode, selectedType, overlays.size, hasPoll, hasQuestionBox, hasQuestionReply, selectedMusic) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (!isPreviewMode) {
+                                        val nothingSelected = selectedOverlayId == null &&
+                                            !isPollSelected &&
+                                            !isQuestionBoxSelected &&
+                                            !isQuestionReplySelected &&
+                                            !isMusicSelected
+                                        if (nothingSelected && selectedType == StatusType.TEXT &&
+                                            overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && selectedMusic == null
+                                        ) {
+                                            editingTextItem = null
+                                            showTextEditorSheet = true
+                                        } else {
                                             selectedOverlayId = null
                                             isPollSelected = false
                                             isQuestionBoxSelected = false
@@ -971,22 +750,23 @@ fun VerticalStatusComposerScreen(
                                             isMusicSelected = false
                                         }
                                     }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        // Subtle radial highlight for depth on text canvases
-                        if (selectedType == StatusType.TEXT) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)
-                                        )
-                                    )
+                                }
                             )
-                        }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Subtle radial highlight for rich depth on text gradient canvases
+                    if (selectedType == StatusType.TEXT) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
+                                    )
+                                )
+                        )
+                    }
                         // Media / Empty State Layer
                         if (selectedType == StatusType.IMAGE && selectedMediaUrl != null) {
                             AsyncImage(
@@ -1128,125 +908,51 @@ fun VerticalStatusComposerScreen(
                                 }
                             }
                         } else if (!isPreviewMode && overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && selectedMusic == null) {
+                            // WhatsApp Status / Instagram Create Mode: clean centered tap-to-type prompt
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                            ) {
-                                Surface(
-                                    onClick = {
+                                    .padding(horizontal = 28.dp)
+                                    .clickable {
                                         editingTextItem = null
                                         showTextEditorSheet = true
-                                    },
-                                    shape = RoundedCornerShape(24.dp),
+                                    }
+                            ) {
+                                Text(
+                                    text = "Bir şeyler yaz...",
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 38.sp
+                                )
+                                Surface(
+                                    onClick = { showStickerTraySheet = true },
+                                    shape = RoundedCornerShape(999.dp),
                                     color = Color.Black.copy(alpha = 0.24f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(CircleShape)
-                                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.TextFields,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(26.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Durumunu Tasarla",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = "Metin yazmak için dokun veya hızlıca başla",
-                                            color = Color.White.copy(alpha = 0.82f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            textAlign = TextAlign.Center
+                                            text = "Anket, soru veya müzik ekle",
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CanvasQuickStartPill(
-                                        label = "Fotoğraf",
-                                        icon = Icons.Rounded.PhotoLibrary,
-                                        iconTint = Color(0xFF38BDF8),
-                                        onClick = {
-                                            selectedType = StatusType.IMAGE
-                                            isGifBackground = false
-                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    CanvasQuickStartPill(
-                                        label = "Video",
-                                        icon = Icons.Rounded.Videocam,
-                                        iconTint = Color(0xFFF472B6),
-                                        onClick = {
-                                            selectedType = StatusType.VIDEO
-                                            isGifBackground = false
-                                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CanvasQuickStartPill(
-                                        label = "Şablon",
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        iconTint = PrimaryBlue,
-                                        onClick = { showTemplateSheet = true },
-                                        modifier = Modifier.weight(1f).testTag("status_empty_canvas_templates_button")
-                                    )
-                                    CanvasQuickStartPill(
-                                        label = "Müzik",
-                                        icon = Icons.Rounded.MusicNote,
-                                        iconTint = PrimaryBlue,
-                                        onClick = {
-                                            isComposerMusicPlaying = false
-                                            showMusicPickerSheet = true
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CanvasQuickStartPill(
-                                        label = "Anket",
-                                        icon = Icons.Rounded.Poll,
-                                        iconTint = Turquoise,
-                                        onClick = { showPollEditorSheet = true },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    CanvasQuickStartPill(
-                                        label = "Soru Sor",
-                                        icon = Icons.Rounded.Quiz,
-                                        iconTint = Turquoise,
-                                        onClick = { showQuestionBoxEditorSheet = true },
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
                             }
                         }
@@ -1630,103 +1336,239 @@ fun VerticalStatusComposerScreen(
                             )
                         }
 
-                        // Top-Right Quick Canvas Actions (Shuffle Gradient, Fit/Fill, Media Swap & Reset)
+                        // Top gradient scrim + Floating Instagram Stories / WhatsApp Status top overlay bar
                         if (!isPreviewMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(92.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Black.copy(alpha = 0.50f), Color.Transparent)
+                                        )
+                                    )
+                            )
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                if (selectedType != StatusType.VIDEO) {
-                                    Surface(
-                                        onClick = shuffleBackgroundPreset,
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.52f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                // Left: Close (X) + Undo when available
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onBack,
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
-                                            .testTag("status_canvas_shuffle_bg")
+                                            .size(48.dp)
+                                            .testTag("status_composer_back")
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.42f))
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Shuffle,
-                                                contentDescription = "Temayı değiştir",
-                                                tint = Turquoise,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                if (selectedType == StatusType.IMAGE && selectedMediaUrl != null) {
-                                    Surface(
-                                        onClick = { mediaContentScaleFit = !mediaContentScaleFit },
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.52f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
-                                            .testTag("status_canvas_fit_toggle")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (mediaContentScaleFit) Icons.Rounded.Fullscreen else Icons.Rounded.FitScreen,
-                                                contentDescription = if (mediaContentScaleFit) "Ekrana doldur" else "Sığdır",
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = strings.back,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(21.dp)
                                             )
                                         }
                                     }
-                                }
-                                if (selectedType != StatusType.TEXT && selectedMediaUrl != null) {
-                                    Surface(
-                                        onClick = {
-                                            if (selectedType == StatusType.IMAGE) {
-                                                if (isGifBackground) {
-                                                    gifPickerMode = StatusGifPickerMode.BACKGROUND
-                                                } else {
-                                                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                                }
-                                            } else {
-                                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                    if (undoStack.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = performUndo,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("status_composer_undo_button")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.42f))
+                                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                                    contentDescription = "Geri al",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
                                             }
-                                        },
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.55f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (isGifBackground) Icons.Rounded.GifBox else Icons.Rounded.PhotoLibrary,
-                                                contentDescription = "Medyayı değiştir",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
                                         }
                                     }
                                 }
-                                if (hasCanvasAdjustments) {
-                                    Surface(
-                                        onClick = { resetAllTransforms() },
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.55f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+
+                                // Right: Minimal floating tool icons (IG/WA style)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                ) {
+                                    // Background cycle swatch (WhatsApp Status style)
+                                    if (selectedType != StatusType.VIDEO) {
+                                        IconButton(
+                                            onClick = shuffleBackgroundPreset,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("status_canvas_shuffle_bg")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(canvasBgBrush)
+                                                    .border(2.dp, Color.White, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Palette,
+                                                    contentDescription = "Temayı değiştir",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Text (Aa) button
+                                    IconButton(
+                                        onClick = {
+                                            editingTextItem = null
+                                            showTextEditorSheet = true
+                                        },
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
+                                            .size(48.dp)
+                                            .testTag("status_add_text_button")
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (textCount > 0) PrimaryBlue.copy(alpha = 0.85f)
+                                                    else Color.Black.copy(alpha = 0.42f)
+                                                )
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Aa",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 15.sp
+                                            )
+                                        }
+                                    }
+                                    // Music shortcut
+                                    IconButton(
+                                        onClick = {
+                                            isComposerMusicPlaying = false
+                                            showMusicPickerSheet = true
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("add_status_music_button")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (selectedMusic != null) Turquoise.copy(alpha = 0.85f)
+                                                    else Color.Black.copy(alpha = 0.42f)
+                                                )
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.RestartAlt,
-                                                contentDescription = "Konumu sıfırla",
+                                                imageVector = Icons.Rounded.MusicNote,
+                                                contentDescription = "Müzik ekle",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    // Instagram-style Sticker Tray button (Poll, Question, Mention, GIF, Emoji, Templates, Layers)
+                                    IconButton(
+                                        onClick = { showStickerTraySheet = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("status_add_sticker_button")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (hasPoll || hasQuestionBox || emojiCount > 0 || gifOverlayCount > 0) {
+                                                        PurpleAccent.copy(alpha = 0.82f)
+                                                    } else {
+                                                        Color.Black.copy(alpha = 0.42f)
+                                                    }
+                                                )
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.EmojiEmotions,
+                                                contentDescription = "Çıkartma ve araçlar",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    // Preview / Fit toggle for media OR quick Preview
+                                    if (selectedType == StatusType.IMAGE && selectedMediaUrl != null) {
+                                        IconButton(
+                                            onClick = { mediaContentScaleFit = !mediaContentScaleFit },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("status_canvas_fit_toggle")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.42f))
+                                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (mediaContentScaleFit) Icons.Rounded.Fullscreen else Icons.Rounded.FitScreen,
+                                                    contentDescription = if (mediaContentScaleFit) "Ekrana doldur" else "Sığdır",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Settings (privacy, duration, background, reset)
+                                    IconButton(
+                                        onClick = { showStudioSettingsSheet = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("status_bg_settings_button")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.42f))
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = "Durum ayarları",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
@@ -2170,447 +2012,339 @@ fun VerticalStatusComposerScreen(
                                 }
                             }
                         }
-                    }
-                }
-
-                // 3. Organized Tabbed Studio Dock (Handle + Summary Strip + Contextual Tray + Unified Tab Bar)
-                AnimatedVisibility(visible = !isPreviewMode) {
-                    Surface(
-                        color = Color(0xFF0E1626).copy(alpha = 0.96f),
-                        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                        tonalElevation = 8.dp,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(top = 6.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.22f))
-                        )
-                        val taggedCount = overlays.count { it.kind == "MENTION" }
-                        if (totalLayerCount > 0 || taggedCount > 0) {
-                            Row(
+                        // Bottom overlay strip on canvas (only when nothing is selected):
+                        // - Text Mode: slim floating gradient swatch circles (WhatsApp/IG style)
+                        // - Media Mode: clean floating caption bar ("Bir açıklama ekle...")
+                        if (!isPreviewMode && !hasAnySelection) {
+                            Box(
                                 modifier = Modifier
+                                    .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    onClick = { showLayersSheet = true },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = PrimaryBlue.copy(alpha = 0.20f),
-                                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.45f))
-                                ) {
-                                    Text(
-                                        text = "$totalLayerCount katman",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
+                                        )
                                     )
-                                }
-                                if (taggedCount > 0) {
-                                    Surface(
-                                        onClick = { showTagPeopleSheet = true },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Turquoise.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.42f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                if (selectedType == StatusType.TEXT) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "@ $taggedCount etiket",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Turquoise,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
+                                        STUDIO_THEME_PRESETS.forEach { preset ->
+                                            val isCurrent = bgColorHex.equals(preset.bgSpec, ignoreCase = true)
+                                            val presetBrush = parseStatusBackgroundBrush(preset.bgSpec)
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(if (isCurrent) 34.dp else 28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(presetBrush)
+                                                    .border(
+                                                        width = if (isCurrent) 2.5.dp else 1.2.dp,
+                                                        color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.55f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        pushUndoSnapshot()
+                                                        bgColorHex = preset.bgSpec
+                                                    }
+                                            )
+                                        }
+                                        STATUS_BG_COLORS.take(10).forEach { hex ->
+                                            val isCurrent = bgColorHex.equals(hex, ignoreCase = true)
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(if (isCurrent) 34.dp else 28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(parseColorSafe(hex, PrimaryBlue))
+                                                    .border(
+                                                        width = if (isCurrent) 2.5.dp else 1.2.dp,
+                                                        color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.55f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        pushUndoSnapshot()
+                                                        bgColorHex = hex
+                                                    }
+                                            )
+                                        }
                                     }
-                                }
-                                selectedMusic?.let { music ->
-                                    Surface(
-                                        onClick = {
-                                            isComposerMusicPlaying = false
-                                            showMusicPickerSheet = true
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = PurpleAccent.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.42f))
+                                } else {
+                                    // WhatsApp Status caption pill
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "♪ ${music.title.take(18)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                if (hasCanvasAdjustments) {
-                                    Surface(
-                                        onClick = { resetAllTransforms() },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.08f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                                    ) {
-                                        Text(
-                                            text = "Konumu sıfırla",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
+                                        Surface(
+                                            onClick = {
+                                                editingTextItem = null
+                                                showTextEditorSheet = true
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color.Black.copy(alpha = 0.56f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("status_media_caption_pill")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Text(
+                                                    text = if (textCount > 0) "Yeni yazı ekle..." else "Bir açıklama ekle...",
+                                                    color = Color.White.copy(alpha = 0.88f),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        // Swap media button right beside caption
+                                        IconButton(
+                                            onClick = {
+                                                if (selectedType == StatusType.IMAGE) {
+                                                    if (isGifBackground) {
+                                                        gifPickerMode = StatusGifPickerMode.BACKGROUND
+                                                    } else {
+                                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                                    }
+                                                } else {
+                                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.56f))
+                                                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                                    contentDescription = "Medyayı değiştir",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                        // Contextual Active Tray (Cleanly isolated by active tab; collapses to NONE for canvas focus)
-                        AnimatedVisibility(visible = activeDockTab == StudioDockTab.BACKGROUND) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.06f),
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        StudioSegmentTab(
-                                            label = "Tuval",
-                                            icon = Icons.Rounded.Palette,
-                                            selected = selectedType == StatusType.TEXT,
-                                            onClick = {
-                                                selectedType = StatusType.TEXT
-                                                isGifBackground = false
-                                                selectedMediaUrl = null
-                                                durationSec = durationSec.coerceIn(3f, 30f)
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        StudioSegmentTab(
-                                            label = strings.photo,
-                                            icon = Icons.Rounded.Image,
-                                            selected = selectedType == StatusType.IMAGE && !isGifBackground,
-                                            onClick = {
-                                                selectedType = StatusType.IMAGE
-                                                isGifBackground = false
-                                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        StudioSegmentTab(
-                                            label = "GIF Fon",
-                                            icon = Icons.Rounded.GifBox,
-                                            selected = selectedType == StatusType.IMAGE && isGifBackground,
-                                            onClick = {
-                                                gifPickerMode = StatusGifPickerMode.BACKGROUND
-                                            },
-                                            modifier = Modifier.weight(1f).testTag("status_mode_gif_tab")
-                                        )
-                                        StudioSegmentTab(
-                                            label = strings.video,
-                                            icon = Icons.Rounded.Videocam,
-                                            selected = selectedType == StatusType.VIDEO,
-                                            onClick = {
-                                                selectedType = StatusType.VIDEO
-                                                isGifBackground = false
-                                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
+                    }
 
-                                if (selectedType != StatusType.VIDEO) {
-                                    Row(
+                // 2. Iconic WhatsApp + Instagram Hybrid Bottom Share Bar
+                AnimatedVisibility(visible = !isPreviewMode) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Primary Share Strip: [Gallery/Mode] [Audience Pill] [Circular Send Button]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Mode Switcher Pills (Yazı / Foto / Video)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 3.dp)
+                                ) {
+                                    // Text mode pill
+                                    Surface(
+                                        onClick = {
+                                            selectedType = StatusType.TEXT
+                                            isGifBackground = false
+                                            selectedMediaUrl = null
+                                            durationSec = durationSec.coerceIn(3f, 30f)
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selectedType == StatusType.TEXT) Color.White else Color.Transparent,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(horizontal = 14.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .minimumInteractiveComponentSize()
+                                            .size(40.dp)
                                     ) {
-                                        Surface(
-                                            onClick = shuffleBackgroundPreset,
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = Turquoise.copy(alpha = 0.16f),
-                                            border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.45f)),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("status_dock_shuffle_bg")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Shuffle,
-                                                    contentDescription = "Karıştır",
-                                                    tint = Turquoise,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = "Karıştır",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Turquoise,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "Aa",
+                                                color = if (selectedType == StatusType.TEXT) Color.Black else Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 13.sp
+                                            )
                                         }
-                                        STUDIO_THEME_PRESETS.forEach { preset ->
-                                            val isCurrent = bgColorHex.equals(preset.bgSpec, ignoreCase = true)
-                                            val presetBrush = parseStatusBackgroundBrush(preset.bgSpec)
-                                            val presetColor = primaryStatusColor(preset.bgSpec, PrimaryBlue)
-                                            Surface(
-                                                onClick = {
-                                                    pushUndoSnapshot()
-                                                    bgColorHex = preset.bgSpec
-                                                },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isCurrent) presetColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.06f),
-                                                border = BorderStroke(
-                                                    width = if (isCurrent) 1.5.dp else 1.dp,
-                                                    color = if (isCurrent) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
-                                                ),
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .clip(CircleShape)
-                                                            .background(presetBrush)
-                                                            .border(0.8.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                                                    )
-                                                    Text(
-                                                        text = preset.label,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White,
-                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                                                    )
-                                                }
-                                            }
+                                    }
+                                    // Photo picker pill
+                                    Surface(
+                                        onClick = {
+                                            selectedType = StatusType.IMAGE
+                                            isGifBackground = false
+                                            mediaContentScaleFit = false
+                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selectedType == StatusType.IMAGE && !isGifBackground) Color.White else Color.Transparent,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhotoLibrary,
+                                                contentDescription = strings.photo,
+                                                tint = if (selectedType == StatusType.IMAGE && !isGifBackground) Color.Black else Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
-                                        STATUS_BG_COLORS.forEach { hex ->
-                                            StudioColorCircle(
-                                                color = parseColorSafe(hex, PrimaryBlue),
-                                                selected = bgColorHex == hex,
-                                                onClick = {
-                                                    pushUndoSnapshot()
-                                                    bgColorHex = hex
-                                                },
-                                                sizeDp = 26
+                                    }
+                                    // Video picker pill
+                                    Surface(
+                                        onClick = {
+                                            selectedType = StatusType.VIDEO
+                                            isGifBackground = false
+                                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selectedType == StatusType.VIDEO) Color.White else Color.Transparent,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Videocam,
+                                                contentDescription = strings.video,
+                                                tint = if (selectedType == StatusType.VIDEO) Color.Black else Color.White,
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        AnimatedVisibility(visible = activeDockTab == StudioDockTab.DESIGN) {
-                            Row(
+                            // Center Audience Pill (Instagram "Hikayen / Yakın Arkadaşlar" style)
+                            Surface(
+                                onClick = { showStudioSettingsSheet = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (privacy == StatusPrivacy.CLOSE_FRIENDS) {
+                                    Color(0xFF10B981).copy(alpha = 0.24f)
+                                } else {
+                                    Color.White.copy(alpha = 0.14f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (privacy == StatusPrivacy.CLOSE_FRIENDS) {
+                                        Color(0xFF10B981).copy(alpha = 0.65f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.16f)
+                                    }
+                                ),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .weight(1f)
+                                    .height(48.dp)
                             ) {
-                                StudioToolTile(
-                                    label = "Şablon",
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    accentColor = Color(0xFF38BDF8),
-                                    onClick = { showTemplateSheet = true },
+                                Row(
                                     modifier = Modifier
-                                        .width(68.dp)
-                                        .testTag("status_open_templates_button")
-                                )
-                                StudioToolTile(
-                                    label = "Metin",
-                                    icon = Icons.Rounded.TextFields,
-                                    accentColor = Turquoise,
-                                    badgeText = if (textCount > 0) textCount.toString() else null,
-                                    isActive = textCount > 0,
-                                    onClick = {
-                                        editingTextItem = null
-                                        showTextEditorSheet = true
-                                    },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("status_add_text_button")
-                                )
-                                val mentionCount = overlays.count { it.kind == "MENTION" }
-                                StudioToolTile(
-                                    label = "Etiketle",
-                                    icon = Icons.Rounded.AlternateEmail,
-                                    accentColor = Color(0xFF38BDF8),
-                                    badgeText = if (mentionCount > 0) mentionCount.toString() else null,
-                                    isActive = mentionCount > 0,
-                                    onClick = { showTagPeopleSheet = true },
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .testTag("status_tag_people_button")
-                                )
-                                StudioToolTile(
-                                    label = "Çıkartma",
-                                    icon = Icons.Rounded.Style,
-                                    accentColor = Turquoise,
-                                    isActive = showStickerSheet,
-                                    onClick = { showStickerSheet = true },
-                                    modifier = Modifier
-                                        .width(70.dp)
-                                        .testTag("status_add_sticker_button")
-                                )
-                                StudioToolTile(
-                                    label = "Emoji",
-                                    icon = Icons.Rounded.EmojiEmotions,
-                                    accentColor = Color(0xFF94A3B8),
-                                    badgeText = if (emojiCount > 0) emojiCount.toString() else null,
-                                    isActive = emojiCount > 0,
-                                    onClick = { showEmojiPickerSheet = true },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("status_add_emoji_button")
-                                )
-                                StudioToolTile(
-                                    label = "GIF",
-                                    icon = Icons.Rounded.GifBox,
-                                    accentColor = Color(0xFF0EA5E9),
-                                    badgeText = if (gifOverlayCount > 0) gifOverlayCount.toString() else null,
-                                    isActive = gifOverlayCount > 0 || isGifBackground,
-                                    onClick = { gifPickerMode = StatusGifPickerMode.STICKER },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("status_add_gif_button")
-                                )
-                                StudioToolTile(
-                                    label = "Anket",
-                                    icon = Icons.Rounded.Poll,
-                                    accentColor = PrimaryBlue,
-                                    isActive = hasPoll,
-                                    onClick = { showPollEditorSheet = true },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("status_add_poll_button")
-                                )
-                                StudioToolTile(
-                                    label = "Soru Sor",
-                                    icon = Icons.Rounded.Quiz,
-                                    accentColor = Turquoise,
-                                    isActive = hasQuestionBox,
-                                    onClick = { showQuestionBoxEditorSheet = true },
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .testTag("status_add_question_box_button")
-                                )
-                                StudioToolTile(
-                                    label = "Müzik",
-                                    icon = Icons.Rounded.MusicNote,
-                                    accentColor = PrimaryBlue,
-                                    isActive = selectedMusic != null,
-                                    onClick = {
-                                        isComposerMusicPlaying = false
-                                        showMusicPickerSheet = true
-                                    },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("add_status_music_button")
-                                )
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    val privacyIcon = when (privacy) {
+                                        StatusPrivacy.PUBLIC -> Icons.Rounded.Public
+                                        StatusPrivacy.FOLLOWERS -> Icons.Rounded.Group
+                                        StatusPrivacy.CLOSE_FRIENDS -> Icons.Rounded.Favorite
+                                    }
+                                    Icon(
+                                        imageVector = privacyIcon,
+                                        contentDescription = null,
+                                        tint = if (privacy == StatusPrivacy.CLOSE_FRIENDS) Color(0xFF34D399) else Turquoise,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    val privacyText = if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isNotEmpty()) {
+                                        "${privacy.label} (${selectedAudienceUids.size})"
+                                    } else {
+                                        privacy.label
+                                    }
+                                    Text(
+                                        text = "$privacyText • ${durationSec.toInt()}sn",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
 
-                        // Primary 4-Button Studio Navigation Strip
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StudioSegmentTab(
-                                label = "Zemin",
-                                icon = Icons.Rounded.Palette,
-                                selected = activeDockTab == StudioDockTab.BACKGROUND,
-                                onClick = {
-                                    activeDockTab = if (activeDockTab == StudioDockTab.BACKGROUND) {
-                                        StudioDockTab.NONE
-                                    } else {
-                                        StudioDockTab.BACKGROUND
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("status_studio_tab_background")
-                            )
-                            StudioSegmentTab(
-                                label = "Ekle",
-                                icon = Icons.Rounded.AutoAwesome,
-                                selected = activeDockTab == StudioDockTab.DESIGN,
-                                onClick = {
-                                    activeDockTab = if (activeDockTab == StudioDockTab.DESIGN) {
-                                        StudioDockTab.NONE
-                                    } else {
-                                        StudioDockTab.DESIGN
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("status_studio_tab_design")
-                            )
-                            StudioSegmentTab(
-                                label = if (totalLayerCount > 0) "Katman ($totalLayerCount)" else "Katman",
-                                icon = Icons.Rounded.Layers,
-                                selected = showLayersSheet,
-                                onClick = { showLayersSheet = true },
-                                modifier = Modifier
-                                    .weight(1.1f)
-                                    .testTag("status_studio_tab_layers")
-                            )
-                            IconButton(
-                                onClick = {
-                                    activeDockTab = if (activeDockTab == StudioDockTab.NONE) {
-                                        StudioDockTab.DESIGN
-                                    } else {
-                                        StudioDockTab.NONE
-                                    }
-                                },
+                            // Iconic WhatsApp/IG Circular Publish Button
+                            val sendBg = if (canPublish && !isPublishing) {
+                                Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                            } else {
+                                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.18f)))
+                            }
+                            Surface(
+                                onClick = triggerPublish,
+                                enabled = canPublish && !isPublishing,
+                                shape = CircleShape,
+                                color = Color.Transparent,
+                                shadowElevation = if (canPublish && !isPublishing) 6.dp else 0.dp,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .testTag("status_studio_collapse_toggle")
+                                    .testTag("status_publish_button")
                             ) {
-                                Icon(
-                                    imageVector = if (activeDockTab == StudioDockTab.NONE) {
-                                        Icons.Rounded.KeyboardArrowUp
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(sendBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isPublishing) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     } else {
-                                        Icons.Rounded.KeyboardArrowDown
-                                    },
-                                    contentDescription = if (activeDockTab == StudioDockTab.NONE) "Paneli aç" else "Paneli daralt",
-                                    tint = Color.White.copy(alpha = 0.78f)
-                                )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = strings.publish,
+                                            tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.42f),
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
                 }
             }
         }
@@ -3011,6 +2745,73 @@ fun VerticalStatusComposerScreen(
         )
     }
 
+    if (showStickerTraySheet) {
+        val mentionCount = overlays.count { it.kind == "MENTION" }
+        StoryStickerTraySheet(
+            totalLayerCount = totalLayerCount,
+            hasPoll = hasPoll,
+            hasQuestionBox = hasQuestionBox,
+            hasMusic = selectedMusic != null,
+            mentionCount = mentionCount,
+            hasAdjustments = hasCanvasAdjustments,
+            onDismiss = { showStickerTraySheet = false },
+            onSelectMention = {
+                showStickerTraySheet = false
+                showTagPeopleSheet = true
+            },
+            onSelectPoll = {
+                showStickerTraySheet = false
+                showPollEditorSheet = true
+            },
+            onSelectQuestion = {
+                showStickerTraySheet = false
+                showQuestionBoxEditorSheet = true
+            },
+            onSelectMusic = {
+                showStickerTraySheet = false
+                isComposerMusicPlaying = false
+                showMusicPickerSheet = true
+            },
+            onSelectGifSticker = {
+                showStickerTraySheet = false
+                gifPickerMode = StatusGifPickerMode.STICKER
+            },
+            onSelectGifBackground = {
+                showStickerTraySheet = false
+                gifPickerMode = StatusGifPickerMode.BACKGROUND
+            },
+            onSelectEmoji = {
+                showStickerTraySheet = false
+                showEmojiPickerSheet = true
+            },
+            onSelectReadyStickers = {
+                showStickerTraySheet = false
+                showStickerSheet = true
+            },
+            onSelectTemplates = {
+                showStickerTraySheet = false
+                showTemplateSheet = true
+            },
+            onOpenLayers = {
+                showStickerTraySheet = false
+                showLayersSheet = true
+            },
+            onOpenPreview = {
+                showStickerTraySheet = false
+                selectedOverlayId = null
+                isPollSelected = false
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
+                isMusicSelected = false
+                isPreviewMode = true
+            },
+            onResetTransforms = {
+                showStickerTraySheet = false
+                resetAllTransforms()
+            }
+        )
+    }
+
     gifPickerMode?.let { activeMode ->
         StatusGifPickerSheet(
             mode = activeMode,
@@ -3043,6 +2844,246 @@ fun VerticalStatusComposerScreen(
             },
             onDismiss = { gifPickerMode = null }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StoryStickerTraySheet(
+    totalLayerCount: Int,
+    hasPoll: Boolean,
+    hasQuestionBox: Boolean,
+    hasMusic: Boolean,
+    mentionCount: Int,
+    hasAdjustments: Boolean,
+    onDismiss: () -> Unit,
+    onSelectMention: () -> Unit,
+    onSelectPoll: () -> Unit,
+    onSelectQuestion: () -> Unit,
+    onSelectMusic: () -> Unit,
+    onSelectGifSticker: () -> Unit,
+    onSelectGifBackground: () -> Unit,
+    onSelectEmoji: () -> Unit,
+    onSelectReadyStickers: () -> Unit,
+    onSelectTemplates: () -> Unit,
+    onOpenLayers: () -> Unit,
+    onOpenPreview: () -> Unit,
+    onResetTransforms: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF151922),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Çıkartmalar ve Araçlar",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Kapat", tint = Color.White.copy(alpha = 0.8f))
+                }
+            }
+
+            // Signature Instagram-style interactive sticker pills row 1
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IgStickerChip(
+                    icon = Icons.Rounded.AlternateEmail,
+                    label = if (mentionCount > 0) "BAHSET ($mentionCount)" else "BAHSET",
+                    gradient = listOf(Color(0xFFF97316), Color(0xFFEC4899)),
+                    onClick = onSelectMention,
+                    modifier = Modifier.weight(1f).testTag("status_tag_people_button")
+                )
+                IgStickerChip(
+                    icon = Icons.Rounded.Poll,
+                    label = "ANKET",
+                    gradient = listOf(Color(0xFF2563EB), Color(0xFF06B6D4)),
+                    isActive = hasPoll,
+                    onClick = onSelectPoll,
+                    modifier = Modifier.weight(1f).testTag("status_add_poll_button")
+                )
+            }
+
+            // Row 2
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IgStickerChip(
+                    icon = Icons.Rounded.Quiz,
+                    label = "SORULAR",
+                    gradient = listOf(Color(0xFF7C3AED), Color(0xFFC026D3)),
+                    isActive = hasQuestionBox,
+                    onClick = onSelectQuestion,
+                    modifier = Modifier.weight(1f).testTag("status_add_question_box_button")
+                )
+                IgStickerChip(
+                    icon = Icons.Rounded.MusicNote,
+                    label = "MÜZİK",
+                    gradient = listOf(Color(0xFF0EA5E9), Color(0xFF10B981)),
+                    isActive = hasMusic,
+                    onClick = onSelectMusic,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Row 3
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IgStickerChip(
+                    icon = Icons.Rounded.GifBox,
+                    label = "GIF",
+                    gradient = listOf(Color(0xFF14B8A6), Color(0xFF3B82F6)),
+                    onClick = onSelectGifSticker,
+                    modifier = Modifier.weight(1f).testTag("status_add_gif_button")
+                )
+                IgStickerChip(
+                    icon = Icons.Rounded.EmojiEmotions,
+                    label = "EMOJİ",
+                    gradient = listOf(Color(0xFFF59E0B), Color(0xFFEF4444)),
+                    onClick = onSelectEmoji,
+                    modifier = Modifier.weight(1f).testTag("status_add_emoji_button")
+                )
+            }
+
+            // Quick creator actions grid
+            Text(
+                text = "DİĞER ARAÇLAR",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.52f),
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioToolTile(
+                    label = "Çıkartma",
+                    icon = Icons.Rounded.Style,
+                    accentColor = Turquoise,
+                    onClick = onSelectReadyStickers,
+                    modifier = Modifier.width(74.dp)
+                )
+                StudioToolTile(
+                    label = "Şablon",
+                    icon = Icons.Rounded.AutoAwesome,
+                    accentColor = Color(0xFF38BDF8),
+                    onClick = onSelectTemplates,
+                    modifier = Modifier.width(72.dp).testTag("status_open_templates_button")
+                )
+                StudioToolTile(
+                    label = "GIF Fon",
+                    icon = Icons.Rounded.GifBox,
+                    accentColor = Color(0xFFA78BFA),
+                    onClick = onSelectGifBackground,
+                    modifier = Modifier.width(74.dp).testTag("status_mode_gif_tab")
+                )
+                StudioToolTile(
+                    label = "Katman",
+                    icon = Icons.Rounded.Layers,
+                    accentColor = PrimaryBlue,
+                    badgeText = if (totalLayerCount > 0) totalLayerCount.toString() else null,
+                    isActive = totalLayerCount > 0,
+                    onClick = onOpenLayers,
+                    modifier = Modifier.width(74.dp).testTag("status_studio_tab_layers")
+                )
+                StudioToolTile(
+                    label = "Önizle",
+                    icon = Icons.Rounded.Visibility,
+                    accentColor = Turquoise,
+                    onClick = onOpenPreview,
+                    modifier = Modifier.width(72.dp).testTag("status_composer_preview_toggle")
+                )
+                if (hasAdjustments) {
+                    StudioToolTile(
+                        label = "Sıfırla",
+                        icon = Icons.Rounded.RestartAlt,
+                        accentColor = Color(0xFFFCA5A5),
+                        onClick = onResetTransforms,
+                        modifier = Modifier.width(72.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun IgStickerChip(
+    icon: ImageVector,
+    label: String,
+    gradient: List<Color>,
+    isActive: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        shadowElevation = 2.dp,
+        border = if (isActive) BorderStroke(2.dp, Turquoise) else null,
+        modifier = modifier.height(54.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Brush.linearGradient(gradient)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                color = Color(0xFF0F172A),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

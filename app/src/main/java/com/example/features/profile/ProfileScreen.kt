@@ -117,6 +117,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1942,10 +1943,27 @@ private fun FollowSegmentedTabs(
     followingCount: Int,
     onSelectTab: (Int) -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val trackBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val thumbBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = trackBg,
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1962,11 +1980,12 @@ private fun FollowSegmentedTabs(
                 Surface(
                     onClick = { onSelectTab(index) },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (selected) PrimaryBlue else Color.Transparent,
-                    shadowElevation = if (selected) 2.dp else 0.dp,
+                    color = if (selected) thumbBg else Color.Transparent,
+                    border = if (selected) BorderStroke(0.75.dp, borderColor) else null,
+                    shadowElevation = if (selected && !isDark) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .minimumInteractiveComponentSize()
                         .testTag(if (index == 0) "follow_tab_followers" else "follow_tab_following")
                 ) {
@@ -1980,8 +1999,12 @@ private fun FollowSegmentedTabs(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1989,16 +2012,18 @@ private fun FollowSegmentedTabs(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (selected) {
-                                Color.White.copy(alpha = 0.22f)
+                                PrimaryBlue.copy(alpha = if (isDark) 0.22f else 0.12f)
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             }
                         ) {
                             Text(
                                 text = count.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }

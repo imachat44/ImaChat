@@ -19,6 +19,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             val appContext = context.applicationContext
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             if (!uid.isNullOrBlank()) {
+                BackgroundCallWatcher.ensureStarted(appContext, uid)
                 ImaChatNotificationSyncJobService.schedulePeriodic(appContext)
                 ImaChatNotificationSyncJobService.scheduleImmediateCheck(appContext)
             }

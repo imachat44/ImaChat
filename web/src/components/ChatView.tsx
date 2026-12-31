@@ -2,17 +2,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Firestore } from "firebase/firestore";
 import {
   ArrowLeft,
+  BarChart2,
   Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
+  MapPin,
   Mic,
+  Navigation,
   Paperclip,
   Phone,
   Pin,
+  Plus,
   Reply,
   Search,
   Send,
@@ -30,10 +35,13 @@ import {
   markChatAsRead,
   observeMessages,
   sendChatMessage,
+  sendLocationMessage,
+  sendPollMessage,
   setTypingStatus,
   toggleChatFlag,
   toggleMessageReaction,
   toggleStarMessage,
+  voteChatPoll,
 } from "../services/chatService";
 import type { ChatMessage, ChatRoom, PublicProfile } from "../types";
 import {
@@ -56,6 +64,7 @@ interface ChatViewProps {
   chat: ChatRoom;
   me: PublicProfile;
   directoryMap: Map<string, PublicProfile>;
+  enterToSend?: boolean;
   onBack: () => void;
   onStartCall: (target: PublicProfile, isVideo: boolean) => void;
 }
@@ -65,6 +74,7 @@ export function ChatView({
   chat,
   me,
   directoryMap,
+  enterToSend = true,
   onBack,
   onStartCall,
 }: ChatViewProps) {
@@ -84,6 +94,8 @@ export function ChatView({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -524,7 +536,17 @@ export function ChatView({
                           <Download size={16} />
                         </a>
                       ) : null}
-                      {msg.messageType === "CALL" ? (
+                      {msg.messageType === "POLL" && msg.pollOptions?.length ? (
+                        <ChatPollCard
+                          message={msg}
+                          myUid={me.uid}
+                          onVote={(idx) => void voteChatPoll(db, chat.id, msg, me.uid, idx)}
+                        />
+                      ) : msg.messageType === "LOCATION" &&
+                        typeof msg.locationLat === "number" &&
+                        typeof msg.locationLng === "number" ? (
+                        <ChatLocationCard message={msg} />
+                      ) : msg.messageType === "CALL" ? (
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <Phone size={15} />
                           <span>{msg.text || "Arama"}</span>
@@ -732,6 +754,22 @@ export function ChatView({
           >
             <Paperclip size={19} />
           </button>
+          <button
+            className="icon-btn"
+            onClick={() => setShowPollModal(true)}
+            title="Anket oluştur"
+            aria-label="Anket oluştur"
+          >
+            <BarChart2 size={19} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => setShowLocationModal(true)}
+            title="Konum paylaş"
+            aria-label="Konum paylaş"
+          >
+            <MapPin size={19} />
+          </button>
 
           <input
             ref={imgInputRef}
@@ -773,7 +811,7 @@ export function ChatView({
             value={text}
             onChange={(e) => handleTyping(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (enterToSend && e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void handleSend();
               }
@@ -953,6 +991,363 @@ export function ChatView({
           );
         })()
       ) : null}
+      {showPollModal ? (
+        <PollComposerModal
+          onClose={() => setShowPollModal(false)}
+          onSubmit={async (question, options, allowMultiple) => {
+            await sendPollMessage(db, chat, me, { question, options, allowMultiple });
+            setShowPollModal(false);
+          }}
+        />
+      ) : null}
+
+      {showLocationModal ? (
+        <LocationShareModal
+          onClose={() => setShowLocationModal(false)}
+          onSubmit={async (lat, lng, title, address) => {
+            await sendLocationMessage(db, chat, me, { lat, lng, title, address });
+            setShowLocationModal(false);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ChatPollCard({
+  message,
+  myUid,
+  onVote,
+}: {
+  message: ChatMessage;
+  myUid: string;
+  onVote: (optionIndex: number) => void;
+}) {
+  const options = message.pollOptions || [];
+  const votes = message.pollVotes || {};
+  const mySelected = new Set(
+    (votes[myUid] || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => Number.parseInt(s, 10))
+  );
+
+  const counts = options.map(() => 0);
+  let totalVotes = 0;
+  for (const val of Object.values(votes)) {
+    const picked = val
+      .split(",")
+      .map((s) => Number.parseInt(s.trim(), 10))
+      .filter((n) => Number.isInteger(n) && n >= 0 && n < options.length);
+    for (const idx of picked) {
+      counts[idx] += 1;
+      totalVotes += 1;
+    }
+  }
+  const voterCount = Object.keys(votes).length;
+
+  return (
+    <div className="poll-card">
+      <div className="poll-header">
+        <BarChart2 size={15} />
+        <span>{message.pollQuestion || message.text}</span>
+      </div>
+      <div className="poll-meta">
+        {message.pollAllowMultiple ? "Çoklu seçim" : "Tek seçim"} • {voterCount} oy veren
+      </div>
+      <div className="poll-options">
+        {options.map((opt, idx) => {
+          const pct = totalVotes > 0 ? Math.round((counts[idx] / totalVotes) * 100) : 0;
+          const selected = mySelected.has(idx);
+          return (
+            <button
+              key={idx}
+              type="button"
+              className={`poll-option-btn ${selected ? "selected" : ""}`}
+              onClick={() => onVote(idx)}
+            >
+              <span className="poll-option-fill" style={{ width: `${pct}%` }} />
+              <span className="poll-option-label">
+                {selected ? <Check size={14} /> : null}
+                <span>{opt}</span>
+              </span>
+              <span className="poll-option-count">
+                {counts[idx]} ({pct}%)
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ChatLocationCard({ message }: { message: ChatMessage }) {
+  const lat = Number(message.locationLat || 0);
+  const lng = Number(message.locationLng || 0);
+  const osmUrl = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+  const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+
+  return (
+    <div className="location-card">
+      <div className="location-card-top">
+        <div className="location-pin-badge">
+          <MapPin size={18} />
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <strong style={{ fontSize: 13.5, display: "block" }}>
+            {message.locationTitle || "Paylaşılan Konum"}
+          </strong>
+          <span style={{ fontSize: 12, color: "var(--text-muted)", wordBreak: "break-word" }}>
+            {message.locationAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`}
+          </span>
+        </div>
+      </div>
+      <div className="location-coords">
+        {lat.toFixed(5)}, {lng.toFixed(5)}
+      </div>
+      <div className="location-links">
+        <a href={gmapsUrl} target="_blank" rel="noopener noreferrer" className="location-link-btn">
+          <ExternalLink size={13} /> Google Haritalar
+        </a>
+        <a href={osmUrl} target="_blank" rel="noopener noreferrer" className="location-link-btn">
+          <Navigation size={13} /> OpenStreetMap
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function PollComposerModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (question: string, options: string[], allowMultiple: boolean) => Promise<void>;
+}) {
+  const [question, setQuestion] = useState("");
+  const [options, setOptions] = useState<string[]>(["", ""]);
+  const [allowMultiple, setAllowMultiple] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const cleanOpts = options.map((o) => o.trim()).filter(Boolean);
+    if (!question.trim() || cleanOpts.length < 2) {
+      setError("Lütfen bir soru ve en az 2 seçenek girin.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(question, cleanOpts, allowMultiple);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Anket oluşturulamadı.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Yeni Anket Oluştur</h3>
+          <button className="icon-btn" onClick={onClose} aria-label="Kapat">
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="field">
+            <label>Soru</label>
+            <input
+              className="input"
+              placeholder="Örn: Akşam nerede buluşalım?"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              maxLength={300}
+              required
+            />
+          </div>
+          <div className="field">
+            <label>Seçenekler</label>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {options.map((opt, idx) => (
+                <div key={idx} style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="input"
+                    placeholder={`Seçenek ${idx + 1}`}
+                    value={opt}
+                    maxLength={120}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setOptions((prev) => prev.map((item, i) => (i === idx ? val : item)));
+                    }}
+                  />
+                  {options.length > 2 ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setOptions((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Seçeneği sil"
+                    >
+                      <X size={16} />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+              {options.length < 10 ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ width: "fit-content" }}
+                  onClick={() => setOptions((prev) => [...prev, ""])}
+                >
+                  <Plus size={15} /> Seçenek Ekle
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <label className="setting-row" style={{ cursor: "pointer" }}>
+            <span style={{ fontSize: 13.5 }}>Birden fazla seçime izin ver</span>
+            <input
+              type="checkbox"
+              checked={allowMultiple}
+              onChange={(e) => setAllowMultiple(e.target.checked)}
+            />
+          </label>
+          {error ? <div className="alert alert-error">{error}</div> : null}
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            <BarChart2 size={16} /> {busy ? "Gönderiliyor..." : "Anketi Gönder"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function LocationShareModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (lat: number, lng: number, title: string, address: string) => Promise<void>;
+}) {
+  const [title, setTitle] = useState("Konumum");
+  const [address, setAddress] = useState("");
+  const [latStr, setLatStr] = useState("");
+  const [lngStr, setLngStr] = useState("");
+  const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleUseGps = () => {
+    if (!("geolocation" in navigator)) {
+      setError("Tarayıcınız konum özelliğini desteklemiyor. Koordinatları elle girebilirsiniz.");
+      return;
+    }
+    setLocating(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatStr(pos.coords.latitude.toFixed(6));
+        setLngStr(pos.coords.longitude.toFixed(6));
+        setAccuracy(Math.round(pos.coords.accuracy));
+        if (!address.trim()) {
+          setAddress(`${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`);
+        }
+        setLocating(false);
+      },
+      () => {
+        setError("Konum izni alınamadı. Tarayıcı izinlerini kontrol edin veya elle girin.");
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const lat = Number.parseFloat(latStr);
+    const lng = Number.parseFloat(lngStr);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      setError("Geçerli enlem (-90..90) ve boylam (-180..180) değerleri girin.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(lat, lng, title.trim() || "Konum", address.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } catch {
+      setError("Konum gönderilemedi.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Konum Paylaş</h3>
+          <button className="icon-btn" onClick={onClose} aria-label="Kapat">
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleUseGps}
+            disabled={locating}
+          >
+            <Navigation size={16} />
+            {locating ? "Konum alınıyor..." : "Mevcut Konumumu Al"}
+          </button>
+          {accuracy !== null ? (
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              Konum hassasiyeti: yaklaşık ±{accuracy} metre
+            </div>
+          ) : null}
+          <div className="field">
+            <label>Başlık</label>
+            <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} />
+          </div>
+          <div className="field">
+            <label>Adres / Not (isteğe bağlı)</label>
+            <input className="input" value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div className="field">
+              <label>Enlem (Lat)</label>
+              <input
+                className="input"
+                placeholder="41.0082"
+                value={latStr}
+                onChange={(e) => setLatStr(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label>Boylam (Lng)</label>
+              <input
+                className="input"
+                placeholder="28.9784"
+                value={lngStr}
+                onChange={(e) => setLngStr(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          {error ? <div className="alert alert-error">{error}</div> : null}
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            <MapPin size={16} /> {busy ? "Gönderiliyor..." : "Konumu Gönder"}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

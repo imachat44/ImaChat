@@ -52,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -210,7 +211,9 @@ fun VoiceCallOverlay(
     onDetachLocalRenderer: (SurfaceViewRenderer) -> Unit = {},
     onDetachRemoteRenderer: (SurfaceViewRenderer) -> Unit = {},
     addParticipantCandidates: List<PublicProfile> = emptyList(),
-    onAddParticipants: ((List<PublicProfile>) -> Unit)? = null
+    onAddParticipants: ((List<PublicProfile>) -> Unit)? = null,
+    pendingInviteStatus: String? = null,
+    onCancelPendingInvite: (() -> Unit)? = null
 ) {
     if (state.phase == CallPhase.IDLE || state.isMinimized) return
 
@@ -218,11 +221,18 @@ fun VoiceCallOverlay(
     var showAudioRouteSheet by remember { mutableStateOf(false) }
     var showAddParticipantsSheet by remember { mutableStateOf(false) }
     var showScreenShareSheet by remember { mutableStateOf(false) }
+    val annotationState = rememberScreenShareAnnotationState()
     var isLocalMain by remember(state.call?.id) { mutableStateOf(false) }
     var showPipControls by remember { mutableStateOf(false) }
     var pipInteractionTick by remember { mutableIntStateOf(0) }
     var chromeVisible by remember(state.call?.id) { mutableStateOf(true) }
     var chromeInteractionTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(state.isScreenSharing) {
+        if (!state.isScreenSharing) {
+            annotationState.reset()
+        }
+    }
 
     val screenShareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -447,18 +457,23 @@ fun VoiceCallOverlay(
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars
-                            .union(WindowInsets.navigationBars)
-                            .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isCompactCallHeight = maxHeight < 520.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars
+                                .union(WindowInsets.navigationBars)
+                                .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
+                        )
+                        .padding(
+                            horizontal = 12.dp,
+                            vertical = if (isCompactCallHeight) 6.dp else 10.dp
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
                 // Top Bar (auto-hides smoothly on active video calls)
                 AnimatedVisibility(
                     visible = chromeVisible || !showMainVideoFeed,
@@ -544,9 +559,58 @@ fun VoiceCallOverlay(
                     val avatarSize = if (isShortStage) 96.dp else 132.dp
                     val pipW = if (isNarrowStage || isShortStage) 92.dp else 118.dp
                     val pipH = if (isNarrowStage || isShortStage) 126.dp else 162.dp
-                    if (state.isScreenSharing && onStopScreenShare != null) {
+                    if (!pendingInviteStatus.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF0A1424).copy(alpha = 0.82f),
+                            border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = if (state.isScreenSharing && onStopScreenShare != null && !annotationState.isDrawingEnabled) 60.dp else 8.dp)
+                                .testTag("pending_invite_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(Color(0xFF60A5FA), CircleShape)
+                                )
+                                Text(
+                                    text = pendingInviteStatus,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                                if (onCancelPendingInvite != null) {
+                                    IconButton(
+                                        onClick = onCancelPendingInvite,
+                                        modifier = Modifier.testTag("cancel_pending_invite_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Daveti iptal et",
+                                            tint = Color(0xFFFCA5A5),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (state.isScreenSharing && onStopScreenShare != null && !annotationState.isDrawingEnabled) {
                         ScreenShareActivePill(
-                            onStop = onStopScreenShare,
+                            onStop = {
+                                annotationState.reset()
+                                onStopScreenShare()
+                            },
+                            isDrawingMode = false,
+                            onToggleDrawing = { annotationState.toggleDrawing() },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 8.dp)
@@ -864,26 +928,29 @@ fun VoiceCallOverlay(
                 // Bottom Control Dock
                 when (state.phase) {
                     CallPhase.INCOMING_RINGING -> {
-                        CallControlDock(
-                            modifier = Modifier
-                                .widthIn(max = 360.dp)
-                                .padding(bottom = 14.dp)
-                        ) {
-                            CallDockButton(
-                                icon = Icons.Rounded.CallEnd,
-                                label = "Reddet",
-                                destructive = true,
-                                buttonSize = 66.dp,
-                                onClick = onReject,
-                                testTag = "incoming_call_reject_button"
+                        val bottomPad = if (isCompactCallHeight) 4.dp else 14.dp
+                        if (isVideo) {
+                            IncomingVideoCallActionBar(
+                                acceptLabel = "Görüntülü Yanıtla",
+                                acceptCompactLabel = "Yanıtla",
+                                rejectLabel = "Reddet",
+                                isCompactHeight = isCompactCallHeight,
+                                onAccept = onAccept,
+                                onReject = onReject,
+                                acceptTestTag = "incoming_call_accept_button",
+                                rejectTestTag = "incoming_call_reject_button",
+                                modifier = Modifier.padding(bottom = bottomPad)
                             )
-                            CallDockButton(
-                                icon = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                label = "Yanıtla",
-                                confirmGreen = true,
-                                buttonSize = 66.dp,
-                                onClick = onAccept,
-                                testTag = "incoming_call_accept_button"
+                        } else {
+                            IncomingVoiceCallActionBar(
+                                acceptLabel = "Yanıtla",
+                                rejectLabel = "Reddet",
+                                isCompactHeight = isCompactCallHeight,
+                                onAccept = onAccept,
+                                onReject = onReject,
+                                acceptTestTag = "incoming_call_accept_button",
+                                rejectTestTag = "incoming_call_reject_button",
+                                modifier = Modifier.padding(bottom = bottomPad)
                             )
                         }
                     }
@@ -1036,6 +1103,14 @@ fun VoiceCallOverlay(
                         }
                     }
                 }
+                }
+            }
+
+            if (state.isScreenSharing && onStopScreenShare != null) {
+                ScreenShareDrawingOverlay(
+                    state = annotationState,
+                    onStopScreenShare = onStopScreenShare
+                )
             }
         }
     }

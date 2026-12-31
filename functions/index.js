@@ -108,28 +108,28 @@ exports.exchangeWebLinkToken = onRequest(
           .doc(data.approvedByUid)
           .collection("linked_devices")
           .doc(data.deviceId);
-        tx.set(
-          deviceRef,
-          {
-            deviceId: data.deviceId,
-            uid: data.approvedByUid,
-            deviceName: String(data.deviceName || "Web Tarayıcı").slice(0, 80),
-            browser: String(data.browser || "Tarayıcı").slice(0, 60),
-            os: String(data.os || "Bilinmiyor").slice(0, 60),
-            platform: ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB"].includes(
-              data.platform
-            )
-              ? data.platform
-              : "WEB",
-            linkMethod: "QR",
-            sessionId,
-            revoked: false,
-            createdAt: FieldValue.serverTimestamp(),
-            lastActiveAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+        const deviceSnap = await tx.get(deviceRef);
+        const deviceData = {
+          deviceId: data.deviceId,
+          uid: data.approvedByUid,
+          deviceName: String(data.deviceName || "Web Tarayıcı").slice(0, 80),
+          browser: String(data.browser || "Tarayıcı").slice(0, 60),
+          os: String(data.os || "Bilinmiyor").slice(0, 60),
+          platform: ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB"].includes(
+            data.platform
+          )
+            ? data.platform
+            : "WEB",
+          linkMethod: "QR",
+          sessionId,
+          revoked: false,
+          lastActiveAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        if (!deviceSnap.exists) {
+          deviceData.createdAt = FieldValue.serverTimestamp();
+        }
+        tx.set(deviceRef, deviceData, { merge: true });
 
         return {
           status: 200,

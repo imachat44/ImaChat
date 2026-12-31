@@ -1,10 +1,16 @@
 package com.example.features.profile
 
+import android.util.Size as AndroidSize
+import android.view.MotionEvent
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -68,10 +74,13 @@ import com.example.ui.theme.PrimaryBlue
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
@@ -127,6 +136,20 @@ fun QrCodeScannerDialog(
                         val previewView = PreviewView(ctx).apply {
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            setOnTouchListener { view, event ->
+                                if (event.action == MotionEvent.ACTION_UP) {
+                                    val camera = cameraRef
+                                    if (camera != null) {
+                                        val point = meteringPointFactory.createPoint(event.x, event.y)
+                                        val action = FocusMeteringAction.Builder(point)
+                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                            .build()
+                                        runCatching { camera.cameraControl.startFocusAndMetering(action) }
+                                    }
+                                    view.performClick()
+                                }
+                                true
+                            }
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
@@ -135,7 +158,17 @@ fun QrCodeScannerDialog(
                                 val preview = Preview.Builder().build().also {
                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                 }
+                                val resolutionSelector = ResolutionSelector.Builder()
+                                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                    .setResolutionStrategy(
+                                        ResolutionStrategy(
+                                            AndroidSize(1280, 960),
+                                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                        )
+                                    )
+                                    .build()
                                 val imageAnalysis = ImageAnalysis.Builder()
+                                    .setResolutionSelector(resolutionSelector)
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                     .also { analysis ->
@@ -310,6 +343,25 @@ fun QrCodeScannerDialog(
     }
 }
 
+private fun tryDecodeSource(
+    reader: MultiFormatReader,
+    source: LuminanceSource
+): String? {
+    val hybrid = runCatching {
+        reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))?.text
+    }.getOrNull()
+    reader.reset()
+    if (!hybrid.isNullOrBlank()) return hybrid.trim()
+
+    val global = runCatching {
+        reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source)))?.text
+    }.getOrNull()
+    reader.reset()
+    if (!global.isNullOrBlank()) return global.trim()
+
+    return null
+}
+
 private fun decodeQrFrame(
     imageProxy: ImageProxy,
     reader: MultiFormatReader,
@@ -320,23 +372,35 @@ private fun decodeQrFrame(
         if (hasDeliveredResult.get()) return
         val yPlane = imageProxy.planes.firstOrNull() ?: return
         val buffer = yPlane.buffer
+        buffer.rewind()
         val data = ByteArray(buffer.remaining())
         buffer.get(data)
 
         val width = imageProxy.width
         val height = imageProxy.height
         val rowStride = yPlane.rowStride
+        val pixelStride = yPlane.pixelStride
 
         // Extract tight grayscale Y plane matching width x height
-        val gray = if (rowStride == width) {
+        val gray = if (pixelStride == 1 && rowStride == width && data.size >= width * height) {
             data
         } else {
             ByteArray(width * height).also { out ->
                 for (row in 0 until height) {
                     val srcOffset = row * rowStride
-                    val copyLen = minOf(width, data.size - srcOffset)
-                    if (copyLen > 0) {
-                        System.arraycopy(data, srcOffset, out, row * width, copyLen)
+                    val dstOffset = row * width
+                    if (pixelStride == 1) {
+                        val copyLen = minOf(width, data.size - srcOffset)
+                        if (copyLen > 0) {
+                            System.arraycopy(data, srcOffset, out, dstOffset, copyLen)
+                        }
+                    } else {
+                        for (col in 0 until width) {
+                            val idx = srcOffset + col * pixelStride
+                            if (idx < data.size) {
+                                out[dstOffset + col] = data[idx]
+                            }
+                        }
                     }
                 }
             }
@@ -352,9 +416,9 @@ private fun decodeQrFrame(
             height,
             false
         )
-        val bitmap = BinaryBitmap(HybridBinarizer(source))
-        val result = reader.decodeWithState(bitmap)
-        val text = result?.text?.trim().orEmpty()
+        val text = tryDecodeSource(reader, source)
+            ?: tryDecodeSource(reader, source.invert())
+            ?: return
         if (text.isNotEmpty() && hasDeliveredResult.compareAndSet(false, true)) {
             onDecoded(text)
         }

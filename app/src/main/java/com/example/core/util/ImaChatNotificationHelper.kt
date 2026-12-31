@@ -19,6 +19,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.graphics.createBitmap
@@ -373,16 +374,31 @@ object ImaChatNotificationHelper {
             .setTimeoutAfter(60_000L)
             .setContentIntent(pendingIntent)
             .setFullScreenIntent(pendingIntent, true)
-            .addAction(
-                R.drawable.ic_stat_imachat,
-                "Reddet",
-                declinePendingIntent
-            )
-            .addAction(
-                R.drawable.ic_stat_imachat,
-                if (isVideo) "Görüntülü Cevapla" else "Cevapla",
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val callerPerson = Person.Builder()
+                .setName(displayTitle)
+                .setImportant(true)
+                .build()
+            val callStyle = NotificationCompat.CallStyle.forIncomingCall(
+                callerPerson,
+                declinePendingIntent,
                 acceptPendingIntent
-            )
+            ).setIsVideo(isVideo)
+            builder.setStyle(callStyle)
+        } else {
+            builder
+                .addAction(
+                    R.drawable.ic_stat_imachat,
+                    "Reddet",
+                    declinePendingIntent
+                )
+                .addAction(
+                    R.drawable.ic_stat_imachat,
+                    if (isVideo) "Görüntülü Cevapla" else "Cevapla",
+                    acceptPendingIntent
+                )
+        }
 
         if (ringtoneUri != null) {
             builder.setSound(ringtoneUri)
@@ -409,6 +425,38 @@ object ImaChatNotificationHelper {
 
     private const val KEY_MENTION_EVERYONE_ENABLED = "mention_everyone_enabled"
     private const val KEY_CACHED_USERNAME_PREFIX = "cached_username_"
+    private const val KEY_CALL_NOTIFS_ENABLED = "call_notifs_enabled"
+    private const val KEY_CALL_SOUND_ENABLED = "call_sound_enabled"
+    private const val KEY_CALL_VIBRATE_ENABLED = "call_vibrate_enabled"
+
+    fun setCallNotificationPrefs(
+        context: Context,
+        enabled: Boolean,
+        soundEnabled: Boolean,
+        vibrateEnabled: Boolean
+    ) {
+        context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit {
+                putBoolean(KEY_CALL_NOTIFS_ENABLED, enabled)
+                putBoolean(KEY_CALL_SOUND_ENABLED, soundEnabled)
+                putBoolean(KEY_CALL_VIBRATE_ENABLED, vibrateEnabled)
+            }
+    }
+
+    fun isCallNotificationsEnabledCached(context: Context): Boolean {
+        return context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CALL_NOTIFS_ENABLED, true)
+    }
+
+    fun isCallSoundEnabledCached(context: Context): Boolean {
+        return context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CALL_SOUND_ENABLED, true)
+    }
+
+    fun isCallVibrateEnabledCached(context: Context): Boolean {
+        return context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CALL_VIBRATE_ENABLED, true)
+    }
 
     fun setMentionEveryoneEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -467,6 +515,10 @@ object ImaChatNotificationHelper {
         rooms.forEach { room ->
             val chatId = room.id
             if (chatId.isBlank()) return@forEach
+            if (AppAndChatLockStore.isChatLocked(context, chatId)) {
+                cancelChatNotification(context, chatId)
+                return@forEach
+            }
 
             val lastMsgMs = room.lastMessageAt?.toDate()?.time ?: room.updatedAt?.toDate()?.time ?: 0L
             val unreadCount = room.unreadCounts[currentUid] ?: 0L

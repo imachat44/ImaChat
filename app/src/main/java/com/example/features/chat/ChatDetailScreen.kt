@@ -120,6 +120,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -444,6 +445,34 @@ fun ChatDetailScreen(
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var showDetailsAndMediaDialog by remember { mutableStateOf(false) }
     var detailsMediaInitialTab by remember { mutableStateOf(0) }
+    val chatLockEnabled by com.example.core.util.AppAndChatLockStore.chatLockEnabledFlow.collectAsStateWithLifecycle()
+    val chatLockType by com.example.core.util.AppAndChatLockStore.chatLockTypeFlow.collectAsStateWithLifecycle()
+    val lockedChatIds by com.example.core.util.AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
+    val isCurrentChatLocked = room?.id?.let { it in lockedChatIds } == true
+    var showSetChatLockDialog by remember { mutableStateOf(false) }
+    var showVerifyUnlockChatDialog by remember { mutableStateOf(false) }
+    val handleToggleCurrentChatLock: () -> Unit = {
+        val currentId = room?.id.orEmpty()
+        if (currentId.isNotBlank()) {
+            when {
+                currentId in lockedChatIds -> {
+                    showVerifyUnlockChatDialog = true
+                }
+                !chatLockEnabled -> {
+                    showSetChatLockDialog = true
+                }
+                else -> {
+                    com.example.core.util.AppAndChatLockStore.lockChat(context, currentId)
+                    Toast.makeText(
+                        context,
+                        if (isGroupChat) "Grup kilitlendi ve gizlendi." else "Sohbet kilitlendi ve gizlendi.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onBack()
+                }
+            }
+        }
+    }
     var showBackgroundSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var reportTargetId by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -3986,6 +4015,61 @@ fun ChatDetailScreen(
                                 )
                             }
                         }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                        )
+                        val groupLockAccent = if (isCurrentChatLocked) Color(0xFF10B981) else PrimaryBlue
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showGroupMembersSheet = false
+                                    handleToggleCurrentChatLock()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("group_info_toggle_lock_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(groupLockAccent.copy(alpha = if (isDark) 0.20f else 0.13f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentChatLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = groupLockAccent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isCurrentChatLocked) "Grup Kilidini Kaldır" else "Grubu Kilitle",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isCurrentChatLocked) {
+                                        "Normal sohbet listesinde yeniden göster"
+                                    } else {
+                                        "Listeden gizle, bildirimleri sustur"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 
@@ -5137,6 +5221,54 @@ fun ChatDetailScreen(
             onSearchChat = {
                 showDetailsAndMediaDialog = false
                 showSearchBar = true
+            },
+            isChatLocked = isCurrentChatLocked,
+            onToggleChatLock = if (room != null && !isSelfChat) {
+                {
+                    showDetailsAndMediaDialog = false
+                    handleToggleCurrentChatLock()
+                }
+            } else null
+        )
+    }
+
+    if (showSetChatLockDialog && room != null) {
+        com.example.ui.components.SetOrChangeLockDialog(
+            title = "Sohbet Kilidi Oluştur",
+            subtitle = "Bu sohbeti gizlemek için desen, 6 haneli şifre veya serbest şifre belirleyin.",
+            initialType = chatLockType,
+            onDismiss = { showSetChatLockDialog = false },
+            onConfirm = { type, secret ->
+                if (com.example.core.util.AppAndChatLockStore.setChatLock(context, type, secret)) {
+                    com.example.core.util.AppAndChatLockStore.lockChat(context, room.id)
+                    showSetChatLockDialog = false
+                    Toast.makeText(
+                        context,
+                        if (isGroupChat) "Grup kilitlendi ve gizlendi." else "Sohbet kilitlendi ve gizlendi.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onBack()
+                }
+            }
+        )
+    }
+
+    if (showVerifyUnlockChatDialog && room != null) {
+        com.example.ui.components.VerifyLockDialog(
+            title = if (isGroupChat) "Grup Kilidini Kaldır" else "Sohbet Kilidini Kaldır",
+            subtitle = "Kilidi kaldırmak için sohbet kilidinizi doğrulayın.",
+            lockType = chatLockType,
+            isChatLock = true,
+            onDismiss = { showVerifyUnlockChatDialog = false },
+            onVerified = {
+                showVerifyUnlockChatDialog = false
+                com.example.core.util.AppAndChatLockStore.unlockChat(context, room.id)
+                Toast.makeText(context, "Kilit kaldırıldı.", Toast.LENGTH_SHORT).show()
+            },
+            onForgotResetSuccess = {
+                showVerifyUnlockChatDialog = false
+                com.example.core.util.AppAndChatLockStore.clearChatLock(context, unlockAllChats = true)
+                Toast.makeText(context, "Hesap doğrulandı, sohbet kilidi sıfırlandı.", Toast.LENGTH_LONG).show()
             }
         )
     }
@@ -7480,6 +7612,7 @@ private fun ForwardMessageSheet(
         allChats.filter { room ->
             room.id != currentChatId &&
                 currentUserId in room.memberUids &&
+                !com.example.core.util.AppAndChatLockStore.isChatLocked(room.id) &&
                 (room.chatType != ChatType.GROUP.name || !room.onlyAdminsCanMessage || currentUserId in room.adminUids)
         }
     }

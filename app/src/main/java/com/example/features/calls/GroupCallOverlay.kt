@@ -40,8 +40,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -222,9 +224,16 @@ fun GroupCallOverlay(
     var showAudioRouteSheet by remember { mutableStateOf(false) }
     var showAddParticipantsSheet by remember { mutableStateOf(false) }
     var showScreenShareSheet by remember { mutableStateOf(false) }
+    val annotationState = rememberScreenShareAnnotationState()
     var isLocalMain by remember(call?.id) { mutableStateOf(false) }
     var showPipControls by remember { mutableStateOf(false) }
     var pipInteractionTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(state.isScreenSharing) {
+        if (!state.isScreenSharing) {
+            annotationState.reset()
+        }
+    }
 
     val screenShareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -340,18 +349,23 @@ fun GroupCallOverlay(
                     )
                 )
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars
-                            .union(WindowInsets.navigationBars)
-                            .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isCompactCallHeight = maxHeight < 520.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars
+                                .union(WindowInsets.navigationBars)
+                                .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
+                        )
+                        .padding(
+                            horizontal = 12.dp,
+                            vertical = if (isCompactCallHeight) 6.dp else 10.dp
+                        ),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -429,23 +443,34 @@ fun GroupCallOverlay(
                     }
                 }
 
-                if (state.isScreenSharing && onStopScreenShare != null && state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
+                if (state.isScreenSharing && onStopScreenShare != null && !annotationState.isDrawingEnabled && state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        ScreenShareActivePill(onStop = onStopScreenShare)
+                        ScreenShareActivePill(
+                            onStop = {
+                                annotationState.reset()
+                                onStopScreenShare()
+                            },
+                            isDrawingMode = false,
+                            onToggleDrawing = { annotationState.toggleDrawing() }
+                        )
                     }
                 }
 
                 // Body
                 if (state.phase == GroupCallPhase.INCOMING_RINGING) {
+                    val incomingAvatarFrame = if (isCompactCallHeight) 82.dp else 124.dp
+                    val incomingAvatar = if (isCompactCallHeight) 72.dp else 110.dp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -453,28 +478,34 @@ fun GroupCallOverlay(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.10f),
                             border = BorderStroke(2.dp, Turquoise.copy(alpha = 0.55f)),
-                            modifier = Modifier.size(128.dp)
+                            modifier = Modifier.size(incomingAvatarFrame)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 UserAvatar(
                                     photoUrl = call?.groupPhotoUrl?.ifBlank { call.starterPhotoUrl }.orEmpty(),
                                     displayName = call?.groupName?.ifBlank { call.starterDisplayName } ?: "Grup",
-                                    size = 114.dp
+                                    size = incomingAvatar
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactCallHeight) 10.dp else 18.dp))
                         Text(
                             text = call?.starterDisplayName?.ifBlank { "@${call.starterUsername}" } ?: "Grup Yöneticisi",
                             color = Color.White,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = if (isCompactCallHeight) 19.sp else 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactCallHeight) 3.dp else 6.dp))
                         Text(
                             text = if (isVideo) "seni görüntülü grup aramasına davet ediyor" else "seni sesli grup aramasına davet ediyor",
                             color = Color.White.copy(alpha = 0.78f),
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else {
@@ -681,26 +712,29 @@ fun GroupCallOverlay(
                 // Controls
                 when (state.phase) {
                     GroupCallPhase.INCOMING_RINGING -> {
-                        CallControlDock(
-                            modifier = Modifier
-                                .widthIn(max = 360.dp)
-                                .padding(bottom = 14.dp)
-                        ) {
-                            CallDockButton(
-                                icon = Icons.Rounded.CallEnd,
-                                label = "Reddet",
-                                destructive = true,
-                                buttonSize = 66.dp,
-                                onClick = onDecline,
-                                testTag = "group_incoming_reject_button"
+                        val bottomPad = if (isCompactCallHeight) 4.dp else 14.dp
+                        if (isVideo) {
+                            IncomingVideoCallActionBar(
+                                acceptLabel = "Görüntülü Katıl",
+                                acceptCompactLabel = "Katıl",
+                                rejectLabel = "Reddet",
+                                isCompactHeight = isCompactCallHeight,
+                                onAccept = onAccept,
+                                onReject = onDecline,
+                                acceptTestTag = "group_incoming_accept_button",
+                                rejectTestTag = "group_incoming_reject_button",
+                                modifier = Modifier.padding(bottom = bottomPad)
                             )
-                            CallDockButton(
-                                icon = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                label = "Katıl",
-                                confirmGreen = true,
-                                buttonSize = 66.dp,
-                                onClick = onAccept,
-                                testTag = "group_incoming_accept_button"
+                        } else {
+                            IncomingVoiceCallActionBar(
+                                acceptLabel = "Katıl",
+                                rejectLabel = "Reddet",
+                                isCompactHeight = isCompactCallHeight,
+                                onAccept = onAccept,
+                                onReject = onDecline,
+                                acceptTestTag = "group_incoming_accept_button",
+                                rejectTestTag = "group_incoming_reject_button",
+                                modifier = Modifier.padding(bottom = bottomPad)
                             )
                         }
                     }
@@ -830,6 +864,14 @@ fun GroupCallOverlay(
                         }
                     }
                 }
+                }
+            }
+
+            if (state.isScreenSharing && onStopScreenShare != null && state.phase != GroupCallPhase.INCOMING_RINGING && state.phase != GroupCallPhase.ENDED) {
+                ScreenShareDrawingOverlay(
+                    state = annotationState,
+                    onStopScreenShare = onStopScreenShare
+                )
             }
         }
     }

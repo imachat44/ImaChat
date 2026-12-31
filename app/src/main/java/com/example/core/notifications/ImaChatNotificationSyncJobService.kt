@@ -64,6 +64,7 @@ class ImaChatNotificationSyncJobService : JobService() {
 
     private suspend fun syncOnce(context: Context, uid: String) = coroutineScope {
         val db = FirestoreProvider.get(context)
+        BackgroundCallWatcher.ensureStarted(context, uid)
         val settingsDeferred = async {
             runCatching {
                 db.collection("users").document(uid)
@@ -71,7 +72,12 @@ class ImaChatNotificationSyncJobService : JobService() {
                     .get()
                     .await()
                     .toObject(UserSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            }.getOrNull() ?: UserSettings(uid = uid)
+            }.getOrNull() ?: UserSettings(
+                uid = uid,
+                callNotifications = ImaChatNotificationHelper.isCallNotificationsEnabledCached(context),
+                soundEnabled = ImaChatNotificationHelper.isCallSoundEnabledCached(context),
+                callVibrate = ImaChatNotificationHelper.isCallVibrateEnabledCached(context)
+            )
         }
         val blockedDeferred = async {
             runCatching {
@@ -168,10 +174,14 @@ class ImaChatNotificationSyncJobService : JobService() {
 
         if (settings.callNotifications) {
             calls.forEach { call ->
-                if (call.id.isBlank() || call.calleeUid != uid || call.status != CallStatus.RINGING.name) return@forEach
+                if (call.id.isBlank() || call.calleeUid != uid) return@forEach
+                if (call.status != CallStatus.RINGING.name) {
+                    ImaChatNotificationHelper.cancelCallNotification(context, call.id)
+                    return@forEach
+                }
                 if (call.callerUid in blockedUids) return@forEach
                 val createdMs = call.createdAt?.toDate()?.time ?: nowMs
-                if ((nowMs - createdMs) in -10_000L..90_000L) {
+                if ((nowMs - createdMs) in -60_000L..120_000L) {
                     val sorted = listOf(call.callerUid, call.calleeUid).sorted()
                     val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                     ImaChatNotificationHelper.showIncomingCallNotification(
@@ -190,11 +200,16 @@ class ImaChatNotificationSyncJobService : JobService() {
             }
             groupCalls.forEach { gcall ->
                 if (gcall.id.isBlank() || gcall.starterUid == uid) return@forEach
-                if (gcall.status == GroupCallStatus.ENDED.name) return@forEach
-                if (uid in gcall.joinedUids || uid in gcall.declinedUids) return@forEach
+                if (gcall.status == GroupCallStatus.ENDED.name ||
+                    uid in gcall.joinedUids ||
+                    uid in gcall.declinedUids
+                ) {
+                    ImaChatNotificationHelper.cancelCallNotification(context, "grp_${gcall.id}")
+                    return@forEach
+                }
                 if (gcall.starterUid in blockedUids) return@forEach
                 val updatedMs = gcall.updatedAt?.toDate()?.time ?: gcall.createdAt?.toDate()?.time ?: nowMs
-                if ((nowMs - updatedMs) in -10_000L..180_000L) {
+                if ((nowMs - updatedMs) in -60_000L..180_000L) {
                     val isVideo = gcall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                     ImaChatNotificationHelper.showIncomingCallNotification(
                         context = context,

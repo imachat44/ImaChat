@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -104,11 +105,13 @@ import com.example.core.model.ThemeMode
 import com.example.core.model.UiState
 import com.example.core.model.effectiveLastMessageText
 import com.example.core.model.safeEnum
+import com.example.core.util.AppAndChatLockStore
 import com.example.core.util.AuthActionPayload
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.core.util.LocalAppearanceState
 import com.example.core.util.MentionAndPresenceUtils
 import com.example.core.util.ThemePreferences
+import com.example.ui.components.AppLockScreenOverlay
 import kotlinx.coroutines.delay
 import com.example.features.admin.AdminControlRepository
 import com.example.features.admin.AdminControlViewModel
@@ -287,6 +290,10 @@ fun ImaChatRoot(
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var pendingPostSignOutNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val appLockEnabled by AppAndChatLockStore.appLockEnabledFlow.collectAsStateWithLifecycle()
+    val appLockType by AppAndChatLockStore.appLockTypeFlow.collectAsStateWithLifecycle()
+    var isAppUnlocked by remember { mutableStateOf(!AppAndChatLockStore.appLockEnabledFlow.value) }
+
     val appUpdateViewModel: AppUpdateViewModel = viewModel(key = "app_update_vm")
     val updateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
     val rootLifecycleOwner = LocalLifecycleOwner.current
@@ -302,9 +309,11 @@ fun ImaChatRoot(
         if (activeUid == null) {
             ImaChatForegroundState.activeChatId = null
             ImaChatForegroundState.isViewingNotifications = false
+            com.example.core.notifications.BackgroundCallWatcher.stop()
             ImaChatMessageSyncService.stop(context)
             appUpdateViewModel.stopRealtimeUpdateObserver()
         } else if (!showSplash) {
+            com.example.core.notifications.BackgroundCallWatcher.ensureStarted(context, activeUid)
             appUpdateViewModel.startRealtimeUpdateObserver(context = context, uid = activeUid)
             appUpdateViewModel.checkForUpdatesAfterAuth(context = context)
         }
@@ -315,11 +324,19 @@ fun ImaChatRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 ImaChatForegroundState.isInForeground = true
                 appUpdateViewModel.onResumeFromSettings(context)
-                if (auth.currentUser != null) {
+                val signedUid = auth.currentUser?.uid
+                if (!signedUid.isNullOrBlank()) {
+                    com.example.core.notifications.BackgroundCallWatcher.ensureStarted(context, signedUid)
                     ImaChatMessageSyncService.startSafely(context)
                 }
             } else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 ImaChatForegroundState.isInForeground = false
+                if (!auth.currentUser?.uid.isNullOrBlank()) {
+                    com.example.core.notifications.ImaChatNotificationSyncJobService.scheduleImmediateCheck(context)
+                }
+                if (AppAndChatLockStore.appLockEnabledFlow.value) {
+                    isAppUnlocked = false
+                }
             }
         }
         rootLifecycleOwner.lifecycle.addObserver(observer)
@@ -354,6 +371,20 @@ fun ImaChatRoot(
             currentLanguage = currentLanguage,
             onSelectLanguage = { lang ->
                 scope.launch { themePreferences.setLanguageCode(lang.code) }
+            }
+        )
+    } else if (appLockEnabled && !isAppUnlocked) {
+        AppLockScreenOverlay(
+            lockType = appLockType,
+            onUnlocked = { isAppUnlocked = true },
+            onForgotResetSuccess = {
+                AppAndChatLockStore.clearAppLock(context)
+                isAppUnlocked = true
+                Toast.makeText(
+                    context,
+                    "Hesap doğrulandı, uygulama kilidi sıfırlandı.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         )
     } else {
@@ -569,6 +600,7 @@ private fun AuthenticatedImaChatShell(
     val activeCallState by callsViewModel.activeCall.collectAsStateWithLifecycle()
     val groupCallsFeedback by groupCallsViewModel.feedback.collectAsStateWithLifecycle()
     val groupCallState by groupCallsViewModel.state.collectAsStateWithLifecycle()
+    val pendingDirectInvite by groupCallsViewModel.pendingDirectInvite.collectAsStateWithLifecycle()
     val activeGroupCalls by groupCallsViewModel.activeGroupCalls.collectAsStateWithLifecycle()
     val settingsFeedback by settingsViewModel.feedback.collectAsStateWithLifecycle()
     val adminFeedback by adminViewModel.feedback.collectAsStateWithLifecycle()
@@ -874,8 +906,15 @@ private fun AuthenticatedImaChatShell(
         )
     }
 
+    val lockedChatIds by AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
+
     LaunchedEffect(pendingOpenChatId) {
         val targetChatId = pendingOpenChatId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (AppAndChatLockStore.isChatLocked(context, targetChatId)) {
+            ImaChatNotificationHelper.cancelChatNotification(context, targetChatId)
+            onConsumePendingOpenChatId()
+            return@LaunchedEffect
+        }
         openChatId = targetChatId
         currentTab = MainTab.CHAT
         showNotifications = false
@@ -965,6 +1004,18 @@ private fun AuthenticatedImaChatShell(
         )
     }
 
+    LaunchedEffect(uid, settings.callNotifications, settings.soundEnabled, settings.callVibrate, settings.vibrateEnabled) {
+        if (uid.isNotBlank()) {
+            ImaChatNotificationHelper.setCallNotificationPrefs(
+                context = context,
+                enabled = settings.callNotifications,
+                soundEnabled = settings.soundEnabled,
+                vibrateEnabled = settings.callVibrate && settings.vibrateEnabled
+            )
+            com.example.core.notifications.BackgroundCallWatcher.ensureStarted(context, uid)
+        }
+    }
+
     LaunchedEffect(uid, isAppInForeground, settings.onlineStatusVisible) {
         if (uid.isBlank()) return@LaunchedEffect
         if (isAppInForeground && settings.onlineStatusVisible) {
@@ -1044,8 +1095,11 @@ private fun AuthenticatedImaChatShell(
             blocked = blockedUids
         )
     }
-    val totalUnreadChats = remember(allChats, uid) {
-        allChats.filter { uid in it.memberUids }.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
+    val visibleUnlockedChats = remember(allChats, lockedChatIds) {
+        allChats.filter { it.id !in lockedChatIds }
+    }
+    val totalUnreadChats = remember(visibleUnlockedChats, uid) {
+        visibleUnlockedChats.filter { uid in it.memberUids }.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
     }
     val hasUnseenStatuses = remember(allStories, viewedStatusIds, uid) {
         allStories.any { it.authorUid != uid && it.id !in viewedStatusIds }
@@ -1309,6 +1363,7 @@ private fun AuthenticatedImaChatShell(
 
     LaunchedEffect(isClosedAccountGated) {
         if (isClosedAccountGated) {
+            com.example.core.notifications.BackgroundCallWatcher.stop()
             ImaChatMessageSyncService.stop(context)
         }
     }
@@ -1661,7 +1716,7 @@ private fun AuthenticatedImaChatShell(
                                     isRequested = outgoingRequests.any { it.toUid == target.uid },
                                     myFollowingUids = myFollowingUids,
                                     authorStatusGroup = targetStatusGroup,
-                                    availableChats = allChats,
+                                    availableChats = visibleUnlockedChats,
                                     onSharePostToChat = sharePostToChatAction,
                                     onSharePostToUser = sharePostToUserAction,
                                     onShareProfileToChat = shareProfileToChatAction,
@@ -1682,8 +1737,16 @@ private fun AuthenticatedImaChatShell(
                                         statusViewerSession = null
                                         inspectedUserUid = null
                                         chatViewModel.startDirectChat(me, target) { chatId ->
-                                            openChatId = chatId
-                                            currentTab = MainTab.CHAT
+                                            if (chatId in lockedChatIds) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Bu sohbet kilitli. Sohbetler arama çubuğundan şifrenizle açabilirsiniz.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                openChatId = chatId
+                                                currentTab = MainTab.CHAT
+                                            }
                                         }
                                     },
                                     onCallClick = {
@@ -1706,7 +1769,7 @@ private fun AuthenticatedImaChatShell(
                 inspectedOwnProfileFromStatus -> {
                     ProfileScreen(
                         profileViewModel = profileViewModel,
-                        availableChats = allChats,
+                        availableChats = visibleUnlockedChats,
                         onSharePostToChat = sharePostToChatAction,
                         onSharePostToUser = sharePostToUserAction,
                         onShareProfileToChat = shareProfileToChatAction,
@@ -1717,8 +1780,16 @@ private fun AuthenticatedImaChatShell(
                             statusViewerSession = null
                             inspectedOwnProfileFromStatus = false
                             chatViewModel.startDirectChat(me, target) { chatId ->
-                                openChatId = chatId
-                                currentTab = MainTab.CHAT
+                                if (chatId in lockedChatIds) {
+                                    Toast.makeText(
+                                        context,
+                                        "Bu sohbet kilitli. Sohbetler arama çubuğundan şifrenizle açabilirsiniz.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    openChatId = chatId
+                                    currentTab = MainTab.CHAT
+                                }
                             }
                         },
                         onCallUser = { target ->
@@ -1863,7 +1934,7 @@ private fun AuthenticatedImaChatShell(
                 selectedSettingsCategory == SettingsCategory.SAVED -> {
                     SavedPostsScreen(
                         profileViewModel = profileViewModel,
-                        availableChats = allChats,
+                        availableChats = visibleUnlockedChats,
                         onSharePostToChat = sharePostToChatAction,
                         onSharePostToUser = sharePostToUserAction,
                         onAddPostToStory = addPostToStoryAction,
@@ -2040,7 +2111,7 @@ private fun AuthenticatedImaChatShell(
                                         onOpenChannel = { chId -> openChannelId = chId },
                                         profileViewModel = profileViewModel,
                                         autoPlayPostVideos = appearanceState.autoPlayPostVideos,
-                                        availableChats = allChats,
+                                        availableChats = visibleUnlockedChats,
                                         directoryProfiles = directoryProfiles,
                                         selectedSectionTabOverride = channelsSectionTab,
                                         onSelectSectionTab = { channelsSectionTab = it },
@@ -2061,7 +2132,7 @@ private fun AuthenticatedImaChatShell(
 
                             MainTab.PROFILE -> ProfileScreen(
                                 profileViewModel = profileViewModel,
-                                availableChats = allChats,
+                                availableChats = visibleUnlockedChats,
                                 onSharePostToChat = sharePostToChatAction,
                                 onSharePostToUser = sharePostToUserAction,
                                 onShareProfileToChat = shareProfileToChatAction,
@@ -2070,8 +2141,16 @@ private fun AuthenticatedImaChatShell(
                                 onStartChatWithUser = { target ->
                                     val me = effectiveMyProfile ?: return@ProfileScreen
                                     chatViewModel.startDirectChat(me, target) { chatId ->
-                                        openChatId = chatId
-                                        currentTab = MainTab.CHAT
+                                        if (chatId in lockedChatIds) {
+                                            Toast.makeText(
+                                                context,
+                                                "Bu sohbet kilitli. Sohbetler arama çubuğundan şifrenizle açabilirsiniz.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            openChatId = chatId
+                                            currentTab = MainTab.CHAT
+                                        }
                                     }
                                 },
                                 onCallUser = { target ->
@@ -2350,7 +2429,7 @@ private fun AuthenticatedImaChatShell(
             currentUid = uid,
             myProfile = effectiveMyProfile,
             statusViewModel = statusViewModel,
-            chats = allChats,
+            chats = visibleUnlockedChats,
             directoryProfiles = unblockedDirectory,
             onShareToChat = { room, story, note, onDone ->
                 val me = effectiveMyProfile ?: return@StatusViewerDialog
@@ -2458,7 +2537,10 @@ private fun AuthenticatedImaChatShell(
                 }
             },
             onReject = { callsViewModel.rejectIncomingCall() },
-            onHangUp = { callsViewModel.endCurrentCall() },
+            onHangUp = {
+                groupCallsViewModel.cancelPendingDirectInvite()
+                callsViewModel.endCurrentCall()
+            },
             onToggleMute = { callsViewModel.toggleMute() },
             onToggleSpeakerQuick = { callsViewModel.toggleSpeakerQuick() },
             onSelectRoute = { route -> callsViewModel.selectAudioRoute(route) },
@@ -2472,6 +2554,8 @@ private fun AuthenticatedImaChatShell(
             onDetachLocalRenderer = { r -> callsViewModel.detachLocalVideoRenderer(r) },
             onDetachRemoteRenderer = { r -> callsViewModel.detachRemoteVideoRenderer(r) },
             addParticipantCandidates = unblockedDirectory.filter { it.uid != uid },
+            pendingInviteStatus = pendingDirectInvite?.statusText,
+            onCancelPendingInvite = { groupCallsViewModel.cancelPendingDirectInvite(showFeedback = true) },
             onAddParticipants = { added ->
                 val me = effectiveMyProfile ?: return@VoiceCallOverlay
                 if (added.isEmpty()) return@VoiceCallOverlay
@@ -2484,19 +2568,21 @@ private fun AuthenticatedImaChatShell(
                     photoUrl = activeCallState.peerPhotoUrl
                 )
                 val isVid = activeCallState.isVideo
-                val upgradeAction: () -> Unit = {
-                    val prev = callsViewModel.releaseForGroupUpgrade()
-                    groupCallsViewModel.upgradeFromDirectCall(
+                val inviteAction: () -> Unit = {
+                    groupCallsViewModel.inviteParticipantsWhileInDirectCall(
                         starter = me,
                         existingPeer = existingPeer,
                         newProfiles = added,
-                        isVideo = prev.isVideo
+                        isVideo = isVid,
+                        onReadyToTransition = {
+                            callsViewModel.releaseForGroupUpgrade()
+                        }
                     )
                 }
                 if (isVid) {
-                    runWithAvPermission(upgradeAction)
+                    runWithAvPermission(inviteAction)
                 } else {
-                    runWithMicrophonePermission(upgradeAction)
+                    runWithMicrophonePermission(inviteAction)
                 }
             }
         )

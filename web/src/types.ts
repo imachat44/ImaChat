@@ -65,11 +65,106 @@ export interface UserSettings {
   statusPrivacyDefault: "PUBLIC" | "FOLLOWERS" | "CLOSE_FRIENDS";
   msgNotifications?: boolean;
   groupNotifications?: boolean;
+  followRequestNotifications?: boolean;
+  newFollowerNotifications?: boolean;
+  statusNotifications?: boolean;
+  likeCommentNotifications?: boolean;
   soundEnabled?: boolean;
+  vibrateEnabled?: boolean;
   themeMode: ThemeMode;
   chatWallpaper?: string;
   fontScale: "SMALL" | "MEDIUM" | "LARGE";
   enterToSend?: boolean;
+  autoDownloadMedia?: boolean;
+  chatBackupEnabled?: boolean;
+  hideChannelsTab?: boolean;
+  callNotifications?: boolean;
+  callSpeakerDefault?: boolean;
+  callNoiseSuppression?: boolean;
+  callVibrate?: boolean;
+}
+
+export interface BlockedUser {
+  blockedUid: string;
+  blockedUsername: string;
+  blockedDisplayName: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface ProfilePost {
+  id: string;
+  authorUid: string;
+  authorUsername: string;
+  authorDisplayName: string;
+  authorPhotoUrl?: string;
+  title: string;
+  description: string;
+  imageUrls: string[];
+  visibilityPublic: boolean;
+  audienceUids: string[];
+  likesCount?: number;
+  commentsCount?: number;
+  sharesCount?: number;
+  hideLikeCount?: boolean;
+  hideCommentCount?: boolean;
+  hideShareCount?: boolean;
+  allowComments?: boolean;
+  allowShare?: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface PostComment {
+  id: string;
+  postId: string;
+  authorUid: string;
+  commenterUid: string;
+  commenterUsername: string;
+  commenterDisplayName?: string;
+  commenterPhotoUrl?: string;
+  text: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface Channel {
+  id: string;
+  name: string;
+  description?: string;
+  photoUrl?: string;
+  ownerUid: string;
+  adminUids: string[];
+  showInSuggestions: boolean;
+  senderDisplayMode: "HIDDEN" | "CUSTOM" | "ADMIN_NAME";
+  customSenderName?: string;
+  subscribersCount: number;
+  lastMessageText?: string;
+  lastMessageAt?: Timestamp | null;
+  inviteCode?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface ChannelMessage {
+  id: string;
+  channelId: string;
+  senderUid: string;
+  senderDisplayLabel?: string;
+  text: string;
+  mediaUrl?: string;
+  mediaName?: string;
+  reactionCounts: Record<string, number>;
+  edited?: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface StatusViewRecord {
+  viewerUid: string;
+  authorUid: string;
+  viewerUsername: string;
+  viewerDisplayName?: string;
+  viewerPhotoUrl?: string;
+  viewedAt?: Timestamp | null;
 }
 
 export interface ChatRoom {
@@ -128,10 +223,15 @@ export interface ChatMessage {
   pollQuestion?: string;
   pollOptions?: string[];
   pollVotes?: Record<string, string>;
+  pollAllowMultiple?: boolean;
+  pollExpiresAt?: Timestamp | null;
   locationTitle?: string;
   locationAddress?: string;
   locationLat?: number;
   locationLng?: number;
+  locationLive?: boolean;
+  locationActive?: boolean;
+  locationExpiresAt?: Timestamp | null;
   reactions?: Record<string, string>;
   deliveredToUids?: string[];
   readByUids?: string[];
@@ -154,9 +254,13 @@ export interface StatusStory {
   mediaUrl?: string;
   backgroundColorHex?: string;
   textColorHex?: string;
+  fontSizeSp?: number;
+  textAlign?: "START" | "CENTER" | "END";
+  textPosition?: "TOP" | "CENTER" | "BOTTOM";
   pollQuestion?: string;
   pollOptions?: string[];
   pollVotes?: Record<string, string>;
+  questionBoxPrompt?: string;
   musicTitle?: string;
   musicArtist?: string;
   privacy: "PUBLIC" | "FOLLOWERS" | "CLOSE_FRIENDS";
@@ -166,6 +270,7 @@ export interface StatusStory {
   likesCount: number;
   commentsCount: number;
   durationSec?: number;
+  allowShare?: boolean;
   expiresAt?: Timestamp | null;
   createdAt?: Timestamp | null;
 }
@@ -241,4 +346,12 @@ export interface WebLinkSession {
   updatedAt?: Timestamp | null;
 }
 
-export type SidebarTab = "chats" | "contacts" | "status" | "calls" | "profile" | "settings";
+export type SidebarTab =
+  | "chats"
+  | "contacts"
+  | "status"
+  | "posts"
+  | "channels"
+  | "calls"
+  | "profile"
+  | "settings";

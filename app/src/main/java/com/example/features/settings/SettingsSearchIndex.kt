@@ -173,6 +173,8 @@ internal fun buildSettingsSearchEntries(
     item("saved_posts", SettingsCategory.SAVED, "Kaydedilen Gönderiler", "Kaydettiğiniz gönderi ve içerikleri görün", "kaydedilen yer imleri bookmark")
 
     // Security
+    item("sec_app_lock", SettingsCategory.SECURITY, "Uygulama Kilidi", "Desen, 6 haneli şifre veya serbest şifreyle uygulamayı kilitle", "uygulama kilidi kilit parola desen pin sifre gizlilik")
+    item("sec_chat_lock", SettingsCategory.SECURITY, "Sohbet Kilidi", "Kilitli sohbetleri gizle ve arama çubuğundan aç", "sohbet kilidi gizli sohbet kilitli desen pin sifre bildirim")
     item("sec_session", SettingsCategory.SECURITY, "Aktif Oturum", "Bu cihazdaki oturum bilgilerinizi görüntüleyin", "oturum cihaz guvenlik giris")
     item("sec_email_verify", SettingsCategory.SECURITY, "E-posta Doğrulama Durumu", "Doğrulama e-postası gönderin veya durumu kontrol edin", "dogrulama onay mail eposta")
     item("sec_pass", SettingsCategory.SECURITY, "Şifre Güvenliği", "Şifre yenileme bağlantısı ve güvenlik önerileri", "sifre guvenlik parola yenile")

@@ -2,6 +2,7 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -221,6 +222,10 @@ function previewTextForMessage(type: MessageType, text: string, mediaName?: stri
       return "🎤 Sesli mesaj";
     case "FILE":
       return mediaName ? `📎 ${mediaName}` : "📎 Belge";
+    case "POLL":
+      return text.trim() ? `📊 ${text.trim()}` : "📊 Anket";
+    case "LOCATION":
+      return text.trim() ? `📍 ${text.trim()}` : "📍 Konum";
     default:
       return text.trim().slice(0, 480);
   }
@@ -420,4 +425,175 @@ export async function toggleStarMessage(
     starredByUids: starred ? arrayRemove(uid) : arrayUnion(uid),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function sendPollMessage(
+  db: Firestore,
+  chatRoom: ChatRoom,
+  me: PublicProfile,
+  opts: {
+    question: string;
+    options: string[];
+    allowMultiple: boolean;
+  }
+): Promise<void> {
+  const question = opts.question.trim().slice(0, 300);
+  const options = opts.options
+    .map((o) => o.trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(0, 10);
+  if (!question || options.length < 2) {
+    throw new Error("Anket sorusu ve en az 2 seçenek gereklidir.");
+  }
+
+  const memberUids = Array.from(new Set([...(chatRoom.memberUids || []), me.uid]));
+  const msgRef = doc(collection(db, "chats", chatRoom.id, "messages"));
+  const senderName = (me.displayName || me.username || "Kullanıcı").slice(0, 60);
+
+  const nextUnread: Record<string, number> = { ...(chatRoom.unreadCounts || {}) };
+  for (const uid of memberUids) {
+    nextUnread[uid] = uid === me.uid ? 0 : (nextUnread[uid] || 0) + 1;
+  }
+
+  const batch = writeBatch(db);
+  batch.set(msgRef, {
+    chatId: chatRoom.id,
+    senderId: me.uid,
+    senderName,
+    memberUids,
+    text: question,
+    messageType: "POLL",
+    pollQuestion: question,
+    pollOptions: options,
+    pollVotes: {},
+    pollAllowMultiple: Boolean(opts.allowMultiple),
+    reactions: {},
+    deliveredToUids: [me.uid],
+    deliveredAtBy: {},
+    readByUids: [me.uid],
+    readAtBy: {},
+    starredByUids: [],
+    deletedForUids: [],
+    deletedForEveryone: false,
+    edited: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, "chats", chatRoom.id), {
+    lastMessageText: `📊 ${question}`.slice(0, 480),
+    perUserLastMessageText: {},
+    lastMessageType: "POLL",
+    lastMessageSenderId: me.uid,
+    lastMessageAt: serverTimestamp(),
+    unreadCounts: nextUnread,
+    hiddenByUids: [],
+    typingUids: arrayRemove(me.uid),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+export async function voteChatPoll(
+  db: Firestore,
+  chatId: string,
+  message: ChatMessage,
+  uid: string,
+  optionIndex: number
+): Promise<void> {
+  const allowMultiple = Boolean(message.pollAllowMultiple);
+  const rawCurrent = message.pollVotes?.[uid] || "";
+  const currentIndices = rawCurrent
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => Number.parseInt(s, 10))
+    .filter((n) => Number.isInteger(n) && n >= 0);
+
+  let nextIndices: number[];
+  if (allowMultiple) {
+    const set = new Set(currentIndices);
+    if (set.has(optionIndex)) set.delete(optionIndex);
+    else set.add(optionIndex);
+    nextIndices = Array.from(set).sort((a, b) => a - b);
+  } else {
+    nextIndices = currentIndices.length === 1 && currentIndices[0] === optionIndex ? [] : [optionIndex];
+  }
+
+  const msgRef = doc(db, "chats", chatId, "messages", message.id);
+  if (nextIndices.length === 0) {
+    await updateDoc(msgRef, {
+      [`pollVotes.${uid}`]: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(msgRef, {
+      [`pollVotes.${uid}`]: nextIndices.join(","),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function sendLocationMessage(
+  db: Firestore,
+  chatRoom: ChatRoom,
+  me: PublicProfile,
+  opts: {
+    lat: number;
+    lng: number;
+    title?: string;
+    address?: string;
+  }
+): Promise<void> {
+  const lat = Math.max(-90, Math.min(90, opts.lat));
+  const lng = Math.max(-180, Math.min(180, opts.lng));
+  const title = (opts.title || "Paylaşılan Konum").trim().slice(0, 160);
+  const address = (opts.address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`).trim().slice(0, 300);
+
+  const memberUids = Array.from(new Set([...(chatRoom.memberUids || []), me.uid]));
+  const msgRef = doc(collection(db, "chats", chatRoom.id, "messages"));
+  const senderName = (me.displayName || me.username || "Kullanıcı").slice(0, 60);
+
+  const nextUnread: Record<string, number> = { ...(chatRoom.unreadCounts || {}) };
+  for (const uid of memberUids) {
+    nextUnread[uid] = uid === me.uid ? 0 : (nextUnread[uid] || 0) + 1;
+  }
+
+  const batch = writeBatch(db);
+  batch.set(msgRef, {
+    chatId: chatRoom.id,
+    senderId: me.uid,
+    senderName,
+    memberUids,
+    text: title,
+    messageType: "LOCATION",
+    locationLat: lat,
+    locationLng: lng,
+    locationTitle: title,
+    locationAddress: address,
+    locationLive: false,
+    locationActive: false,
+    reactions: {},
+    deliveredToUids: [me.uid],
+    deliveredAtBy: {},
+    readByUids: [me.uid],
+    readAtBy: {},
+    starredByUids: [],
+    deletedForUids: [],
+    deletedForEveryone: false,
+    edited: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, "chats", chatRoom.id), {
+    lastMessageText: `📍 ${title}`.slice(0, 480),
+    perUserLastMessageText: {},
+    lastMessageType: "LOCATION",
+    lastMessageSenderId: me.uid,
+    lastMessageAt: serverTimestamp(),
+    unreadCounts: nextUnread,
+    hiddenByUids: [],
+    typingUids: arrayRemove(me.uid),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
 }

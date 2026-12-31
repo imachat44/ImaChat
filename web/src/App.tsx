@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import {
   CircleDashed,
+  LayoutGrid,
   LogOut,
+  Megaphone,
   MessageSquare,
   Moon,
   Phone,
@@ -44,15 +46,21 @@ import {
   observeCallHistory,
 } from "./services/callService";
 import {
+  observeChannelSubscriptions,
+  observeChannels,
   observeDirectory,
   observeFollowingIds,
   observeMyProfile,
   observeMySettings,
+  observePosts,
+  observeSavedPostIds,
   observeStatuses,
   toggleFollowUser,
 } from "./services/socialService";
 import type {
+  Channel,
   ChatRoom,
+  ProfilePost,
   PublicProfile,
   SidebarTab,
   StatusStory,
@@ -71,6 +79,8 @@ import { ChatView } from "./components/ChatView";
 import { CallOverlay } from "./components/CallOverlay";
 import { CreateStatusModal, StatusViewerPane } from "./components/StatusView";
 import { ProfileSettingsPane } from "./components/ProfileSettingsView";
+import { ChannelDetailPane, CreateChannelModal } from "./components/ChannelsView";
+import { CreatePostModal, PostsFeedPane } from "./components/PostsView";
 
 export default function App() {
   const [bundle, setBundle] = useState<FirebaseBundle | null>(null);
@@ -170,7 +180,7 @@ export default function App() {
     return (
       <div className="auth-page">
         <div className="brand-mark" style={{ width: 52, height: 52 }}>
-          <MessageSquare size={26} />
+          <img src="./imachat-logo.png" alt="İmaChat" className="brand-logo-img" />
         </div>
         <p style={{ marginTop: 14, fontSize: 14, color: "var(--text-muted)" }}>
           İmaChat Web yükleniyor...
@@ -197,6 +207,7 @@ export default function App() {
       user={user}
       theme={theme}
       onToggleTheme={toggleTheme}
+      onSetTheme={(m) => setTheme(m)}
       onRevoked={() => {
         setNotice("Bu cihazın bağlantısı telefonunuzdan sonlandırıldı.");
         void signOut(bundle.auth);
@@ -210,6 +221,7 @@ interface ShellProps {
   user: User;
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  onSetTheme: (mode: "light" | "dark") => void;
   onRevoked: () => void;
 }
 
@@ -218,6 +230,7 @@ function AuthenticatedWebShell({
   user,
   theme,
   onToggleTheme,
+  onSetTheme,
   onRevoked,
 }: ShellProps) {
   const { auth, db } = bundle;
@@ -233,11 +246,18 @@ function AuthenticatedWebShell({
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [chats, setChats] = useState<ChatRoom[]>([]);
   const [statuses, setStatuses] = useState<StatusStory[]>([]);
+  const [posts, setPosts] = useState<ProfilePost[]>([]);
+  const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [subscribedChannelIds, setSubscribedChannelIds] = useState<Set<string>>(new Set());
   const [calls, setCalls] = useState<VoiceCall[]>([]);
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
+  const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [showCreateStatus, setShowCreateStatus] = useState(false);
+  const [showCreatePost, setShowCreatePost] = useState(false);
+  const [showCreateChannel, setShowCreateChannel] = useState(false);
   const [showNewGroup, setShowNewGroup] = useState(false);
 
   const [activeCall, setActiveCall] = useState<{
@@ -278,6 +298,10 @@ function AuthenticatedWebShell({
       observeFollowingIds(db, uid, setFollowingIds),
       observeChats(db, uid, setChats),
       observeStatuses(db, uid, setStatuses),
+      observePosts(db, uid, setPosts),
+      observeSavedPostIds(db, uid, setSavedPostIds),
+      observeChannels(db, uid, setChannels),
+      observeChannelSubscriptions(db, uid, setSubscribedChannelIds),
       observeCallHistory(db, uid, setCalls),
       observeOwnDeviceRevocation(db, uid, onRevoked),
     ];
@@ -325,6 +349,46 @@ function AuthenticatedWebShell({
     () => statuses.find((s) => s.id === activeStoryId) || null,
     [statuses, activeStoryId]
   );
+
+  const activeChannel = useMemo(
+    () => channels.find((c) => c.id === activeChannelId) || null,
+    [channels, activeChannelId]
+  );
+
+  const groupedStatuses = useMemo(() => {
+    const byAuthor = new Map<string, StatusStory[]>();
+    for (const s of statuses) {
+      const list = byAuthor.get(s.authorUid) || [];
+      list.push(s);
+      byAuthor.set(s.authorUid, list);
+    }
+    return Array.from(byAuthor.entries()).map(([authorUid, list]) => {
+      const sorted = [...list].sort(
+        (a, b) => timestampToMs(a.createdAt) - timestampToMs(b.createdAt)
+      );
+      return {
+        authorUid,
+        latest: sorted[sorted.length - 1],
+        stories: sorted,
+      };
+    });
+  }, [statuses]);
+
+  const activeAuthorStories = useMemo(() => {
+    if (!activeStory) return [];
+    const group = groupedStatuses.find((g) => g.authorUid === activeStory.authorUid);
+    return group ? group.stories : [activeStory];
+  }, [activeStory, groupedStatuses]);
+
+  const filteredChannels = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return channels;
+    return channels.filter(
+      (c) =>
+        (c.name || "").toLowerCase().includes(q) ||
+        (c.description || "").toLowerCase().includes(q)
+    );
+  }, [channels, search]);
 
   const getChatDisplay = (chat: ChatRoom) => {
     if (chat.chatType === "GROUP") {
@@ -400,24 +464,34 @@ function AuthenticatedWebShell({
   const hasActiveMain =
     (tab === "chats" && Boolean(activeChat)) ||
     (tab === "status" && Boolean(activeStory)) ||
+    (tab === "channels" && Boolean(activeChannel)) ||
+    tab === "posts" ||
     tab === "profile" ||
     tab === "settings";
 
   const navItems: { id: SidebarTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "chats", label: "Sohbetler", icon: <MessageSquare size={20} />, badge: totalUnread },
-    { id: "contacts", label: "Kişiler", icon: <Users size={20} /> },
     { id: "status", label: "Durumlar", icon: <CircleDashed size={20} /> },
+    { id: "posts", label: "Gönderiler", icon: <LayoutGrid size={20} /> },
+    ...(!settings?.hideChannelsTab
+      ? [{ id: "channels" as SidebarTab, label: "Kanallar", icon: <Megaphone size={20} /> }]
+      : []),
     { id: "calls", label: "Aramalar", icon: <Phone size={20} /> },
+    { id: "contacts", label: "Kişiler", icon: <Users size={20} /> },
     { id: "profile", label: "Profil", icon: <UserIcon size={20} /> },
     { id: "settings", label: "Ayarlar", icon: <Settings size={20} /> },
   ];
 
   return (
-    <div className={`app-shell ${hasActiveMain ? "has-active-main" : ""}`}>
+    <div
+      className={`app-shell ${hasActiveMain ? "has-active-main" : ""}`}
+      data-font-scale={settings?.fontScale || "MEDIUM"}
+      data-wallpaper={settings?.chatWallpaper || "default"}
+    >
       {/* Desktop Navigation Rail */}
       <nav className="nav-rail" aria-label="Ana menü">
         <div className="brand-mark" style={{ width: 38, height: 38, borderRadius: 12, marginBottom: 6 }}>
-          <MessageSquare size={18} />
+          <img src="./imachat-logo.png" alt="İmaChat" className="brand-logo-img" />
         </div>
         {navItems.map((item) => (
           <button
@@ -465,11 +539,15 @@ function AuthenticatedWebShell({
                 ? "Kişiler"
                 : tab === "status"
                   ? "Durumlar"
-                  : tab === "calls"
-                    ? "Aramalar"
-                    : tab === "profile"
-                      ? "Profil"
-                      : "Ayarlar"}
+                  : tab === "posts"
+                    ? "Gönderiler"
+                    : tab === "channels"
+                      ? "Kanallar"
+                      : tab === "calls"
+                        ? "Aramalar"
+                        : tab === "profile"
+                          ? "Profil"
+                          : "Ayarlar"}
           </h2>
           <div style={{ display: "flex", gap: 4 }}>
             {tab === "chats" ? (
@@ -492,6 +570,26 @@ function AuthenticatedWebShell({
                 <Plus size={20} />
               </button>
             ) : null}
+            {tab === "posts" ? (
+              <button
+                className="icon-btn"
+                title="Yeni gönderi"
+                aria-label="Yeni gönderi"
+                onClick={() => setShowCreatePost(true)}
+              >
+                <Plus size={20} />
+              </button>
+            ) : null}
+            {tab === "channels" ? (
+              <button
+                className="icon-btn"
+                title="Yeni kanal"
+                aria-label="Yeni kanal"
+                onClick={() => setShowCreateChannel(true)}
+              >
+                <Plus size={20} />
+              </button>
+            ) : null}
             {tab === "calls" && calls.length > 0 ? (
               <button
                 className="icon-btn"
@@ -505,12 +603,18 @@ function AuthenticatedWebShell({
           </div>
         </header>
 
-        {(tab === "chats" || tab === "contacts") ? (
+        {(tab === "chats" || tab === "contacts" || tab === "channels") ? (
           <div className="search-wrap">
             <div className="search-box">
               <Search size={15} color="var(--text-muted)" />
               <input
-                placeholder={tab === "chats" ? "Sohbet ara..." : "Kişi ara..."}
+                placeholder={
+                  tab === "chats"
+                    ? "Sohbet ara..."
+                    : tab === "channels"
+                      ? "Kanal ara..."
+                      : "Kişi ara..."
+                }
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -607,28 +711,127 @@ function AuthenticatedWebShell({
           ) : null}
 
           {tab === "status" ? (
-            statuses.length === 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div className="story-ring-row">
+                <button
+                  type="button"
+                  className="story-ring-item"
+                  onClick={() => {
+                    const mine = groupedStatuses.find((g) => g.authorUid === uid);
+                    if (mine) setActiveStoryId(mine.stories[0].id);
+                    else setShowCreateStatus(true);
+                  }}
+                >
+                  <span className="story-ring-avatar own">
+                    <Avatar name={effectiveMe.displayName} photoUrl={effectiveMe.photoUrl} />
+                    <span
+                      className="story-ring-add"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowCreateStatus(true);
+                      }}
+                    >
+                      <Plus size={12} />
+                    </span>
+                  </span>
+                  <span className="story-ring-name">Durumum</span>
+                </button>
+                {groupedStatuses
+                  .filter((g) => g.authorUid !== uid)
+                  .map((g) => (
+                    <button
+                      key={g.authorUid}
+                      type="button"
+                      className={`story-ring-item ${activeStory?.authorUid === g.authorUid ? "active" : ""}`}
+                      onClick={() => setActiveStoryId(g.stories[0].id)}
+                    >
+                      <span className="story-ring-avatar unviewed">
+                        <Avatar
+                          name={g.latest.authorDisplayName}
+                          photoUrl={g.latest.authorPhotoUrl}
+                        />
+                      </span>
+                      <span className="story-ring-name">{g.latest.authorDisplayName}</span>
+                    </button>
+                  ))}
+              </div>
+
+              {groupedStatuses.length === 0 ? (
+                <div style={{ padding: 24, textAlign: "center", fontSize: 13.5, color: "var(--text-muted)" }}>
+                  Aktif durum bulunmuyor. İlk durumu sen paylaş!
+                </div>
+              ) : (
+                groupedStatuses.map((g) => (
+                  <button
+                    key={g.authorUid}
+                    className={`list-row ${activeStory?.authorUid === g.authorUid ? "active" : ""}`}
+                    onClick={() => setActiveStoryId(g.stories[0].id)}
+                  >
+                    <span className="story-list-ring">
+                      <Avatar name={g.latest.authorDisplayName} photoUrl={g.latest.authorPhotoUrl} />
+                    </span>
+                    <div className="row-meta">
+                      <span className="row-name">
+                        {g.authorUid === uid ? "Durumum" : g.latest.authorDisplayName}
+                      </span>
+                      <span className="row-preview">
+                        {g.stories.length} durum •{" "}
+                        {formatRelativeTime(timestampToMs(g.latest.createdAt))}
+                      </span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : null}
+
+          {tab === "channels" ? (
+            filteredChannels.length === 0 ? (
               <div style={{ padding: 24, textAlign: "center", fontSize: 13.5, color: "var(--text-muted)" }}>
-                Aktif durum bulunmuyor.
+                Henüz kanal yok. Sağ üstteki + butonuyla kanal oluşturabilirsiniz.
               </div>
             ) : (
-              statuses.map((story) => (
-                <button
-                  key={story.id}
-                  className={`list-row ${activeStoryId === story.id ? "active" : ""}`}
-                  onClick={() => setActiveStoryId(story.id)}
-                >
-                  <Avatar name={story.authorDisplayName} photoUrl={story.authorPhotoUrl} />
-                  <div className="row-meta">
-                    <span className="row-name">{story.authorDisplayName}</span>
-                    <span className="row-preview">
-                      {story.textContent || (story.statusType === "IMAGE" ? "Fotoğraf" : "Video")} •{" "}
-                      {formatRelativeTime(timestampToMs(story.createdAt))}
-                    </span>
-                  </div>
-                </button>
-              ))
+              filteredChannels.map((ch) => {
+                const sub = subscribedChannelIds.has(ch.id);
+                return (
+                  <button
+                    key={ch.id}
+                    className={`list-row ${activeChannelId === ch.id ? "active" : ""}`}
+                    onClick={() => setActiveChannelId(ch.id)}
+                  >
+                    <Avatar name={ch.name} photoUrl={ch.photoUrl} />
+                    <div className="row-meta">
+                      <div className="row-top">
+                        <span className="row-name">{ch.name}</span>
+                        {sub ? <span className="unread-pill" style={{ background: "var(--primary)" }}>Abone</span> : null}
+                      </div>
+                      <span className="row-preview">
+                        {ch.lastMessageText || ch.description || `${ch.subscribersCount || 0} abone`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
             )
+          ) : null}
+
+          {tab === "posts" ? (
+            <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%" }}
+                onClick={() => setShowCreatePost(true)}
+              >
+                <Plus size={16} /> Yeni Gönderi Oluştur
+              </button>
+              <div className="card" style={{ padding: 12, gap: 6 }}>
+                <strong style={{ fontSize: 13.5 }}>Akış Özeti</strong>
+                <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                  {posts.length} gönderi • {savedPostIds.size} kaydedilen
+                </span>
+              </div>
+            </div>
           ) : null}
 
           {tab === "calls" ? (
@@ -719,12 +922,32 @@ function AuthenticatedWebShell({
           settings={settings}
           theme={theme}
           onToggleTheme={onToggleTheme}
+          onSetTheme={onSetTheme}
+        />
+      ) : tab === "posts" ? (
+        <PostsFeedPane
+          db={db}
+          me={effectiveMe}
+          posts={posts}
+          followingIds={followingIds}
+          savedPostIds={savedPostIds}
+          onOpenCreate={() => setShowCreatePost(true)}
+        />
+      ) : tab === "channels" && activeChannel ? (
+        <ChannelDetailPane
+          db={db}
+          me={effectiveMe}
+          channel={activeChannel}
+          isSubscribed={subscribedChannelIds.has(activeChannel.id)}
+          onBack={() => setActiveChannelId(null)}
         />
       ) : tab === "status" && activeStory ? (
         <StatusViewerPane
           db={db}
           me={effectiveMe}
           story={activeStory}
+          stories={activeAuthorStories}
+          onSelectStory={(id) => setActiveStoryId(id)}
           onBack={() => setActiveStoryId(null)}
         />
       ) : tab === "chats" && activeChat ? (
@@ -733,6 +956,7 @@ function AuthenticatedWebShell({
           chat={activeChat}
           me={effectiveMe}
           directoryMap={directoryMap}
+          enterToSend={settings?.enterToSend ?? true}
           onBack={() => setActiveChatId(null)}
           onStartCall={(target, isVideo) => void startCall(target, isVideo)}
         />
@@ -740,13 +964,13 @@ function AuthenticatedWebShell({
         <main className="main-pane">
           <div className="empty-pane">
             <div className="brand-mark" style={{ width: 64, height: 64, borderRadius: 20 }}>
-              <MessageSquare size={30} />
+              <img src="./imachat-logo.png" alt="İmaChat" className="brand-logo-img" />
             </div>
             <h2 style={{ fontSize: 22, fontWeight: 800, color: "var(--text-primary)" }}>
               İmaChat Web&apos;e Hoş Geldiniz
             </h2>
             <p style={{ maxWidth: 380, fontSize: 14, lineHeight: 1.55 }}>
-              Sol listeden bir sohbet veya durum seçin. Tüm mesajlarınız, dosyalarınız,
+              Sol listeden bir sohbet, kanal, gönderi veya durum seçin. Tüm mesajlarınız, dosyalarınız,
               durumlarınız ve aramalarınız telefonunuzla anlık senkronize edilir.
             </p>
           </div>
@@ -755,15 +979,17 @@ function AuthenticatedWebShell({
 
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav" aria-label="Alt menü">
-        {navItems.slice(0, 5).map((item) => (
+        {navItems.map((item) => (
           <button
             key={item.id}
             className={`icon-btn ${tab === item.id ? "active" : ""}`}
             aria-label={item.label}
+            title={item.label}
             onClick={() => {
               setTab(item.id);
               setActiveChatId(null);
               setActiveStoryId(null);
+              setActiveChannelId(null);
             }}
           >
             {item.icon}
@@ -778,7 +1004,29 @@ function AuthenticatedWebShell({
         <CreateStatusModal
           db={db}
           me={effectiveMe}
+          defaultPrivacy={settings?.statusPrivacyDefault || "PUBLIC"}
           onClose={() => setShowCreateStatus(false)}
+        />
+      ) : null}
+
+      {showCreatePost ? (
+        <CreatePostModal
+          db={db}
+          me={effectiveMe}
+          onClose={() => setShowCreatePost(false)}
+        />
+      ) : null}
+
+      {showCreateChannel ? (
+        <CreateChannelModal
+          db={db}
+          me={effectiveMe}
+          onClose={() => setShowCreateChannel(false)}
+          onCreated={(channelId) => {
+            setShowCreateChannel(false);
+            setTab("channels");
+            setActiveChannelId(channelId);
+          }}
         />
       ) : null}
 

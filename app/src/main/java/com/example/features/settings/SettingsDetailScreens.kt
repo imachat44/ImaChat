@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -102,6 +104,12 @@ import com.example.ui.components.nonDismissingDialogProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
+import android.widget.Toast
+import com.example.core.util.AppAndChatLockStore
+import com.example.core.util.LockType
+import com.example.ui.components.ForgotLockResetDialog
+import com.example.ui.components.SetOrChangeLockDialog
+import com.example.ui.components.VerifyLockDialog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -1035,7 +1043,191 @@ private fun SecuritySettingsContent(
     isBusy: Boolean,
     settingsViewModel: SettingsViewModel
 ) {
+    val context = LocalContext.current
     val user = Firebase.auth.currentUser
+
+    val appLockEnabled by AppAndChatLockStore.appLockEnabledFlow.collectAsStateWithLifecycle()
+    val appLockType by AppAndChatLockStore.appLockTypeFlow.collectAsStateWithLifecycle()
+    val chatLockEnabled by AppAndChatLockStore.chatLockEnabledFlow.collectAsStateWithLifecycle()
+    val chatLockType by AppAndChatLockStore.chatLockTypeFlow.collectAsStateWithLifecycle()
+    val lockedChatIds by AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
+
+    var showSetAppLock by remember { mutableStateOf(false) }
+    var showVerifyDisableAppLock by remember { mutableStateOf(false) }
+    var showVerifyChangeAppLock by remember { mutableStateOf(false) }
+    var showForgotAppLock by remember { mutableStateOf(false) }
+
+    var showSetChatLock by remember { mutableStateOf(false) }
+    var showVerifyDisableChatLock by remember { mutableStateOf(false) }
+    var showVerifyChangeChatLock by remember { mutableStateOf(false) }
+    var showForgotChatLock by remember { mutableStateOf(false) }
+
+    // App Lock card
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PrimaryBlue.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (appLockEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = null,
+                    tint = PrimaryBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Uygulama Kilidi",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (appLockEnabled) {
+                        "Açık • ${appLockType.displayLabel}"
+                    } else {
+                        "Uygulamaya girişte desen, 6 haneli şifre veya parola iste"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = appLockEnabled,
+                onCheckedChange = { enable ->
+                    if (enable) {
+                        showSetAppLock = true
+                    } else {
+                        showVerifyDisableAppLock = true
+                    }
+                },
+                modifier = Modifier.testTag("settings_app_lock_switch")
+            )
+        }
+        if (appLockEnabled) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showVerifyChangeAppLock = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_app_lock_change_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Şifreyi Değiştir", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(
+                    onClick = { showForgotAppLock = true },
+                    modifier = Modifier.testTag("settings_app_lock_forgot_button")
+                ) {
+                    Icon(Icons.Rounded.LockReset, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Sıfırla")
+                }
+            }
+        }
+    }
+
+    // Chat Lock card
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Turquoise.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = Turquoise,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Sohbet Kilidi",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (chatLockEnabled) {
+                        "Açık • ${chatLockType.displayLabel} • ${lockedChatIds.size} kilitli sohbet"
+                    } else {
+                        "Seçtiğiniz sohbet ve grupları gizleyin, bildirimlerini susturun"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = chatLockEnabled,
+                onCheckedChange = { enable ->
+                    if (enable) {
+                        showSetChatLock = true
+                    } else {
+                        showVerifyDisableChatLock = true
+                    }
+                },
+                modifier = Modifier.testTag("settings_chat_lock_switch")
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Kilitli sohbet ve gruplar hiçbir listede veya bildirimde görünmez. " +
+                    "Sohbetler bölümündeki arama çubuğuna şifrenizi yazıp aratarak veya kilit simgesinden desen çizerek açabilirsiniz.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp)
+            )
+        }
+        if (chatLockEnabled) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showVerifyChangeChatLock = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_chat_lock_change_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Şifreyi Değiştir", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(
+                    onClick = { showForgotChatLock = true },
+                    modifier = Modifier.testTag("settings_chat_lock_forgot_button")
+                ) {
+                    Icon(Icons.Rounded.LockReset, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Sıfırla")
+                }
+            }
+        }
+    }
+
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Turquoise)
@@ -1074,6 +1266,132 @@ private fun SecuritySettingsContent(
             "Şifreniz en az 8 karakter, harf ve rakam gereksinimleriyle korunur. Düzenli aralıklarla Hesap bölümünden güncelleyebilirsiniz.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    // App Lock dialogs
+    if (showSetAppLock) {
+        SetOrChangeLockDialog(
+            title = if (appLockEnabled) "Uygulama Kilidini Değiştir" else "Uygulama Kilidi Oluştur",
+            subtitle = "Desen, 6 haneli şifre veya serbest şifre seçin.",
+            initialType = appLockType,
+            onDismiss = { showSetAppLock = false },
+            onConfirm = { type: LockType, secret: String ->
+                if (AppAndChatLockStore.setAppLock(context, type, secret)) {
+                    showSetAppLock = false
+                    Toast.makeText(context, "Uygulama kilidi ayarlandı (${type.displayLabel}).", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+    if (showVerifyDisableAppLock) {
+        VerifyLockDialog(
+            title = "Uygulama Kilidini Kapat",
+            subtitle = "Devam etmek için mevcut uygulama kilidini girin.",
+            lockType = appLockType,
+            isChatLock = false,
+            onDismiss = { showVerifyDisableAppLock = false },
+            onVerified = {
+                showVerifyDisableAppLock = false
+                AppAndChatLockStore.clearAppLock(context)
+                Toast.makeText(context, "Uygulama kilidi kapatıldı.", Toast.LENGTH_SHORT).show()
+            },
+            onForgotResetSuccess = {
+                showVerifyDisableAppLock = false
+                AppAndChatLockStore.clearAppLock(context)
+                Toast.makeText(context, "Hesap doğrulandı, uygulama kilidi sıfırlandı.", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+    if (showVerifyChangeAppLock) {
+        VerifyLockDialog(
+            title = "Mevcut Kilidi Doğrula",
+            subtitle = "Değiştirmek için mevcut uygulama kilidini girin.",
+            lockType = appLockType,
+            isChatLock = false,
+            onDismiss = { showVerifyChangeAppLock = false },
+            onVerified = {
+                showVerifyChangeAppLock = false
+                showSetAppLock = true
+            },
+            onForgotResetSuccess = {
+                showVerifyChangeAppLock = false
+                showSetAppLock = true
+            }
+        )
+    }
+    if (showForgotAppLock) {
+        ForgotLockResetDialog(
+            lockLabel = "Uygulama Kilidi",
+            onDismiss = { showForgotAppLock = false },
+            onResetSuccess = {
+                showForgotAppLock = false
+                AppAndChatLockStore.clearAppLock(context)
+                Toast.makeText(context, "Uygulama kilidi sıfırlandı. Dilerseniz yeni şifre oluşturabilirsiniz.", Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    // Chat Lock dialogs
+    if (showSetChatLock) {
+        SetOrChangeLockDialog(
+            title = if (chatLockEnabled) "Sohbet Kilidini Değiştir" else "Sohbet Kilidi Oluştur",
+            subtitle = "Desen, 6 haneli şifre veya serbest şifre seçin.",
+            initialType = chatLockType,
+            onDismiss = { showSetChatLock = false },
+            onConfirm = { type: LockType, secret: String ->
+                if (AppAndChatLockStore.setChatLock(context, type, secret)) {
+                    showSetChatLock = false
+                    Toast.makeText(context, "Sohbet kilidi ayarlandı (${type.displayLabel}).", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+    if (showVerifyDisableChatLock) {
+        VerifyLockDialog(
+            title = "Sohbet Kilidini Kapat",
+            subtitle = "Kapatıldığında tüm kilitli sohbetler yeniden görünür olur.",
+            lockType = chatLockType,
+            isChatLock = true,
+            onDismiss = { showVerifyDisableChatLock = false },
+            onVerified = {
+                showVerifyDisableChatLock = false
+                AppAndChatLockStore.clearChatLock(context, unlockAllChats = true)
+                Toast.makeText(context, "Sohbet kilidi kapatıldı.", Toast.LENGTH_SHORT).show()
+            },
+            onForgotResetSuccess = {
+                showVerifyDisableChatLock = false
+                AppAndChatLockStore.clearChatLock(context, unlockAllChats = true)
+                Toast.makeText(context, "Hesap doğrulandı, sohbet kilidi sıfırlandı.", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+    if (showVerifyChangeChatLock) {
+        VerifyLockDialog(
+            title = "Mevcut Sohbet Kilidini Doğrula",
+            subtitle = "Değiştirmek için mevcut sohbet kilidini girin.",
+            lockType = chatLockType,
+            isChatLock = true,
+            onDismiss = { showVerifyChangeChatLock = false },
+            onVerified = {
+                showVerifyChangeChatLock = false
+                showSetChatLock = true
+            },
+            onForgotResetSuccess = {
+                showVerifyChangeChatLock = false
+                showSetChatLock = true
+            }
+        )
+    }
+    if (showForgotChatLock) {
+        ForgotLockResetDialog(
+            lockLabel = "Sohbet Kilidi",
+            onDismiss = { showForgotChatLock = false },
+            onResetSuccess = {
+                showForgotChatLock = false
+                AppAndChatLockStore.clearChatLock(context, unlockAllChats = true)
+                Toast.makeText(context, "Sohbet kilidi sıfırlandı. Kilitli sohbetler yeniden erişilebilir.", Toast.LENGTH_LONG).show()
+            }
         )
     }
 }

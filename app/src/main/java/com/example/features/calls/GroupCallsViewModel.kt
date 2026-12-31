@@ -59,6 +59,13 @@ data class ActiveGroupCallState(
     val rttMs: Int? = null
 )
 
+data class PendingDirectInvite(
+    val call: GroupVoiceCall,
+    val existingPeer: PublicProfile,
+    val invitedProfiles: List<PublicProfile>,
+    val statusText: String
+)
+
 class GroupCallsViewModel(
     appContext: Context,
     private val repository: GroupCallsRepository,
@@ -83,6 +90,13 @@ class GroupCallsViewModel(
 
     private val _feedback = MutableStateFlow<String?>(null)
     val feedback: StateFlow<String?> = _feedback.asStateFlow()
+
+    private val _pendingDirectInvite = MutableStateFlow<PendingDirectInvite?>(null)
+    val pendingDirectInvite: StateFlow<PendingDirectInvite?> = _pendingDirectInvite.asStateFlow()
+
+    private var pendingInviteJob: Job? = null
+    private var pendingInviteTimeoutJob: Job? = null
+    private var isTransitioningFromDirect = false
 
     private var currentSettings: UserSettings = UserSettings(uid = currentUserId)
     private var blockedUids: Set<String> = emptySet()
@@ -413,6 +427,192 @@ class GroupCallsViewModel(
             }.onFailure { err ->
                 finishUi(unwrapFirestoreMessage(err, "Kişiler aramaya eklenemedi."))
             }
+        }
+    }
+
+    /**
+     * Rings additional participants while keeping the current 1-to-1 voice/video call alive.
+     * The active 1-to-1 call is NOT closed or disconnected when inviting someone.
+     * Only after an invited person actually accepts does it add the existing peer and hand off
+     * seamlessly to the multi-party group call.
+     */
+    fun inviteParticipantsWhileInDirectCall(
+        starter: PublicProfile,
+        existingPeer: PublicProfile,
+        newProfiles: List<PublicProfile>,
+        isVideo: Boolean,
+        onReadyToTransition: () -> Unit
+    ) {
+        val additions = newProfiles
+            .filter { it.uid.isNotBlank() && it.uid != currentUserId && it.uid != existingPeer.uid }
+            .distinctBy { it.uid }
+        if (additions.isEmpty()) {
+            _feedback.value = "Aramaya eklenecek yeni kişi seçin."
+            return
+        }
+        if (_state.value.phase != GroupCallPhase.IDLE && _state.value.phase != GroupCallPhase.ENDED) {
+            addParticipants(starter, additions)
+            return
+        }
+
+        val existingInvite = _pendingDirectInvite.value
+        if (existingInvite != null) {
+            val extra = additions.filter { candidate ->
+                existingInvite.invitedProfiles.none { it.uid == candidate.uid }
+            }
+            if (extra.isEmpty()) {
+                _feedback.value = "Seçilen kişiler zaten aranıyor."
+                return
+            }
+            viewModelScope.launch {
+                repository.addParticipantsToGroupCall(existingInvite.call, starter, extra)
+                    .onSuccess { added ->
+                        if (added.isNotEmpty()) {
+                            val combined = (existingInvite.invitedProfiles + added).distinctBy { it.uid }
+                            val label = if (combined.size == 1) {
+                                "${combined.first().displayName.ifBlank { combined.first().username }} aranıyor..."
+                            } else {
+                                "${combined.size} kişi aranıyor..."
+                            }
+                            _pendingDirectInvite.update { cur ->
+                                cur?.copy(
+                                    call = cur.call.copy(
+                                        participantUids = (cur.call.participantUids + added.map { it.uid }).distinct()
+                                    ),
+                                    invitedProfiles = combined,
+                                    statusText = label
+                                )
+                            }
+                            _feedback.value = label
+                        }
+                    }
+                    .onFailure { err ->
+                        _feedback.value = unwrapFirestoreMessage(err, "Kişi davet edilemedi.")
+                    }
+            }
+            return
+        }
+
+        val mediaType = if (isVideo) CallMediaType.VIDEO else CallMediaType.AUDIO
+        val allNames = (listOf(existingPeer) + additions)
+            .filter { it.uid.isNotBlank() }
+            .distinctBy { it.uid }
+        val groupTitle = if (allNames.size == 2) {
+            allNames.joinToString(", ") { it.displayName.ifBlank { it.username } }
+        } else {
+            "${allNames.first().displayName.ifBlank { allNames.first().username }} +${allNames.size - 1}"
+        }
+        val statusLabel = if (additions.size == 1) {
+            "${additions.first().displayName.ifBlank { additions.first().username }} aranıyor..."
+        } else {
+            "${additions.size} kişi aranıyor..."
+        }
+
+        viewModelScope.launch {
+            repository.createAdHocGroupCall(
+                starter = starter,
+                invitedProfiles = additions,
+                title = groupTitle,
+                mediaType = mediaType
+            ).onSuccess { createdCall ->
+                ignoredIncomingCallIds.add(createdCall.id)
+                _pendingDirectInvite.value = PendingDirectInvite(
+                    call = createdCall,
+                    existingPeer = existingPeer,
+                    invitedProfiles = additions,
+                    statusText = statusLabel
+                )
+                _feedback.value = statusLabel
+
+                pendingInviteTimeoutJob?.cancel()
+                pendingInviteTimeoutJob = viewModelScope.launch {
+                    delay(60_000L)
+                    if (_pendingDirectInvite.value?.call?.id == createdCall.id && !isTransitioningFromDirect) {
+                        cancelPendingDirectInvite(showFeedback = true, reason = "Cevap yok, görüşme devam ediyor.")
+                    }
+                }
+
+                pendingInviteJob?.cancel()
+                pendingInviteJob = viewModelScope.launch {
+                    repository.observeGroupCallById(createdCall.id)
+                        .catch { }
+                        .collect { latest ->
+                            val activeInvite = _pendingDirectInvite.value ?: return@collect
+                            if (activeInvite.call.id != createdCall.id) return@collect
+                            if (latest == null || latest.status == GroupCallStatus.ENDED.name) {
+                                pendingInviteTimeoutJob?.cancel()
+                                _pendingDirectInvite.value = null
+                                return@collect
+                            }
+
+                            val invitedUids = activeInvite.invitedProfiles.map { it.uid }.toSet()
+                            val someoneAccepted = latest.joinedUids.any { it in invitedUids }
+                            if (someoneAccepted && !isTransitioningFromDirect) {
+                                isTransitioningFromDirect = true
+                                pendingInviteTimeoutJob?.cancel()
+                                pendingInviteJob?.cancel()
+                                _pendingDirectInvite.value = null
+
+                                // Now invite the existing 1-to-1 peer into the active group call
+                                val updatedCall = if (existingPeer.uid.isNotBlank() && existingPeer.uid !in latest.participantUids) {
+                                    repository.addParticipantsToGroupCall(latest, starter, listOf(existingPeer))
+                                    latest.copy(
+                                        participantUids = (latest.participantUids + existingPeer.uid).distinct()
+                                    )
+                                } else {
+                                    latest
+                                }
+
+                                // Transition cleanly only now that the new person answered
+                                onReadyToTransition()
+                                resetSignalingSets()
+                                autoCloseJob?.cancel()
+                                _state.value = ActiveGroupCallState(
+                                    call = updatedCall,
+                                    phase = GroupCallPhase.CONNECTED,
+                                    statusText = "Grup görüşmesine bağlanılıyor...",
+                                    isVideo = isVideo,
+                                    isCameraOn = isVideo,
+                                    availableRoutes = engine.queryAvailableAudioRoutes(),
+                                    currentRoute = AudioRouteOption.SPEAKER,
+                                    isMinimized = false
+                                )
+                                if (isVideo) {
+                                    delay(250L)
+                                }
+                                startMediaAndObserve(updatedCall, isStarter = true)
+                                isTransitioningFromDirect = false
+                                return@collect
+                            }
+
+                            val allDeclined = invitedUids.isNotEmpty() && invitedUids.all { it in latest.declinedUids }
+                            if (allDeclined && !isTransitioningFromDirect) {
+                                cancelPendingDirectInvite(
+                                    showFeedback = true,
+                                    reason = "Davet reddedildi, mevcut görüşme devam ediyor."
+                                )
+                            }
+                        }
+                }
+            }.onFailure { err ->
+                _feedback.value = unwrapFirestoreMessage(err, "Kişi aranamadı, mevcut görüşme devam ediyor.")
+            }
+        }
+    }
+
+    fun cancelPendingDirectInvite(showFeedback: Boolean = false, reason: String? = null) {
+        if (isTransitioningFromDirect) return
+        val invite = _pendingDirectInvite.value ?: return
+        pendingInviteJob?.cancel()
+        pendingInviteTimeoutJob?.cancel()
+        pendingInviteJob = null
+        pendingInviteTimeoutJob = null
+        _pendingDirectInvite.value = null
+        viewModelScope.launch {
+            repository.leaveGroupCall(invite.call, 0L)
+        }
+        if (showFeedback) {
+            _feedback.value = reason ?: "Arama daveti iptal edildi."
         }
     }
 
@@ -930,6 +1130,8 @@ class GroupCallsViewModel(
 
     override fun onCleared() {
         ScreenShareServiceController.removeStopListener(screenShareStopListener)
+        pendingInviteJob?.cancel()
+        pendingInviteTimeoutJob?.cancel()
         cancelJobs()
         autoCloseJob?.cancel()
         engine.destroy()

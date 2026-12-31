@@ -29,7 +29,6 @@ function loadPublicFirebaseConfigFromRepo(): Record<string, string> | null {
       authDomain: `${projectId}.firebaseapp.com`,
       storageBucket: parsed.project_info?.storage_bucket?.trim() || `${projectId}.firebasestorage.app`,
       messagingSenderId: parsed.project_info?.project_number?.trim() || "",
-      appId: "1:140458221589:web:735d64296e1eaedb592e1c",
     };
   } catch {
     return null;

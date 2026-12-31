@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -467,7 +469,9 @@ fun ChatDetailsAndMediaDialog(
     onOpenGroupMembers: (() -> Unit)? = null,
     onVoiceCall: (() -> Unit)? = null,
     onVideoCall: (() -> Unit)? = null,
-    onSearchChat: (() -> Unit)? = null
+    onSearchChat: (() -> Unit)? = null,
+    isChatLocked: Boolean = false,
+    onToggleChatLock: (() -> Unit)? = null
 ) {
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
 
@@ -809,6 +813,75 @@ fun ChatDetailsAndMediaDialog(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (onToggleChatLock != null) {
+                        item(key = "details_chat_lock_card") {
+                            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                            val lockAccent = if (isChatLocked) Color(0xFF10B981) else PrimaryBlue
+                            Surface(
+                                onClick = onToggleChatLock,
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = if (isDark) 0.dp else 1.dp,
+                                border = BorderStroke(
+                                    1.dp,
+                                    lockAccent.copy(alpha = if (isDark) 0.34f else 0.24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chat_details_toggle_lock_row")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(lockAccent.copy(alpha = if (isDark) 0.20f else 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isChatLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = lockAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isChatLocked) {
+                                                if (isGroup) "Grup Kilidini Kaldır" else "Sohbet Kilidini Kaldır"
+                                            } else {
+                                                if (isGroup) "Grubu Kilitle" else "Sohbeti Kilitle"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isChatLocked) {
+                                                "Kilitli sohbetlerden çıkar ve normal listede göster"
+                                            } else {
+                                                "Listeden gizle, bildirimleri sustur ve şifreyle aç"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }

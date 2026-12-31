@@ -429,7 +429,8 @@ fun ProfileUsernameChip(
 }
 
 /**
- * Clean, minimal single-surface stats strip with tabular numbers and slim hairline dividers.
+ * Refined, understated single-surface stats strip with tabular numbers, subtle inline icons,
+ * tapered hairline dividers, and gentle press feedback.
  */
 @Composable
 fun ProfileStatsStrip(
@@ -437,44 +438,58 @@ fun ProfileStatsStrip(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isCompact = items.size >= 4
     val containerColor = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.46f)
     } else {
-        MaterialTheme.colorScheme.surface
+        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f)
     }
     val borderColor = if (isDark) {
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.08f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     }
-    val dividerColor = if (isDark) {
-        Color.White.copy(alpha = 0.10f)
+    val dividerPeakColor = if (isDark) {
+        Color.White.copy(alpha = 0.14f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     }
-    val countColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val labelColor = if (isDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val dividerBrush = remember(dividerPeakColor) {
+        Brush.verticalGradient(
+            colors = listOf(Color.Transparent, dividerPeakColor, Color.Transparent)
+        )
+    }
+    val countColor = if (isDark) Color.White.copy(alpha = 0.96f) else MaterialTheme.colorScheme.onSurface
+    val labelColor = if (isDark) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = containerColor,
-        border = BorderStroke(0.8.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEachIndexed { index, item ->
+                val interactionSource = remember { MutableInteractionSource() }
+                val pressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (pressed) 0.95f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "profile_stat_press_scale"
+                )
+
                 LiveEditableSpot(
                     key = item.liveEditKey,
                     label = if (item.liveEditKey == null) item.label else null,
                     group = "Profil",
                     colorRole = if (isDark) LiveColorRole.SURFACE_DARK else LiveColorRole.SURFACE_LIGHT,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(
@@ -483,38 +498,66 @@ fun ProfileStatsStrip(
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = item.onClick)
-                            .padding(vertical = 10.dp, horizontal = 6.dp)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = item.onClick
+                            )
+                            .padding(
+                                vertical = 12.dp,
+                                horizontal = if (isCompact) 3.dp else 6.dp
+                            )
                     ) {
                         Text(
                             text = formatProfileStatCount(item.count),
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 20.sp,
+                                fontSize = if (isCompact) 18.5.sp else 21.sp,
+                                lineHeight = if (isCompact) 22.sp else 25.sp,
                                 fontFeatureSettings = "tnum",
-                                letterSpacing = (-0.3).sp
+                                letterSpacing = (-0.5).sp
                             ),
                             fontWeight = FontWeight.Bold,
                             color = countColor,
                             maxLines = 1
                         )
                         Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = labelColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (item.icon != null && !isCompact) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = labelColor.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = if (isCompact) 11.sp else 12.sp,
+                                    letterSpacing = 0.1.sp
+                                ),
+                                fontWeight = FontWeight.Medium,
+                                color = labelColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 if (index < items.lastIndex) {
                     Box(
                         modifier = Modifier
                             .width(0.8.dp)
-                            .height(28.dp)
-                            .background(dividerColor)
+                            .height(32.dp)
+                            .background(dividerBrush)
                     )
                 }
             }

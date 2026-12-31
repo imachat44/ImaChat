@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MapsUgc
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -60,6 +61,13 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -115,6 +123,7 @@ import com.example.core.model.ChatType
 import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
 import com.example.core.model.effectiveLastMessageText
+import com.example.core.util.AppAndChatLockStore
 import com.example.core.util.ChatDraftStore
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
@@ -127,6 +136,9 @@ import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.VerifyLockDialog
+import com.example.ui.components.DialogImeBackHandler
+import com.example.ui.components.ConfigureFullscreenDialogWindow
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import kotlinx.coroutines.Dispatchers
@@ -160,9 +172,14 @@ fun ChatListScreen(
     onOpenGroupInviteLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val strings = LocalAppStrings.current
     val chatsState by chatViewModel.chatsState.collectAsStateWithLifecycle()
     val drafts by ChatDraftStore.draftsFlow.collectAsStateWithLifecycle()
+    val chatLockEnabled by AppAndChatLockStore.chatLockEnabledFlow.collectAsStateWithLifecycle()
+    val chatLockType by AppAndChatLockStore.chatLockTypeFlow.collectAsStateWithLifecycle()
+    val lockedChatIds by AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
     val uid = chatViewModel.currentUserId
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -171,11 +188,26 @@ fun ChatListScreen(
     var showNewGroupSheet by rememberSaveable { mutableStateOf(false) }
     var showEditSelfChatSheet by rememberSaveable { mutableStateOf(false) }
     var showJoinByLinkDialog by rememberSaveable { mutableStateOf(false) }
+    var showLockedVault by remember { mutableStateOf(false) }
+    var showUnlockVaultDialog by remember { mutableStateOf(false) }
+
+    val tryUnlockVaultFromSearch: () -> Boolean = {
+        val candidate = searchQuery.trim()
+        if (chatLockEnabled && candidate.isNotEmpty() && AppAndChatLockStore.verifyChatLock(context, candidate)) {
+            searchQuery = ""
+            keyboardController?.hide()
+            showLockedVault = true
+            true
+        } else {
+            false
+        }
+    }
 
     val todayKey = rememberTodaySpecialDayKey()
     val allRoomsListForHeader = (chatsState as? UiState.Success)?.data.orEmpty()
-    val totalUnreadHeader = remember(allRoomsListForHeader, uid) {
+    val totalUnreadHeader = remember(allRoomsListForHeader, uid, lockedChatIds) {
         allRoomsListForHeader.sumOf { room ->
+            if (room.id in lockedChatIds) return@sumOf 0L
             val isLeft = room.chatType == ChatType.GROUP.name &&
                 uid !in room.memberUids &&
                 uid in room.leftMemberUids
@@ -435,16 +467,47 @@ fun ChatListScreen(
                         }
                     },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("chat_search_clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.close,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (chatLockEnabled) {
+                                IconButton(
+                                    onClick = {
+                                        if (!tryUnlockVaultFromSearch()) {
+                                            keyboardController?.hide()
+                                            showUnlockVaultDialog = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("chat_search_lock_vault_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Kilitli sohbetleri aç",
+                                        tint = PrimaryBlue.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (!tryUnlockVaultFromSearch()) {
+                                keyboardController?.hide()
+                            }
+                        }
+                    ),
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -470,7 +533,9 @@ fun ChatListScreen(
                         )
                     }
                     is UiState.Success -> {
-                        val allRooms = state.data
+                        val allRooms = remember(state.data, lockedChatIds) {
+                            state.data.filter { it.id !in lockedChatIds }
+                        }
                         val archivedCount = remember(allRooms, uid) {
                             allRooms.count { uid in it.archivedByUids }
                         }
@@ -769,6 +834,225 @@ fun ChatListScreen(
             },
             onDismiss = { showJoinByLinkDialog = false }
         )
+    }
+
+    if (showUnlockVaultDialog) {
+        VerifyLockDialog(
+            title = "Kilitli Sohbetler",
+            subtitle = "Gizli sohbetleri görmek için sohbet kilidinizi doğrulayın.",
+            lockType = chatLockType,
+            isChatLock = true,
+            onDismiss = { showUnlockVaultDialog = false },
+            onVerified = {
+                showUnlockVaultDialog = false
+                searchQuery = ""
+                showLockedVault = true
+            },
+            onForgotResetSuccess = {
+                showUnlockVaultDialog = false
+                searchQuery = ""
+                AppAndChatLockStore.clearChatLock(context, unlockAllChats = true)
+                Toast.makeText(
+                    context,
+                    "Hesap doğrulandı, sohbet kilidi sıfırlandı.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
+    if (showLockedVault) {
+        val lockedRooms = remember(allRoomsList, lockedChatIds) {
+            allRoomsList.filter { it.id in lockedChatIds }
+        }
+        LockedChatsVaultDialog(
+            lockedRooms = lockedRooms,
+            currentUid = uid,
+            myProfile = myProfile,
+            directoryProfiles = directoryProfiles,
+            activeStatusAuthorUids = activeStatusAuthorUids,
+            partnerStatusGroups = partnerStatusGroups,
+            drafts = drafts,
+            onOpenChat = { roomId ->
+                // Re-lock the vault immediately when entering so pressing back hides it again
+                showLockedVault = false
+                searchQuery = ""
+                onOpenChat(roomId)
+            },
+            onUnlockRoom = { roomId ->
+                AppAndChatLockStore.unlockChat(context, roomId)
+                Toast.makeText(context, "Sohbet kilidi kaldırıldı.", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = {
+                showLockedVault = false
+                searchQuery = ""
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LockedChatsVaultDialog(
+    lockedRooms: List<ChatRoom>,
+    currentUid: String,
+    myProfile: PublicProfile?,
+    directoryProfiles: List<PublicProfile>,
+    activeStatusAuthorUids: Set<String>,
+    partnerStatusGroups: Map<String, StatusAuthorGroup>,
+    drafts: Map<String, String>,
+    onOpenChat: (String) -> Unit,
+    onUnlockRoom: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ConfigureFullscreenDialogWindow()
+        DialogImeBackHandler(onDismiss = onDismiss)
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("locked_vault_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Geri"
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = "Kilitli Sohbetler",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Geri döndüğünüzde otomatik yeniden kilitlenir",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            },
+            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.testTag("locked_chats_vault_dialog")
+        ) { innerPadding ->
+            if (lockedRooms.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.Lock,
+                        title = "Henüz kilitli sohbet yok",
+                        subtitle = "Bir sohbeti veya grubu kilitlemek için Sohbet/Grup Bilgileri ekranından 'Kilitle' seçeneğini kullanabilirsiniz."
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "vault_notice") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PrimaryBlue.copy(alpha = 0.09f),
+                            border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${lockedRooms.size} gizli sohbet. Bu sohbetlerden gelen bildirimler tamamen susturulur.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    items(lockedRooms, key = { it.id }) { room ->
+                        val otherUid = if (room.chatType == ChatType.DIRECT.name && room.memberUids != listOf(currentUid)) {
+                            room.memberUids.firstOrNull { it != currentUid }
+                        } else null
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    ChatRoomRow(
+                                        room = room,
+                                        currentUid = currentUid,
+                                        myProfile = myProfile,
+                                        directoryProfiles = directoryProfiles,
+                                        activeStatusAuthorUids = activeStatusAuthorUids,
+                                        partnerStatusGroup = otherUid?.let { partnerStatusGroups[it] },
+                                        onClick = { onOpenChat(room.id) },
+                                        onOpenUserProfile = {},
+                                        onOpenPartnerStatus = {},
+                                        onEditSelfChat = {},
+                                        onTogglePin = {},
+                                        onToggleArchive = {},
+                                        onToggleMute = {},
+                                        onDelete = {},
+                                        onRemoveLeftGroup = {},
+                                        draftText = ChatDraftStore.getDraftFromMap(drafts, currentUid, room.id)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onUnlockRoom(room.id) },
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .testTag("locked_vault_unlock_${room.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LockOpen,
+                                        contentDescription = "Kilidi kaldır",
+                                        tint = PrimaryBlue
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

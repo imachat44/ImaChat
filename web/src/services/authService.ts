@@ -84,20 +84,31 @@ export async function signInWithIdentifier(
   await updatePresence(db, cred.user.uid, true);
 }
 
+const PENDING_QR_SESSION_KEY = "imachat_pending_qr_session_id";
+
 export async function signInWithGoogle(
   auth: Auth,
-  db: Firestore
+  db: Firestore,
+  linkMethod: "PASSWORD" | "QR" | "PAIRING_CODE" = "PASSWORD",
+  sessionId?: string
 ): Promise<boolean> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   try {
     const cred = await signInWithPopup(auth, provider);
-    await registerCurrentWebDevice(db, cred.user.uid, "PASSWORD").catch(() => {});
+    await registerCurrentWebDevice(db, cred.user.uid, linkMethod, sessionId).catch(() => {});
     await updatePresence(db, cred.user.uid, true).catch(() => {});
     return true;
   } catch (err) {
     const code = err instanceof Error ? err.message : "";
     if (code.includes("popup-blocked") || code.includes("operation-not-supported-in-this-environment")) {
+      if (linkMethod === "QR" && sessionId) {
+        try {
+          sessionStorage.setItem(PENDING_QR_SESSION_KEY, sessionId);
+        } catch {
+          // ignore storage errors
+        }
+      }
       await signInWithRedirect(auth, provider);
       return false;
     }
@@ -112,7 +123,22 @@ export async function completePendingGoogleRedirect(
   try {
     const cred = await getRedirectResult(auth);
     if (cred?.user?.uid) {
-      await registerCurrentWebDevice(db, cred.user.uid, "PASSWORD").catch(() => {});
+      let pendingSid: string | undefined;
+      try {
+        const stored = sessionStorage.getItem(PENDING_QR_SESSION_KEY);
+        if (stored) {
+          pendingSid = stored;
+          sessionStorage.removeItem(PENDING_QR_SESSION_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      await registerCurrentWebDevice(
+        db,
+        cred.user.uid,
+        pendingSid ? "QR" : "PASSWORD",
+        pendingSid
+      ).catch(() => {});
       await updatePresence(db, cred.user.uid, true).catch(() => {});
     }
   } catch {
@@ -128,7 +154,27 @@ export async function registerCurrentWebDevice(
 ): Promise<string> {
   const deviceId = getOrCreateDeviceId();
   const info = detectClientDevice();
-  const payload: Record<string, unknown> = {
+  const deviceRef = doc(db, "users", uid, "linked_devices", deviceId);
+  const existing = await getDoc(deviceRef).catch(() => null);
+
+  if (existing && existing.exists()) {
+    // Preserve immutable createdAt field required by Firestore security rules.
+    const updatePayload: Record<string, unknown> = {
+      deviceName: info.deviceName,
+      browser: info.browser,
+      os: info.os,
+      platform: info.platform,
+      linkMethod,
+      revoked: false,
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (sessionId) updatePayload.sessionId = sessionId;
+    await updateDoc(deviceRef, updatePayload);
+    return deviceId;
+  }
+
+  const createPayload: Record<string, unknown> = {
     deviceId,
     uid,
     deviceName: info.deviceName,
@@ -141,8 +187,8 @@ export async function registerCurrentWebDevice(
     lastActiveAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (sessionId) payload.sessionId = sessionId;
-  await setDoc(doc(db, "users", uid, "linked_devices", deviceId), payload);
+  if (sessionId) createPayload.sessionId = sessionId;
+  await setDoc(deviceRef, createPayload);
   return deviceId;
 }
 
@@ -246,71 +292,102 @@ export async function createWebLinkSession(db: Firestore): Promise<WebLinkSessio
 export function observeWebLinkSession(
   db: Firestore,
   sessionId: string,
-  onChange: (session: WebLinkSession | null) => void
+  onChange: (session: WebLinkSession | null) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(doc(db, "web_link_sessions", sessionId), (snap) => {
-    if (!snap.exists()) {
-      onChange(null);
-      return;
+  return onSnapshot(
+    doc(db, "web_link_sessions", sessionId),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(snap.data() as WebLinkSession);
+    },
+    (err) => {
+      if (onError) onError(err);
     }
-    onChange(snap.data() as WebLinkSession);
-  });
+  );
 }
 
 export type TokenExchangeResult =
   | { ok: true; uid: string }
   | { ok: false; reason: "NOT_CONFIGURED" | "FAILED"; message: string };
 
+function resolveQrAuthEndpoints(): string[] {
+  const endpoints: string[] = [];
+  if (QR_AUTH_ENDPOINT) {
+    endpoints.push(QR_AUTH_ENDPOINT);
+  }
+  const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  const isStaticGhPages = host.endsWith("github.io");
+  if (!isStaticGhPages && !endpoints.includes("/api/exchange-link-token")) {
+    endpoints.push("/api/exchange-link-token");
+  }
+  return endpoints;
+}
+
 export async function tryCompleteQrSignIn(
   auth: Auth,
   sessionId: string,
   pairingCode: string
 ): Promise<TokenExchangeResult> {
-  const endpoint = QR_AUTH_ENDPOINT;
-  if (!endpoint) {
+  const endpoints = resolveQrAuthEndpoints();
+  if (endpoints.length === 0) {
     return {
       ok: false,
       reason: "NOT_CONFIGURED",
       message:
-        "Telefon onayladı! Şifresiz QR oturum açma sunucu uç noktası (VITE_QR_AUTH_ENDPOINT) henüz ayarlanmadığı için bu oturumu kullanıcı adı/şifrenizle tamamlayabilirsiniz.",
+        "Telefonunuz bağlantıyı onayladı. Şifresiz QR oturum sunucusu (VITE_QR_AUTH_ENDPOINT) henüz yapılandırılmadığı için tek tıkla Google veya şifrenizle girişi tamamlayın.",
     };
   }
 
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, pairingCode }),
-    });
-    if (res.status === 503) {
-      return {
-        ok: false,
-        reason: "NOT_CONFIGURED",
-        message:
-          "Telefon onayladı! Token servisi henüz yapılandırılmadığı için şifrenizle devam edebilirsiniz.",
-      };
+  let sawConfigMissing = false;
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, pairingCode }),
+      });
+      if (res.status === 404 || res.status === 405 || res.status === 503) {
+        sawConfigMissing = true;
+        continue;
+      }
+      if (!res.ok) {
+        return {
+          ok: false,
+          reason: "FAILED",
+          message:
+            "Telefonunuz onayladı ancak QR doğrulama sunucusu oturumu tamamlayamadı. Google veya şifrenizle devam edebilirsiniz.",
+        };
+      }
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        sawConfigMissing = true;
+        continue;
+      }
+      const data = (await res.json()) as { customToken?: string; uid?: string };
+      if (!data.customToken) {
+        return {
+          ok: false,
+          reason: "FAILED",
+          message: "Geçersiz sunucu yanıtı. Google veya şifrenizle giriş yapın.",
+        };
+      }
+      const cred = await signInWithCustomToken(auth, data.customToken);
+      return { ok: true, uid: cred.user.uid };
+    } catch {
+      sawConfigMissing = true;
     }
-    if (!res.ok) {
-      return {
-        ok: false,
-        reason: "FAILED",
-        message: "QR oturum doğrulaması tamamlanamadı. Lütfen şifreyle giriş yapın.",
-      };
-    }
-    const data = (await res.json()) as { customToken?: string; uid?: string };
-    if (!data.customToken) {
-      return { ok: false, reason: "FAILED", message: "Geçersiz sunucu yanıtı." };
-    }
-    const cred = await signInWithCustomToken(auth, data.customToken);
-    return { ok: true, uid: cred.user.uid };
-  } catch {
-    return {
-      ok: false,
-      reason: "NOT_CONFIGURED",
-      message:
-        "Telefon onayladı! Şifresiz token servisine ulaşılamadığından şifrenizle giriş yaparak devam edebilirsiniz.",
-    };
   }
+
+  return {
+    ok: false,
+    reason: sawConfigMissing ? "NOT_CONFIGURED" : "FAILED",
+    message:
+      "Telefonunuz bağlantıyı onayladı. Şifresiz QR doğrulama servisine ulaşılamadığı için Google veya şifrenizle girişi tamamlayın.",
+  };
 }
 
 export function mapAuthError(err: unknown): string {
