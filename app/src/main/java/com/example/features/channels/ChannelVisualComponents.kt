@@ -106,6 +106,7 @@ internal fun ChannelSectionPillTabs(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (isDark) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
@@ -155,8 +156,22 @@ private fun ChannelPillTabItem(
 ) {
     val contentColor by animateColorAsState(
         targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "channel_pill_tab_color"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            Color.Transparent
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "channel_pill_tab_bg"
     )
     Box(
         modifier = modifier
@@ -171,6 +186,8 @@ private fun ChannelPillTabItem(
                     Modifier.background(Color.Transparent)
                 }
             )
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
@@ -178,18 +195,23 @@ private fun ChannelPillTabItem(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(18.dp)
+                tint = if (selected) PrimaryBlue else contentColor,
+                modifier = Modifier.size(17.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = contentColor,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

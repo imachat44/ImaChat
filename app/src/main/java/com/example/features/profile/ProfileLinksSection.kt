@@ -264,6 +264,7 @@ fun ProfileLinksEditorSection(
 
     val quickLabelSuggestions = remember {
         listOf("Web", "Instagram", "YouTube", "TikTok", "X", "GitHub", "Telegram")
+        listOf("Web", "Instagram", "YouTube", "TikTok", "X", "Telegram")
     }
 
     Surface(

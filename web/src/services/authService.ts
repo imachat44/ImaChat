@@ -19,7 +19,7 @@ import {
   type Firestore,
   type Unsubscribe,
 } from "firebase/firestore";
-import { QR_AUTH_ENDPOINT } from "../firebase";
+import { getDefaultQrAuthEndpoint, QR_AUTH_ENDPOINT } from "../firebase";
 import type { LinkedDevice, WebLinkSession } from "../types";
 import {
   detectClientDevice,
@@ -32,6 +32,13 @@ function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@/, "").trim().toLowerCase().replace(/\u0307/g, "");
 }
 
+function extractErrorCode(err: unknown): string {
+  if (err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string") {
+    return (err as { code: string }).code;
+  }
+  return "";
+}
+
 export async function resolveEmailForUsername(
   db: Firestore,
   rawUsername: string
@@ -40,19 +47,34 @@ export async function resolveEmailForUsername(
   const candidates = Array.from(
     new Set([
       normalizeUsername(cleaned),
+      cleaned.toLocaleLowerCase("tr-TR").replace(/\u0307/g, ""),
       cleaned.toLowerCase(),
       cleaned,
     ])
-  ).filter((c) => c.length >= 3 && c.length <= 60);
+  ).filter((c) => c.length >= 3 && c.length <= 60 && /^[\p{L}\p{M}\p{N}_.]+$/u.test(c) && !/^__.*__$/.test(c));
+
+  if (candidates.length === 0) return null;
+
+  let lastError: unknown = null;
+  let anySucceeded = false;
 
   for (const key of candidates) {
-    const snap = await getDoc(doc(db, "usernames", key));
-    if (snap.exists()) {
-      const email = snap.data().email;
-      if (typeof email === "string" && email.includes("@")) {
-        return email.trim();
+    try {
+      const snap = await getDoc(doc(db, "usernames", key));
+      anySucceeded = true;
+      if (snap.exists()) {
+        const email = snap.data().email;
+        if (typeof email === "string" && email.includes("@")) {
+          return email.trim();
+        }
       }
+    } catch (err) {
+      lastError = err;
     }
+  }
+
+  if (!anySucceeded && lastError) {
+    throw lastError;
   }
   return null;
 }
@@ -74,14 +96,14 @@ export async function signInWithIdentifier(
   if (trimmed.startsWith("@") || !trimmed.includes("@")) {
     const found = await resolveEmailForUsername(db, trimmed);
     if (!found) {
-      throw new Error("Bu kullanıcı adına ait bir hesap bulunamadı.");
+      throw new Error("Bu kullanıcı adına ait bir hesap bulunamadı. E-posta adresinizle de deneyebilirsiniz.");
     }
     resolvedEmail = found;
   }
 
   const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
-  await registerCurrentWebDevice(db, cred.user.uid, linkMethod, sessionId);
-  await updatePresence(db, cred.user.uid, true);
+  await registerCurrentWebDevice(db, cred.user.uid, linkMethod, sessionId).catch(() => {});
+  await updatePresence(db, cred.user.uid, true).catch(() => {});
 }
 
 const PENDING_QR_SESSION_KEY = "imachat_pending_qr_session_id";
@@ -100,8 +122,13 @@ export async function signInWithGoogle(
     await updatePresence(db, cred.user.uid, true).catch(() => {});
     return true;
   } catch (err) {
-    const code = err instanceof Error ? err.message : "";
-    if (code.includes("popup-blocked") || code.includes("operation-not-supported-in-this-environment")) {
+    const code = extractErrorCode(err);
+    const msg = err instanceof Error ? err.message : "";
+    const combined = `${code} ${msg}`;
+    if (
+      combined.includes("popup-blocked") ||
+      combined.includes("operation-not-supported-in-this-environment")
+    ) {
       if (linkMethod === "QR" && sessionId) {
         try {
           sessionStorage.setItem(PENDING_QR_SESSION_KEY, sessionId);
@@ -155,31 +182,40 @@ export async function registerCurrentWebDevice(
   const deviceId = getOrCreateDeviceId();
   const info = detectClientDevice();
   const deviceRef = doc(db, "users", uid, "linked_devices", deviceId);
-  const existing = await getDoc(deviceRef).catch(() => null);
+  const deviceName = (info.deviceName || "Web Tarayıcı").slice(0, 80);
+  const browser = (info.browser || "Tarayıcı").slice(0, 60);
+  const os = (info.os || "Web").slice(0, 60);
 
-  if (existing && existing.exists()) {
-    // Preserve immutable createdAt field required by Firestore security rules.
-    const updatePayload: Record<string, unknown> = {
-      deviceName: info.deviceName,
-      browser: info.browser,
-      os: info.os,
-      platform: info.platform,
-      linkMethod,
-      revoked: false,
-      lastActiveAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (sessionId) updatePayload.sessionId = sessionId;
+  // Try updateDoc first so immutable createdAt is never overwritten if the doc already exists.
+  const updatePayload: Record<string, unknown> = {
+    deviceName,
+    browser,
+    os,
+    platform: info.platform,
+    linkMethod,
+    revoked: false,
+    lastActiveAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (sessionId) updatePayload.sessionId = sessionId.slice(0, 64);
+
+  try {
     await updateDoc(deviceRef, updatePayload);
     return deviceId;
+  } catch (err) {
+    const code = extractErrorCode(err);
+    const msg = err instanceof Error ? err.message : "";
+    if (!code.includes("not-found") && !msg.includes("No document to update")) {
+      throw err;
+    }
   }
 
   const createPayload: Record<string, unknown> = {
     deviceId,
     uid,
-    deviceName: info.deviceName,
-    browser: info.browser,
-    os: info.os,
+    deviceName,
+    browser,
+    os,
     platform: info.platform,
     linkMethod,
     revoked: false,
@@ -187,7 +223,7 @@ export async function registerCurrentWebDevice(
     lastActiveAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (sessionId) createPayload.sessionId = sessionId;
+  if (sessionId) createPayload.sessionId = sessionId.slice(0, 64);
   await setDoc(deviceRef, createPayload);
   return deviceId;
 }
@@ -259,13 +295,16 @@ export async function createWebLinkSession(db: Firestore): Promise<WebLinkSessio
   const deviceId = getOrCreateDeviceId();
   const info = detectClientDevice();
   const expiresAtDate = new Date(Date.now() + 5 * 60 * 1000);
+  const deviceName = (info.deviceName || "Web Tarayıcı").slice(0, 80);
+  const browser = (info.browser || "Tarayıcı").slice(0, 60);
+  const os = (info.os || "Web").slice(0, 60);
 
   await setDoc(doc(db, "web_link_sessions", sessionId), {
     sessionId,
     pairingCode,
-    deviceName: info.deviceName,
-    browser: info.browser,
-    os: info.os,
+    deviceName,
+    browser,
+    os,
     platform: info.platform,
     status: "PENDING",
     approvedByUid: "",
@@ -278,9 +317,9 @@ export async function createWebLinkSession(db: Firestore): Promise<WebLinkSessio
   return {
     sessionId,
     pairingCode,
-    deviceName: info.deviceName,
-    browser: info.browser,
-    os: info.os,
+    deviceName,
+    browser,
+    os,
     platform: info.platform,
     status: "PENDING",
     approvedByUid: "",
@@ -314,7 +353,7 @@ export type TokenExchangeResult =
   | { ok: true; uid: string }
   | { ok: false; reason: "NOT_CONFIGURED" | "FAILED"; message: string };
 
-function resolveQrAuthEndpoints(): string[] {
+function resolveQrAuthEndpoints(projectId?: string): string[] {
   const endpoints: string[] = [];
   if (QR_AUTH_ENDPOINT) {
     endpoints.push(QR_AUTH_ENDPOINT);
@@ -324,43 +363,49 @@ function resolveQrAuthEndpoints(): string[] {
   if (!isStaticGhPages && !endpoints.includes("/api/exchange-link-token")) {
     endpoints.push("/api/exchange-link-token");
   }
+  const cloudFnUrl = getDefaultQrAuthEndpoint(projectId);
+  if (cloudFnUrl && !endpoints.includes(cloudFnUrl)) {
+    endpoints.push(cloudFnUrl);
+  }
   return endpoints;
 }
 
 export async function tryCompleteQrSignIn(
   auth: Auth,
   sessionId: string,
-  pairingCode: string
+  pairingCode: string,
+  projectId?: string
 ): Promise<TokenExchangeResult> {
-  const endpoints = resolveQrAuthEndpoints();
+  const endpoints = resolveQrAuthEndpoints(projectId);
   if (endpoints.length === 0) {
     return {
       ok: false,
       reason: "NOT_CONFIGURED",
       message:
-        "Telefonunuz bağlantıyı onayladı. Şifresiz QR oturum sunucusu (VITE_QR_AUTH_ENDPOINT) henüz yapılandırılmadığı için tek tıkla Google veya şifrenizle girişi tamamlayın.",
+        "Onay alındı. İlk bağlantıyı güvenli şekilde tamamlamak için Google veya şifrenizle bir kez giriş yapın.",
     };
   }
 
   let sawConfigMissing = false;
+  let sawRealFailure = false;
   for (const endpoint of endpoints) {
     try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, pairingCode }),
-      });
+        signal: controller.signal,
+      }).finally(() => window.clearTimeout(timeoutId));
+
       if (res.status === 404 || res.status === 405 || res.status === 503) {
         sawConfigMissing = true;
         continue;
       }
       if (!res.ok) {
-        return {
-          ok: false,
-          reason: "FAILED",
-          message:
-            "Telefonunuz onayladı ancak QR doğrulama sunucusu oturumu tamamlayamadı. Google veya şifrenizle devam edebilirsiniz.",
-        };
+        sawRealFailure = true;
+        continue;
       }
       const contentType = res.headers.get("content-type") || "";
       if (!contentType.includes("application/json")) {
@@ -369,11 +414,8 @@ export async function tryCompleteQrSignIn(
       }
       const data = (await res.json()) as { customToken?: string; uid?: string };
       if (!data.customToken) {
-        return {
-          ok: false,
-          reason: "FAILED",
-          message: "Geçersiz sunucu yanıtı. Google veya şifrenizle giriş yapın.",
-        };
+        sawRealFailure = true;
+        continue;
       }
       const cred = await signInWithCustomToken(auth, data.customToken);
       return { ok: true, uid: cred.user.uid };
@@ -382,36 +424,79 @@ export async function tryCompleteQrSignIn(
     }
   }
 
+  if (sawRealFailure && !sawConfigMissing) {
+    return {
+      ok: false,
+      reason: "FAILED",
+      message:
+        "Onay süresi doldu veya oturum doğrulanamadı. Lütfen Google ya da şifrenizle giriş yapın.",
+    };
+  }
+
   return {
     ok: false,
-    reason: sawConfigMissing ? "NOT_CONFIGURED" : "FAILED",
+    reason: "NOT_CONFIGURED",
     message:
-      "Telefonunuz bağlantıyı onayladı. Şifresiz QR doğrulama servisine ulaşılamadığı için Google veya şifrenizle girişi tamamlayın.",
+      "Onay alındı. Bu tarayıcıyı hesabınıza bağlamak için Google veya şifrenizle bir kez doğrulayın.",
   };
 }
 
 export function mapAuthError(err: unknown): string {
+  const code = extractErrorCode(err);
   const message = err instanceof Error ? err.message : "";
-  if (message.includes("invalid-credential") || message.includes("wrong-password")) {
+  const combined = `${code} ${message}`;
+
+  if (
+    combined.includes("invalid-credential") ||
+    combined.includes("wrong-password") ||
+    combined.includes("invalid-login-credentials")
+  ) {
     return "E-posta/kullanıcı adı veya şifre hatalı.";
   }
-  if (message.includes("user-not-found")) {
+  if (combined.includes("invalid-email")) {
+    return "Geçersiz e-posta adresi biçimi.";
+  }
+  if (combined.includes("user-not-found")) {
     return "Bu bilgilere sahip bir hesap bulunamadı.";
   }
-  if (message.includes("too-many-requests")) {
+  if (combined.includes("user-disabled")) {
+    return "Bu hesap devre dışı bırakılmış.";
+  }
+  if (combined.includes("too-many-requests")) {
     return "Çok fazla deneme yaptınız. Lütfen biraz bekleyin.";
   }
-  if (message.includes("unauthorized-domain")) {
-    return `Bu alan adı (${window.location.hostname}) Firebase Yetkili Alan Adları listesinde değil. Firebase Console → Authentication → Settings → Authorized domains bölümüne ekleyin.`;
+  if (combined.includes("unauthorized-domain")) {
+    return `Bu alan adı (${window.location.hostname}) web girişi için yetkilendirilmemiş. Firebase Authentication > Authorized domains listesine ekleyin.`;
   }
-  if (message.includes("popup-closed-by-user")) {
+  if (combined.includes("popup-closed-by-user") || combined.includes("cancelled-popup-request")) {
     return "Google giriş penceresi kapatıldı.";
   }
-  if (message.includes("operation-not-allowed")) {
-    return "Bu giriş yöntemi Firebase Authentication ayarlarında henüz etkin değil.";
+  if (combined.includes("popup-blocked")) {
+    return "Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencerelere izin verip tekrar deneyin.";
   }
-  if (message.includes("network-request-failed")) {
-    return "İnternet bağlantısı hatası.";
+  if (combined.includes("operation-not-allowed") || combined.includes("configuration-not-found")) {
+    return "Bu giriş yöntemi Firebase konsolunda henüz etkinleştirilmemiş.";
   }
-  return message || "Giriş yapılırken bir hata oluştu.";
+  if (
+    combined.includes("invalid-api-key") ||
+    combined.includes("api-key-not-valid") ||
+    combined.includes("requests-from-referer")
+  ) {
+    return "Web erişim anahtarı geçersiz veya bu alan adı için kısıtlanmış. Lütfen geçerli bir Web API anahtarı yapılandırın.";
+  }
+  if (combined.includes("network-request-failed") || combined.includes("unavailable")) {
+    return "İnternet bağlantısı hatası. Bağlantınızı kontrol edip tekrar deneyin.";
+  }
+  if (combined.includes("permission-denied")) {
+    return "Erişim reddedildi. Lütfen bilgilerinizi ve cihaz saatinizi kontrol edip tekrar deneyin.";
+  }
+  if (combined.includes("deadline-exceeded")) {
+    return "Sunucu yanıt vermedi. Lütfen tekrar deneyin.";
+  }
+  if (!message || /firebase|firestore/i.test(message)) {
+    return code
+      ? `Giriş yapılırken bir hata oluştu (${code}).`
+      : "Giriş yapılırken bir hata oluştu.";
+  }
+  return message;
 }

@@ -19,11 +19,16 @@ export const ICE_SERVERS: RTCIceServer[] = [
 export const QR_AUTH_ENDPOINT =
   (import.meta.env.VITE_QR_AUTH_ENDPOINT as string | undefined)?.trim() || "";
 
+export function getDefaultQrAuthEndpoint(projectId = DEFAULT_PROJECT_ID): string {
+  return `https://europe-west1-${projectId}.cloudfunctions.net/exchangeWebLinkToken`;
+}
+
 export interface FirebaseBundle {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
   databaseId: string;
+  projectId: string;
 }
 
 let cachedBundle: FirebaseBundle | null = null;
@@ -77,6 +82,23 @@ function readSavedCustomOptions(): FirebaseOptions | null {
   }
 }
 
+export function hasSavedCustomFirebaseOptions(): boolean {
+  try {
+    return Boolean(localStorage.getItem(CUSTOM_CONFIG_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function resetCustomFirebaseOptions() {
+  try {
+    localStorage.removeItem(CUSTOM_CONFIG_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  cachedBundle = null;
+}
+
 export function saveCustomFirebaseOptions(apiKey: string, projectId: string, authDomain?: string) {
   const cleanKey = apiKey.trim();
   const cleanProj = projectId.trim() || DEFAULT_PROJECT_ID;
@@ -121,6 +143,7 @@ export async function initializeFirebaseBundle(): Promise<FirebaseBundle> {
   const auth = getAuth(app);
   const db = getFirestore(app, databaseId);
 
-  cachedBundle = { app, auth, db, databaseId };
+  const resolvedProjectId = options.projectId || DEFAULT_PROJECT_ID;
+  cachedBundle = { app, auth, db, databaseId, projectId: resolvedProjectId };
   return cachedBundle;
 }

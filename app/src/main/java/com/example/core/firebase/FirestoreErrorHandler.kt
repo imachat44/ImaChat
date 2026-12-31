@@ -65,6 +65,7 @@ fun unwrapFirestoreMessage(error: Throwable, fallback: String): String {
         (root is IllegalStateException || root is IllegalArgumentException || root is SecurityException) &&
         msg.isNotBlank() &&
         !msg.contains("Firebase", ignoreCase = true) &&
+        !msg.contains("Firestore", ignoreCase = true) &&
         !msg.contains("Exception", ignoreCase = true)
     return when {
         msg.contains("PERMISSION_DENIED", ignoreCase = true) ->

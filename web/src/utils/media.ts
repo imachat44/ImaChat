@@ -137,7 +137,7 @@ export async function fileToInlineDataUrl(file: File): Promise<string> {
   const url = await readFileAsDataUrl(file);
   if (url.length > MAX_INLINE_MEDIA_CHARS) {
     throw new Error(
-      "Dosya boyutu Firestore eşzamanlı aktarım sınırını (yaklaşık 650 KB) aşıyor. Lütfen daha küçük bir dosya seçin."
+      "Dosya boyutu İmaChat aktarım sınırını (yaklaşık 650 KB) aşıyor. Lütfen daha küçük bir dosya seçin."
     );
   }
   return url;

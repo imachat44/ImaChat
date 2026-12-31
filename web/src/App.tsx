@@ -144,10 +144,10 @@ export default function App() {
             bootFirebase();
           }}
         >
-          <h2 style={{ fontSize: 20, fontWeight: 800 }}>Firebase Bağlantı Bilgileri</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 800 }}>İmaChat Bağlantı Bilgileri</h2>
           <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-            Web uygulamasını tek başına çalıştırmak için Firebase proje kimliğinizi ve herkese açık
-            Web API anahtarınızı girin.
+            İmaChat Web uygulamasını bağlamak için proje kimliğinizi ve herkese açık
+            erişim anahtarınızı girin.
           </p>
           <div className="field">
             <label>Proje ID</label>
@@ -194,6 +194,7 @@ export default function App() {
       <AuthScreen
         auth={bundle.auth}
         db={bundle.db}
+        projectId={bundle.projectId}
         theme={theme}
         onToggleTheme={toggleTheme}
         notice={notice}

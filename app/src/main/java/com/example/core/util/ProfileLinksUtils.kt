@@ -14,6 +14,7 @@ enum class ProfileLinkPlatform(val defaultLabel: String, val accentHex: Long) {
     TIKTOK("TikTok", 0xFF00F2EA),
     X("X / Twitter", 0xFF0F172A),
     GITHUB("GitHub", 0xFF334155),
+    GITHUB("Bağlantı", 0xFF334155),
     LINKEDIN("LinkedIn", 0xFF0A66C2),
     TELEGRAM("Telegram", 0xFF229ED9),
     WHATSAPP("WhatsApp", 0xFF25D366),

@@ -21,9 +21,12 @@ import {
 } from "../services/authService";
 import type { WebLinkSession } from "../types";
 
+import { hasSavedCustomFirebaseOptions, resetCustomFirebaseOptions } from "../firebase";
+
 interface AuthScreenProps {
   auth: Auth;
   db: Firestore;
+  projectId?: string;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   notice?: string | null;
@@ -32,6 +35,7 @@ interface AuthScreenProps {
 export function AuthScreen({
   auth,
   db,
+  projectId,
   theme,
   onToggleTheme,
   notice,
@@ -56,6 +60,7 @@ export function AuthScreen({
   } | null>(null);
 
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const handledApprovalRef = useRef<string | null>(null);
 
   const startNewQrSession = async () => {
@@ -71,9 +76,7 @@ export function AuthScreen({
       setSecondsLeft(300);
       setPendingSessionId(created.sessionId);
     } catch (err) {
-      setError(
-        `QR oturumu oluşturulamadı. ${err instanceof Error && err.message.includes("permission") ? "Güvenlik kurallarını veya cihaz saatini kontrol edin." : "İnternet bağlantınızı kontrol edin."}`
-      );
+      setError(`QR oturumu oluşturulamadı. ${mapAuthError(err)}`);
     } finally {
       setQrLoading(false);
     }
@@ -125,7 +128,8 @@ export function AuthScreen({
           const exchange = await tryCompleteQrSignIn(
             auth,
             updated.sessionId,
-            updated.pairingCode
+            updated.pairingCode,
+            projectId
           );
           if (!exchange.ok) {
             setQrStatusText("");
@@ -138,18 +142,21 @@ export function AuthScreen({
               setIdentifier(updated.approvedByUsername);
             }
           }
+        } else if (updated.status === "EXPIRED") {
+          setSecondsLeft(0);
+          setQrStatusText("QR kodunun süresi doldu. Yeni kod oluşturun.");
         } else if (updated.status === "REVOKED") {
           setQrStatusText("Oturum telefondan iptal edildi.");
           setQrApprovedUser(null);
           setSession(null);
         }
       },
-      () => {
-        setError("QR oturumu dinlenemedi. Kodu yenileyip tekrar deneyin.");
+      (err) => {
+        setError(`QR oturumu dinlenemedi. ${mapAuthError(err)}`);
       }
     );
     return () => unsub();
-  }, [auth, db, session]);
+  }, [auth, db, projectId, session]);
 
   const handlePasswordSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -311,7 +318,24 @@ export function AuthScreen({
               {qrApprovedHint ? (
                 <div className="alert alert-info">{qrApprovedHint}</div>
               ) : null}
-              {error ? <div className="alert alert-error">{error}</div> : null}
+              {error ? (
+                <div className="alert alert-error" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <span>{error}</span>
+                  {hasSavedCustomFirebaseOptions() ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 12.5 }}
+                      onClick={() => {
+                        resetCustomFirebaseOptions();
+                        window.location.reload();
+                      }}
+                    >
+                      Kayıtlı bağlantı ayarını sıfırla
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
 
               <button
                 type="button"
@@ -367,6 +391,7 @@ export function AuthScreen({
               <div className="field">
                 <label htmlFor="auth-password">Şifre</label>
                 <input
+                  ref={passwordInputRef}
                   id="auth-password"
                   className="input"
                   type="password"
@@ -426,7 +451,10 @@ export function AuthScreen({
                   type="button"
                   className="btn btn-secondary"
                   style={{ width: "100%" }}
-                  onClick={() => setMode("password")}
+                  onClick={() => {
+                    setMode("password");
+                    window.setTimeout(() => passwordInputRef.current?.focus(), 60);
+                  }}
                 >
                   <KeyRound size={15} /> Şifre ile Tamamla
                 </button>

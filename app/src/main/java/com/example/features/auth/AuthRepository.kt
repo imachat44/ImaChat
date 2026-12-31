@@ -1043,6 +1043,7 @@ class AuthRepository(
             is FirebaseAuthException -> when (e.errorCode) {
                 "ERROR_OPERATION_NOT_ALLOWED" ->
                     "E-posta/Şifre ile giriş henüz Firebase Console üzerinden etkinleştirilmemiş."
+                    "E-posta/Şifre ile giriş şu anda kullanılamıyor."
                 "ERROR_TOO_MANY_REQUESTS" ->
                     "Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin."
                 "ERROR_NETWORK_REQUEST_FAILED" ->
@@ -1050,6 +1051,13 @@ class AuthRepository(
                 else -> "Kimlik doğrulama işlemi tamamlanamadı. Lütfen bilgilerinizi kontrol edin."
             }
             is FirebaseException -> e.localizedMessage ?: "Bağlantı sırasında bir hata oluştu."
+            is FirebaseException -> e.localizedMessage
+                ?.takeIf { msg ->
+                    msg.isNotBlank() &&
+                        !msg.contains("Firebase", ignoreCase = true) &&
+                        !msg.contains("Firestore", ignoreCase = true)
+                }
+                ?: "Bağlantı sırasında bir hata oluştu."
             else -> e.message ?: "İşlem sırasında beklenmeyen bir hata oluştu."
         }
     }

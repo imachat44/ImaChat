@@ -52,6 +52,7 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_FIRESTORE_DATABASE_ID: 'ai-studio-android-imachat-8124eef1-3768-4ffa-906e-6b52ec438267'
           VITE_QR_AUTH_ENDPOINT: ${{ secrets.VITE_QR_AUTH_ENDPOINT }}
+          VITE_QR_AUTH_ENDPOINT: ${{ secrets.VITE_QR_AUTH_ENDPOINT || 'https://europe-west1-gen-lang-client-0491992153.cloudfunctions.net/exchangeWebLinkToken' }}
         run: npm --prefix web run build
 
       - name: Assemble GitHub Pages site (APK portal + free Web app at /web/)

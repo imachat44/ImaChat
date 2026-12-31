@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MapsUgc
 import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -190,6 +191,7 @@ fun ChatListScreen(
     var showJoinByLinkDialog by rememberSaveable { mutableStateOf(false) }
     var showLockedVault by remember { mutableStateOf(false) }
     var showUnlockVaultDialog by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
 
     val tryUnlockVaultFromSearch: () -> Boolean = {
         val candidate = searchQuery.trim()
@@ -246,6 +248,10 @@ fun ChatListScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        LiveEditableSpot(
+                            key = "appName",
+                            colorRole = LiveColorRole.PRIMARY,
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             LiveEditableSpot(
                                 key = "appName",
@@ -297,6 +303,7 @@ fun ChatListScreen(
                                     }
                                 }
                             }
+                            ImaChatHeaderLogo()
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -357,6 +364,21 @@ fun ChatListScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                            IconButton(onClick = onOpenNotifications) {
+                                Icon(
+                                    imageVector = if (unreadNotificationsCount > 0) {
+                                        Icons.Rounded.NotificationsActive
+                                    } else {
+                                        Icons.Rounded.NotificationsNone
+                                    },
+                                    contentDescription = strings.notificationsTitle,
+                                    tint = if (unreadNotificationsCount > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                             if (unreadNotificationsCount > 0) {
                                 val badgeText = if (unreadNotificationsCount > 99) {
@@ -374,11 +396,14 @@ fun ChatListScreen(
                                         .align(Alignment.TopEnd)
                                         .offset(x = 3.dp, y = (-1).dp)
                                         .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                        .offset(x = (-4).dp, y = 4.dp)
+                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                                         .testTag("notifications_unread_badge")
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     ) {
                                         Text(
                                             text = badgeText,
@@ -386,6 +411,9 @@ fun ChatListScreen(
                                                 fontSize = 11.sp,
                                                 lineHeight = 12.sp,
                                                 fontWeight = FontWeight.ExtraBold
+                                                fontSize = 10.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.Bold
                                             ),
                                             color = Color.White,
                                             maxLines = 1,
@@ -393,6 +421,51 @@ fun ChatListScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showHeaderMenu = true },
+                                modifier = Modifier.testTag("chat_header_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Diğer seçenekler",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showHeaderMenu,
+                                onDismissRequest = { showHeaderMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.newGroupTitle) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GroupAdd,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        showNewGroupSheet = true
+                                    },
+                                    modifier = Modifier.testTag("new_group_button")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Bağlantı ile Gruba Katıl") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Link,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        showJoinByLinkDialog = true
+                                    },
+                                    modifier = Modifier.testTag("join_group_link_button")
+                                )
                             }
                         }
                     }
@@ -465,6 +538,12 @@ fun ChatListScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -494,6 +573,7 @@ fun ChatListScreen(
                                         imageVector = Icons.Rounded.Lock,
                                         contentDescription = "Kilitli sohbetleri aç",
                                         tint = PrimaryBlue.copy(alpha = 0.8f),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -515,6 +595,10 @@ fun ChatListScreen(
                         focusedBorderColor = PrimaryBlue.copy(alpha = 0.7f),
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
                         focusedContainerColor = MaterialTheme.colorScheme.surface
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = PrimaryBlue.copy(alpha = 0.45f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -581,6 +665,7 @@ fun ChatListScreen(
                         }
 
                         // Sleek quick filter strip
+                        // Clean quick filter strip
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -600,6 +685,7 @@ fun ChatListScreen(
                                         selected = effectiveFilter == ChatListFilter.ALL,
                                         onClick = { selectedFilter = ChatListFilter.ALL },
                                         leadingIcon = Icons.Rounded.Forum
+                                        onClick = { selectedFilter = ChatListFilter.ALL }
                                     )
                                 }
                             }
@@ -609,6 +695,7 @@ fun ChatListScreen(
                                     selected = effectiveFilter == ChatListFilter.UNREAD,
                                     onClick = { selectedFilter = ChatListFilter.UNREAD },
                                     leadingIcon = Icons.Rounded.MarkChatUnread
+                                    onClick = { selectedFilter = ChatListFilter.UNREAD }
                                 )
                             }
                             item {
@@ -617,6 +704,7 @@ fun ChatListScreen(
                                     selected = effectiveFilter == ChatListFilter.GROUPS,
                                     onClick = { selectedFilter = ChatListFilter.GROUPS },
                                     leadingIcon = Icons.Rounded.Groups
+                                    onClick = { selectedFilter = ChatListFilter.GROUPS }
                                 )
                             }
                             if (archivedCount > 0) {
@@ -632,6 +720,7 @@ fun ChatListScreen(
                                             selected = effectiveFilter == ChatListFilter.ARCHIVED,
                                             onClick = { selectedFilter = ChatListFilter.ARCHIVED },
                                             leadingIcon = Icons.Rounded.Archive
+                                            onClick = { selectedFilter = ChatListFilter.ARCHIVED }
                                         )
                                     }
                                 }
@@ -724,6 +813,35 @@ fun ChatListScreen(
                                             }
                                         }
                                     }
+                                items(
+                                    items = orderedRooms,
+                                    key = { "room_${it.id}" }
+                                ) { room ->
+                                    val otherUid = if (room.chatType == ChatType.DIRECT.name && room.memberUids != listOf(uid)) {
+                                        room.memberUids.firstOrNull { it != uid }
+                                    } else null
+                                    ChatRoomRow(
+                                        room = room,
+                                        currentUid = uid,
+                                        myProfile = myProfile,
+                                        directoryProfiles = directoryProfiles,
+                                        activeStatusAuthorUids = activeStatusAuthorUids,
+                                        partnerStatusGroup = otherUid?.let { partnerStatusGroups[it] },
+                                        onClick = { onOpenChat(room.id) },
+                                        onOpenUserProfile = onOpenUserProfile,
+                                        onOpenPartnerStatus = onOpenPartnerStatus,
+                                        onEditSelfChat = { showEditSelfChatSheet = true },
+                                        onTogglePin = { chatViewModel.togglePin(room) },
+                                        onToggleArchive = { chatViewModel.toggleArchive(room) },
+                                        onToggleMute = { chatViewModel.toggleMute(room) },
+                                        onDelete = { chatViewModel.hideChat(room.id) },
+                                        onRemoveLeftGroup = { chatViewModel.removeLeftGroupFromList(room) },
+                                        draftText = ChatDraftStore.getDraftFromMap(drafts, uid, room.id)
+                                    )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(start = 82.dp, end = 16.dp)
+                                    )
                                 }
                             }
                         }
@@ -1062,6 +1180,7 @@ private fun ChatFilterPill(
     selected: Boolean,
     onClick: () -> Unit,
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
@@ -1073,6 +1192,7 @@ private fun ChatFilterPill(
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         },
+        color = if (selected) PrimaryBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Box(
@@ -1091,6 +1211,8 @@ private fun ChatFilterPill(
                 )
                 .defaultMinSize(minHeight = 36.dp)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
+                .defaultMinSize(minHeight = 34.dp)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -1113,6 +1235,13 @@ private fun ChatFilterPill(
                     maxLines = 1
                 )
             }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1192,6 +1321,7 @@ private fun ChatRoomRow(
             } else {
                 Color.Transparent
             },
+            color = Color.Transparent,
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
@@ -1220,10 +1350,18 @@ private fun ChatRoomRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                 Box(modifier = Modifier.size(58.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.size(52.dp)) {
                     UserAvatar(
                         photoUrl = photoUrl,
                         displayName = title,
                         size = 58.dp,
+                        size = 52.dp,
                         isOnline = isOnline,
                         hasUnseenStory = partnerHasUnseenStatus,
                         hasSeenStory = partnerHasSeenStatus,
@@ -1241,11 +1379,14 @@ private fun ChatRoomRow(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .size(21.dp)
+                                .size(19.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surface)
+                                .background(MaterialTheme.colorScheme.background)
                                 .padding(1.5.dp)
                                 .clip(CircleShape)
                                 .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                                .background(PrimaryBlue),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1253,6 +1394,7 @@ private fun ChatRoomRow(
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(11.dp)
                             )
                         }
                     } else if (isSelfChat) {
@@ -1260,11 +1402,14 @@ private fun ChatRoomRow(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .size(21.dp)
+                                .size(19.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surface)
+                                .background(MaterialTheme.colorScheme.background)
                                 .padding(1.5.dp)
                                 .clip(CircleShape)
                                 .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue))),
+                                .background(Turquoise),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1272,6 +1417,7 @@ private fun ChatRoomRow(
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(10.dp)
                             )
                         }
                     }
@@ -1329,6 +1475,12 @@ private fun ChatRoomRow(
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Sabitli sohbet",
+                                    tint = PrimaryBlue.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                             if (isMuted) {
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1346,6 +1498,12 @@ private fun ChatRoomRow(
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1432,12 +1590,15 @@ private fun ChatRoomRow(
                                 shadowElevation = 2.dp,
                                 color = Color.Transparent,
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                                color = PrimaryBlue
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minWidth = 23.dp, minHeight = 23.dp)
                                         .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise)))
                                         .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(

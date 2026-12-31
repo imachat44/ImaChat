@@ -10,9 +10,16 @@ interface GoogleServicesJson {
     storage_bucket?: string;
   };
   client?: Array<{
+    client_info?: {
+      android_client_info?: {
+        package_name?: string;
+      };
+    };
     api_key?: Array<{ current_key?: string }>;
   }>;
 }
+
+const TARGET_ANDROID_PACKAGE = "com.aistudio.imachat.qrxmtv";
 
 function loadPublicFirebaseConfigFromRepo(): Record<string, string> | null {
   try {
@@ -21,7 +28,14 @@ function loadPublicFirebaseConfigFromRepo(): Record<string, string> | null {
     const raw = fs.readFileSync(gsPath, "utf8");
     const parsed = JSON.parse(raw) as GoogleServicesJson;
     const projectId = parsed.project_info?.project_id?.trim();
-    const apiKey = parsed.client?.find((c) => c.api_key?.[0]?.current_key)?.api_key?.[0]?.current_key?.trim();
+    const clients = parsed.client || [];
+    const preferredClient =
+      clients.find(
+        (c) =>
+          c.client_info?.android_client_info?.package_name === TARGET_ANDROID_PACKAGE &&
+          c.api_key?.[0]?.current_key
+      ) || clients.find((c) => c.api_key?.[0]?.current_key);
+    const apiKey = preferredClient?.api_key?.[0]?.current_key?.trim();
     if (!projectId || !apiKey) return null;
     return {
       apiKey,

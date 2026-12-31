@@ -163,6 +163,26 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         },
         { merge: true }
       );
+      const deviceSnap = await tx.get(deviceRef);
+      const deviceData: Record<string, unknown> = {
+        deviceId,
+        uid: data.approvedByUid,
+        deviceName: String(data.deviceName || "Web Tarayıcı").slice(0, 80),
+        browser: String(data.browser || "Tarayıcı").slice(0, 60),
+        os: String(data.os || "Bilinmiyor").slice(0, 60),
+        platform: ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB"].includes(String(data.platform))
+          ? String(data.platform)
+          : "WEB",
+        linkMethod: "QR",
+        sessionId,
+        revoked: false,
+        lastActiveAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (!deviceSnap.exists) {
+        deviceData.createdAt = FieldValue.serverTimestamp();
+      }
+      tx.set(deviceRef, deviceData, { merge: true });
 
       return { status: 200, uid: data.approvedByUid, deviceId };
     });
