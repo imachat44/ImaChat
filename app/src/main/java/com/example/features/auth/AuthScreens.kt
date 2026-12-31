@@ -244,7 +244,6 @@ fun AuthScreen(
                 ) {
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Top bar: brand pulse chip + glass language selector pill
                     // Top bar: optional New Year badge + glass language selector pill
                     val newYearBadgeText = if (isNewYearTheme && celebrationBadge?.second == SpecialDayKind.NEW_YEAR) {
                         celebrationBadge.first
@@ -255,62 +254,16 @@ fun AuthScreen(
                         modifier = Modifier
                             .widthIn(max = 520.dp)
                             .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         horizontalArrangement = if (newYearBadgeText != null) Arrangement.SpaceBetween else Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f, fill = false),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                         if (newYearBadgeText != null) {
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = Color.White.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                                 modifier = Modifier.testTag("auth_new_year_badge")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(
-                                                if (isNewYearTheme) MaterialTheme.colorScheme.tertiary else Turquoise,
-                                                RoundedCornerShape(50)
-                                            )
-                                    )
-                                    Text(
-                                        text = strings.appName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            if (isNewYearTheme && celebrationBadge?.second == SpecialDayKind.NEW_YEAR) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                                    modifier = Modifier.testTag("auth_new_year_badge")
-                                ) {
-                                    Text(
-                                        text = celebrationBadge.first,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                    )
-                                }
                                 Text(
                                     text = newYearBadgeText,
                                     style = MaterialTheme.typography.labelMedium,

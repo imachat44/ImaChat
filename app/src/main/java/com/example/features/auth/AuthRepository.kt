@@ -1042,7 +1042,6 @@ class AuthRepository(
                 "Bu bilgilere sahip bir kullanıcı hesabı bulunamadı."
             is FirebaseAuthException -> when (e.errorCode) {
                 "ERROR_OPERATION_NOT_ALLOWED" ->
-                    "E-posta/Şifre ile giriş henüz Firebase Console üzerinden etkinleştirilmemiş."
                     "E-posta/Şifre ile giriş şu anda kullanılamıyor."
                 "ERROR_TOO_MANY_REQUESTS" ->
                     "Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin."
@@ -1050,7 +1049,6 @@ class AuthRepository(
                     "Ağ bağlantısı hatası. İnternet bağlantınızı kontrol edin."
                 else -> "Kimlik doğrulama işlemi tamamlanamadı. Lütfen bilgilerinizi kontrol edin."
             }
-            is FirebaseException -> e.localizedMessage ?: "Bağlantı sırasında bir hata oluştu."
             is FirebaseException -> e.localizedMessage
                 ?.takeIf { msg ->
                     msg.isNotBlank() &&

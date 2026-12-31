@@ -209,7 +209,6 @@
           }
         })
         .catch(function () {
-          if (!type) meta.textContent = 'Sürüm bilgisi şu anda alınamadı. GitHub Releases sayfasını kontrol edin.';
           if (!type) meta.textContent = 'Sürüm bilgisi şu anda alınamadı. Lütfen daha sonra tekrar deneyin.';
           downloadBtn.textContent = 'Sürüm bilgisi alınamadı';
         });

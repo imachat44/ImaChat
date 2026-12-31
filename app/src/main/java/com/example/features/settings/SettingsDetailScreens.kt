@@ -1236,7 +1236,6 @@ private fun SecuritySettingsContent(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text("Bu cihazda @${account?.username ?: "-"} oturumu aktif.", style = MaterialTheme.typography.bodyMedium)
-        Text("Kimlik Yöntemi: E-posta ve Şifre (Firebase Auth)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Kimlik Yöntemi: E-posta ve Şifre (İmaChat)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
@@ -1471,7 +1470,6 @@ private fun HelpSupportContent(
             text = {
                 Text(
                     "İmaChat, e-posta ve kullanıcı adı bilgilerinizi yalnızca güvenli kimlik doğrulama için işler. " +
-                        "Sohbetler ve özel hesap verileri yalnızca yetkili katılımcılara erişilebilir olacak şekilde Firestore güvenlik kurallarıyla korunur."
                         "Sohbetler ve özel hesap verileri yalnızca yetkili katılımcılara erişilebilir olacak şekilde İmaChat güvenlik kurallarıyla korunur."
                 )
             },

@@ -143,26 +143,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         .doc(data.approvedByUid)
         .collection("linked_devices")
         .doc(deviceId);
-      tx.set(
-        deviceRef,
-        {
-          deviceId,
-          uid: data.approvedByUid,
-          deviceName: String(data.deviceName || "Web Tarayıcı").slice(0, 80),
-          browser: String(data.browser || "Tarayıcı").slice(0, 60),
-          os: String(data.os || "Bilinmiyor").slice(0, 60),
-          platform: ["WEB", "DESKTOP", "TABLET", "MOBILE_WEB"].includes(String(data.platform))
-            ? String(data.platform)
-            : "WEB",
-          linkMethod: "QR",
-          sessionId,
-          revoked: false,
-          createdAt: FieldValue.serverTimestamp(),
-          lastActiveAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
       const deviceSnap = await tx.get(deviceRef);
       const deviceData: Record<string, unknown> = {
         deviceId,

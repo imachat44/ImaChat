@@ -263,7 +263,6 @@ fun ProfileLinksEditorSection(
     val canAddMore = links.size < ProfileLinksUtils.MAX_LINKS_COUNT && usedChars < ProfileLinksUtils.MAX_SERIALIZED_LENGTH - 6
 
     val quickLabelSuggestions = remember {
-        listOf("Web", "Instagram", "YouTube", "TikTok", "X", "GitHub", "Telegram")
         listOf("Web", "Instagram", "YouTube", "TikTok", "X", "Telegram")
     }
 
