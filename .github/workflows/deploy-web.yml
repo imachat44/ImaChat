@@ -67,10 +67,19 @@ jobs:
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 
+      - name: Verify GitHub Pages output
+        run: |
+          test -d _site
+          test -f _site/.nojekyll
+          test -n "$(find _site -type f -print -quit)"
+          echo "GitHub Pages output is ready."
+
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: '_site'
+          retention-days: 1
 
       - name: Deploy to GitHub Pages (Free)
         id: deployment
