@@ -44,12 +44,9 @@ jobs:
 
       - name: Build İmaChat Web
         env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0491992153.firebaseapp.com' }}
-          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0491992153' }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || 'gen-lang-client-0491992153.firebasestorage.app' }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '140458221589' }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          # Firebase web config is loaded from web/vite.config.ts and the existing
+          # Android google-services.json in this same Firebase project. This avoids
+          # stale GitHub Secrets overriding the correct public web configuration.
           VITE_FIRESTORE_DATABASE_ID: 'ai-studio-android-imachat-8124eef1-3768-4ffa-906e-6b52ec438267'
           VITE_QR_AUTH_ENDPOINT: ${{ secrets.VITE_QR_AUTH_ENDPOINT }}
         run: npm --prefix web run build
