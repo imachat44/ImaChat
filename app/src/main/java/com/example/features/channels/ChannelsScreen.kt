@@ -323,6 +323,7 @@ fun ChannelsScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = if (isDarkBg) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = if (isDarkBg) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
