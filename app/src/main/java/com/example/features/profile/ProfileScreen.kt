@@ -2383,7 +2383,6 @@ fun OtherUserProfileScreen(
         targetPrivate = target.privateAccount,
         isFollowing = isFollowing
     ).collectAsStateWithLifecycle(emptyList())
-    val mutualFollowersCount = visibleTargetFollowers.count { it.followerUid in myFollowingUids }
 
     var showReportDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
@@ -2770,15 +2769,6 @@ fun OtherUserProfileScreen(
                                     icon = Icons.Rounded.PeopleOutline,
                                     liveEditKey = "following",
                                     onClick = { openFollowListsSheet(1) }
-                                )
-                            )
-                            add(
-                                ProfileStatItem(
-                                    count = mutualFollowersCount,
-                                    label = "Ortak",
-                                    accentColor = Color.White,
-                                    icon = Icons.Rounded.Handshake,
-                                    onClick = { openFollowListsSheet(0) }
                                 )
                             )
                         }

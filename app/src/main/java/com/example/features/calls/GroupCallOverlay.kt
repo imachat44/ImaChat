@@ -364,7 +364,6 @@ fun GroupCallOverlay(
                             // Keep call actions clear of system navigation/gesture areas on
                             // short devices and OEMs with taller navigation bars.
                             vertical = if (isCompactCallHeight) 6.dp else 10.dp
-                        ),
                         )
                         .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.SpaceBetween,

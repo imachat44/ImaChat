@@ -8,10 +8,6 @@ const DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID ||
   "ai-studio-android-imachat-8124eef1-3768-4ffa-906e-6b52ec438267";
 
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
 const ALLOWED_ORIGINS = Array.from(
   new Set([
     "https://imachat44.github.io",
@@ -30,10 +26,6 @@ const db = getFirestore(DATABASE_ID);
 
 function setCors(req, res) {
   const origin = req.headers.origin || "";
-  if (
-    origin &&
-    (ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes(origin))
-  ) {
   if (origin && ALLOWED_ORIGINS.includes(origin)) {
     res.set("Access-Control-Allow-Origin", origin);
     res.set("Vary", "Origin");
@@ -111,11 +103,6 @@ exports.exchangeWebLinkToken = onRequest(
         if (data.status !== "APPROVED" || !data.approvedByUid) {
           return { status: 409, error: "SESSION_NOT_APPROVED" };
         }
-
-        tx.update(ref, {
-          status: "COMPLETED",
-          updatedAt: FieldValue.serverTimestamp(),
-        });
 
         const deviceRef = db
           .collection("users")

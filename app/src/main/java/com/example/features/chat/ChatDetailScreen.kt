@@ -5322,7 +5322,6 @@ fun ChatDetailScreen(
         var activePageZoomed by remember(activeUrl, currentPageIndex) { mutableStateOf(false) }
 
         Dialog(
-            onDismissRequest = { previewImageState = null },
             onDismissRequest = dismissImageViewer,
             properties = nonDismissingDialogProperties(
                 usePlatformDefaultWidth = false,
@@ -5333,7 +5332,6 @@ fun ChatDetailScreen(
                 lightStatusBars = false,
                 lightNavigationBars = false
             )
-            DialogImeBackHandler(onDismiss = { previewImageState = null })
             DialogImeBackHandler(onDismiss = dismissImageViewer)
             BoxWithConstraints(
                 modifier = Modifier
@@ -5592,7 +5590,6 @@ fun ChatDetailScreen(
                         }
                     }
                     Surface(
-                        onClick = { previewImageState = null },
                         onClick = dismissImageViewer,
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.58f),
@@ -5705,7 +5702,6 @@ fun ChatDetailScreen(
                 initialIndex = resolvedInitialIndex,
                 albumCaption = "",
                 isDownloading = isDownloadingMedia,
-                onDismiss = { viewerAlbumState = null },
                 onDismiss = {
                     viewerAlbumState = null
                     if (returnToDetailsAfterMediaViewer) {
@@ -5740,7 +5736,6 @@ fun ChatDetailScreen(
         InAppVideoPlayerDialog(
             videoUrl = videoUrl,
             videoTitle = videoTitle,
-            onDismiss = { previewVideoState = null },
             onDismiss = {
                 previewVideoState = null
                 if (returnToDetailsAfterMediaViewer) {
