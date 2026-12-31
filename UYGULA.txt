@@ -1,0 +1,39 @@
+ImaChat 2.4.0 tam yama
+======================
+
+Orijinal ImaChat-main üzerine kopyala:
+
+version.properties -> ImaChat-main/version.properties
+docs/BUILD_APK_2.4.0.md -> ImaChat-main/BUILD_APK_2.4.0.md
+AndroidManifest.xml -> ImaChat-main/app/src/main/AndroidManifest.xml
+functions/index.js -> ImaChat-main/functions/index.js
+
+ui/PhotoAlbumComponents.kt
+  -> app/src/main/java/com/example/ui/components/PhotoAlbumComponents.kt
+
+profile/*.kt
+  -> app/src/main/java/com/example/features/profile/
+
+chat/*.kt
+  -> app/src/main/java/com/example/features/chat/
+
+navigation/AppNavigation.kt
+  -> app/src/main/java/com/example/navigation/AppNavigation.kt
+
+auth/*.kt
+  -> app/src/main/java/com/example/features/auth/
+
+core/model/Models.kt
+  -> app/src/main/java/com/example/core/model/Models.kt
+
+core/util/*
+  -> app/src/main/java/com/example/core/util/
+
+core/notifications/BootCompletedReceiver.kt
+  -> app/src/main/java/com/example/core/notifications/BootCompletedReceiver.kt
+
+StatusComposerComponents.kt
+  -> app/src/main/java/com/example/features/status/StatusComposerComponents.kt
+
+Sync + Rebuild.
+Cloud Function deploy: cd functions && firebase deploy --only functions:purgeExpiredClosedAccounts
