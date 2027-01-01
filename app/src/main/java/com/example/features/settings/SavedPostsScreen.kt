@@ -81,7 +81,6 @@ fun SavedPostsScreen(
     availableChats: List<ChatRoom>,
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
-    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onOpenUserProfile: (String) -> Unit,
     onBack: () -> Unit,
     isOfficialImaChat: Boolean = false,
@@ -297,15 +296,6 @@ fun SavedPostsScreen(
                                     profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
                                 }
                             },
-                            onAddToStoryClick = if (onAddPostToStory != null) {
-                                {
-                                    if (activePost.allowShare || isOwner) {
-                                        onAddPostToStory(activePost)
-                                    } else {
-                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
-                                    }
-                                }
-                            } else null,
                             onSaveClick = { profileViewModel.toggleSavePost(activePost) },
                             onTogglePinClick = if (isOwner) {
                                 { profileViewModel.togglePostPin(activePost) }
@@ -426,12 +416,6 @@ fun SavedPostsScreen(
                     }
                 }
             },
-            onShareToStory = if (onAddPostToStory != null) {
-                {
-                    shareSheetPost = null
-                    onAddPostToStory(effectivePost)
-                }
-            } else null,
             onSystemShare = {
                 val postUrl = PostShareLinkUtils.buildPostUrl(effectivePost.id)
                 if (postUrl.isNotBlank()) {

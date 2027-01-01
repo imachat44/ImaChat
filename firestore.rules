@@ -400,11 +400,14 @@ service cloud.firestore {
           (!('locationLive' in data) || data.locationLive == null || data.locationLive is bool) &&
           (!('locationActive' in data) || data.locationActive == null || data.locationActive is bool) &&
           (!('locationExpiresAt' in data) || data.locationExpiresAt == null || data.locationExpiresAt is timestamp)
+        ) : (t == 'SYSTEM' ? (
+          isValidOptionalString(data, 'systemEventType', 40) &&
+          (!('adminsOnly' in data) || data.adminsOnly == null || data.adminsOnly is bool)
         ) : (
           isValidOptionalString(data, 'mediaUrl', 900000) &&
           isValidOptionalString(data, 'mediaName', 150) &&
           (!('mediaDurationSec' in data) || data.mediaDurationSec == null || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 3600))
-        ))))));
+        )))))));
     }
 
     function isValidMessage(data) {
@@ -431,14 +434,15 @@ service cloud.firestore {
                'sharedProfilePhotoUrl', 'sharedProfileBio',
                'reactions', 'deliveredToUids', 'deliveredAtBy',
                'readByUids', 'readAtBy', 'starredByUids', 'deletedForUids',
-               'deletedForEveryone', 'edited', 'createdAt', 'updatedAt'
+               'deletedForEveryone', 'edited', 'systemEventType', 'adminsOnly',
+               'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.chatId) &&
              isValidId(data.senderId) &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
              data.text is string && data.text.size() <= 4000 &&
-             data.messageType in ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO', 'FILE', 'POLL', 'LOCATION', 'GIF', 'STATUS_SHARE', 'STATUS_REPLY', 'POST_SHARE', 'PROFILE_SHARE', 'CALL'] &&
+             data.messageType in ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO', 'FILE', 'POLL', 'LOCATION', 'GIF', 'STATUS_SHARE', 'STATUS_REPLY', 'POST_SHARE', 'PROFILE_SHARE', 'CALL', 'SYSTEM'] &&
              isValidOptionalString(data, 'replyToMessageId', 128) &&
              isValidOptionalString(data, 'replyToText', 300) &&
              isValidOptionalString(data, 'replyToSenderName', 60) &&
@@ -710,13 +714,18 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'uid', 'status', 'reason', 'durationLabel',
-               'suspendedUntil', 'updatedByUid', 'updatedByUsername', 'updatedAt'
+               'suspendedUntil', 'deletedAt', 'purgeAfter', 'purged', 'purgedAt',
+               'updatedByUid', 'updatedByUsername', 'updatedAt'
              ]) &&
              isValidId(data.uid) &&
              data.status in ['ACTIVE', 'SUSPENDED', 'DELETED'] &&
              data.reason is string && data.reason.size() <= 300 &&
              data.durationLabel is string && data.durationLabel.size() <= 40 &&
              (!('suspendedUntil' in data) || data.suspendedUntil == null || data.suspendedUntil is timestamp) &&
+             (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp) &&
+             (!('purgeAfter' in data) || data.purgeAfter == null || data.purgeAfter is timestamp) &&
+             (!('purged' in data) || data.purged == null || data.purged is bool) &&
+             (!('purgedAt' in data) || data.purgedAt == null || data.purgedAt is timestamp) &&
              (data.status != 'SUSPENDED' || (
                (data.durationLabel == 'Sınırsız' && (!('suspendedUntil' in data) || data.suspendedUntil == null)) ||
                ('suspendedUntil' in data &&
@@ -1299,13 +1308,28 @@ service cloud.firestore {
                exists(/databases/$(database)/documents/chats/$(chatId)) &&
                request.auth.uid in chatData.memberUids &&
                (chatData.get('onlyAdminsCanMessage', false) != true ||
-                request.auth.uid in chatData.adminUids) &&
+                request.auth.uid in chatData.adminUids ||
+                (msg.messageType == 'SYSTEM' && chatData.chatType == 'GROUP')) &&
                isValidMessage(msg);
       }
 
+      function isActiveChatMemberForRead() {
+        let chatDoc = get(/databases/$(database)/documents/chats/$(chatId));
+        return exists(/databases/$(database)/documents/chats/$(chatId)) &&
+               (
+                 request.auth.uid in chatDoc.data.memberUids ||
+                 (chatDoc.data.chatType == 'GROUP' &&
+                  request.auth.uid in chatDoc.data.get('leftMemberUids', []))
+               );
+      }
+
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids &&
+                      isActiveChatMemberForRead();
+        allow list: if isSignedIn() && isValidId(chatId) &&
+                       request.auth.uid in existing().memberUids &&
+                       isActiveChatMemberForRead();
         allow create: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&

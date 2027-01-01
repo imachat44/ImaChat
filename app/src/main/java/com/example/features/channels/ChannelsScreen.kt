@@ -139,7 +139,6 @@ fun ChannelsScreen(
     showPostsSection: Boolean = true,
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
-    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onModeratePost: ((ProfilePost) -> Unit)? = null
 ) {
@@ -306,7 +305,6 @@ fun ChannelsScreen(
                     directoryProfiles = directoryProfiles,
                     onSharePostToChat = onSharePostToChat,
                     onSharePostToUser = onSharePostToUser,
-                    onAddPostToStory = onAddPostToStory,
                     onInspectUserProfile = onInspectUserProfile,
                     isOfficialImaChat = isOfficialImaChat,
                     onModeratePost = onModeratePost,

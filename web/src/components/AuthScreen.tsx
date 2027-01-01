@@ -21,7 +21,12 @@ import {
 } from "../services/authService";
 import type { WebLinkSession } from "../types";
 
-import { hasSavedCustomFirebaseOptions, resetCustomFirebaseOptions } from "../firebase";
+import {
+  DEFAULT_PROJECT_ID,
+  hasSavedCustomFirebaseOptions,
+  resetCustomFirebaseOptions,
+  saveCustomFirebaseOptions,
+} from "../firebase";
 
 interface AuthScreenProps {
   auth: Auth;
@@ -47,6 +52,8 @@ export function AuthScreen({
   const [qrStatusText, setQrStatusText] = useState<string>("");
   const [qrApprovedHint, setQrApprovedHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showApiKeyOverride, setShowApiKeyOverride] = useState(false);
+  const [overrideApiKey, setOverrideApiKey] = useState("");
   const [pendingSessionId, setPendingSessionId] = useState<string | undefined>(undefined);
 
   const [identifier, setIdentifier] = useState("");
@@ -321,6 +328,50 @@ export function AuthScreen({
               {error ? (
                 <div className="alert alert-error" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <span>{error}</span>
+                  {/anahtar|kısıtlanmış|invalid-api-key|api-key/i.test(error) ? (
+                    showApiKeyOverride ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                        <input
+                          type="text"
+                          className="input"
+                          placeholder="Web API Anahtarı (AIza...)"
+                          value={overrideApiKey}
+                          onChange={(e) => setOverrideApiKey(e.target.value)}
+                        />
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: "6px 12px", fontSize: 12.5 }}
+                            onClick={() => {
+                              if (!overrideApiKey.trim()) return;
+                              saveCustomFirebaseOptions(overrideApiKey, projectId || DEFAULT_PROJECT_ID);
+                              window.location.reload();
+                            }}
+                          >
+                            Kaydet ve Yenile
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: "6px 12px", fontSize: 12.5 }}
+                            onClick={() => setShowApiKeyOverride(false)}
+                          >
+                            İptal
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ alignSelf: "flex-start", padding: "6px 12px", fontSize: 12.5 }}
+                        onClick={() => setShowApiKeyOverride(true)}
+                      >
+                        Web API Anahtarını Güncelle
+                      </button>
+                    )
+                  ) : null}
                   {hasSavedCustomFirebaseOptions() ? (
                     <button
                       type="button"

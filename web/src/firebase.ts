@@ -1,4 +1,4 @@
-import { initializeApp, type FirebaseApp, type FirebaseOptions } from "firebase/app";
+import { getApp, getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 
@@ -32,6 +32,7 @@ export interface FirebaseBundle {
 }
 
 let cachedBundle: FirebaseBundle | null = null;
+let pendingBundlePromise: Promise<FirebaseBundle> | null = null;
 
 function sanitizeOptions(raw: Partial<FirebaseOptions> | null | undefined): FirebaseOptions | null {
   const apiKey = typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "";
@@ -97,6 +98,7 @@ export function resetCustomFirebaseOptions() {
     // ignore storage errors
   }
   cachedBundle = null;
+  pendingBundlePromise = null;
 }
 
 export function saveCustomFirebaseOptions(apiKey: string, projectId: string, authDomain?: string) {
@@ -107,9 +109,11 @@ export function saveCustomFirebaseOptions(apiKey: string, projectId: string, aut
     projectId: cleanProj,
     authDomain: authDomain?.trim() || `${cleanProj}.firebaseapp.com`,
     storageBucket: `${cleanProj}.firebasestorage.app`,
+    messagingSenderId: "140458221589",
   };
   localStorage.setItem(CUSTOM_CONFIG_STORAGE_KEY, JSON.stringify(payload));
   cachedBundle = null;
+  pendingBundlePromise = null;
 }
 
 async function fetchHostingOptions(): Promise<FirebaseOptions | null> {
@@ -125,25 +129,36 @@ async function fetchHostingOptions(): Promise<FirebaseOptions | null> {
 
 export async function initializeFirebaseBundle(): Promise<FirebaseBundle> {
   if (cachedBundle) return cachedBundle;
+  if (pendingBundlePromise) return pendingBundlePromise;
 
-  const options =
-    readEnvOptions() ||
-    readBuildTimeOptions() ||
-    readSavedCustomOptions() ||
-    (await fetchHostingOptions());
-  if (!options) {
-    throw new Error("FIREBASE_CONFIG_MISSING");
+  pendingBundlePromise = (async () => {
+    const options =
+      readEnvOptions() ||
+      readSavedCustomOptions() ||
+      readBuildTimeOptions() ||
+      (await fetchHostingOptions());
+    if (!options) {
+      throw new Error("FIREBASE_CONFIG_MISSING");
+    }
+
+    const databaseId =
+      (import.meta.env.VITE_FIRESTORE_DATABASE_ID as string | undefined)?.trim() ||
+      DEFAULT_DATABASE_ID;
+
+    const app = getApps().length > 0 ? getApp() : initializeApp(options);
+    const auth = getAuth(app);
+    const db = getFirestore(app, databaseId);
+
+    const resolvedProjectId = options.projectId || DEFAULT_PROJECT_ID;
+    const bundle: FirebaseBundle = { app, auth, db, databaseId, projectId: resolvedProjectId };
+    cachedBundle = bundle;
+    return bundle;
+  })();
+
+  try {
+    return await pendingBundlePromise;
+  } catch (err) {
+    pendingBundlePromise = null;
+    throw err;
   }
-
-  const databaseId =
-    (import.meta.env.VITE_FIRESTORE_DATABASE_ID as string | undefined)?.trim() ||
-    DEFAULT_DATABASE_ID;
-
-  const app = initializeApp(options);
-  const auth = getAuth(app);
-  const db = getFirestore(app, databaseId);
-
-  const resolvedProjectId = options.projectId || DEFAULT_PROJECT_ID;
-  cachedBundle = { app, auth, db, databaseId, projectId: resolvedProjectId };
-  return cachedBundle;
 }

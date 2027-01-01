@@ -361,38 +361,28 @@ fun PhotoAlbumUploadBubble(
                 .testTag("photo_album_upload_bubble_${upload.albumId}")
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (hasFailure) {
+                if (hasFailure) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.ErrorOutline,
                             contentDescription = null,
                             tint = ErrorRed,
                             modifier = Modifier.size(18.dp)
                         )
-                    } else {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = PrimaryBlue,
-                            modifier = Modifier.size(16.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${upload.failedCount}/${upload.totalCount} fotoğraf yüklenemedi",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ErrorRed,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = when {
-                            hasFailure -> "${upload.failedCount}/${upload.totalCount} fotoğraf yüklenemedi"
-                            else -> "${upload.uploadedCount}/${upload.totalCount} fotoğraf yükleniyor..."
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasFailure) ErrorRed else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
 
                 LinearProgressIndicator(
                     progress = { upload.progressFraction },

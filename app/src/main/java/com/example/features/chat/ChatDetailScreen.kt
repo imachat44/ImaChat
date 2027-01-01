@@ -306,6 +306,8 @@ fun ChatDetailScreen(
     onOpenPartnerStatus: (String) -> Unit = {},
     onOpenGroupInviteLink: (String) -> Unit = {},
     onBlockUser: (PublicProfile) -> Unit,
+    isOtherBlockedByMe: Boolean = false,
+    onUnblockUser: ((PublicProfile) -> Unit)? = null,
     onReport: (String, String, String, String) -> Unit,
     onStartVoiceCall: ((PublicProfile) -> Unit)? = null,
     onStartVideoCall: ((PublicProfile) -> Unit)? = null,
@@ -381,8 +383,14 @@ fun ChatDetailScreen(
 
     val isDirectChat = room?.chatType == ChatType.DIRECT.name && !isSelfChat
     val isGroupChat = room?.chatType == ChatType.GROUP.name
+    var wasGroupMemberInSession by remember(chatId) { mutableStateOf(false) }
+    if (isGroupChat && uid in room.memberUids) {
+        wasGroupMemberInSession = true
+    }
+    val isKickedFromGroup = (isGroupChat && uid !in room.memberUids && uid !in room.leftMemberUids) ||
+        (wasGroupMemberInSession && room == null)
     val isLeftGroupMember = isGroupChat && uid !in room.memberUids && uid in room.leftMemberUids
-    val isGroupAdmin = room != null && uid in room.adminUids && !isLeftGroupMember
+    val isGroupAdmin = room != null && uid in room.adminUids && !isLeftGroupMember && !isKickedFromGroup
     val isFollowingOther = otherProfile != null && otherProfile.uid in myFollowingUids
     val effectiveWhoCanMessage = when {
         otherProfile == null -> "EVERYONE"
@@ -397,8 +405,8 @@ fun ChatDetailScreen(
     val isPrivateDirectNotice = isDirectChat && otherProfile?.privateAccount == true
     val isGroupMessagingBlocked = isGroupChat && room.onlyAdminsCanMessage && !isGroupAdmin
     val onlyAdminsCanPin = isGroupChat && com.example.core.util.ChatPinUtils.parseOnlyAdminsCanPin(room.groupDescription)
-    val canPinMessages = room != null && !isLeftGroupMember && (!onlyAdminsCanPin || isGroupAdmin)
-    val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked && !isLeftGroupMember
+    val canPinMessages = room != null && !isLeftGroupMember && !isKickedFromGroup && (!onlyAdminsCanPin || isGroupAdmin)
+    val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked && !isLeftGroupMember && !isKickedFromGroup
 
     val scope = rememberCoroutineScope()
     var inputText by rememberSaveable(uid, chatId) {
@@ -445,7 +453,6 @@ fun ChatDetailScreen(
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var showDetailsAndMediaDialog by remember { mutableStateOf(false) }
     var detailsMediaInitialTab by remember { mutableStateOf(0) }
-    var returnToDetailsAfterMediaViewer by remember { mutableStateOf(false) }
     val chatLockEnabled by com.example.core.util.AppAndChatLockStore.chatLockEnabledFlow.collectAsStateWithLifecycle()
     val chatLockType by com.example.core.util.AppAndChatLockStore.chatLockTypeFlow.collectAsStateWithLifecycle()
     val lockedChatIds by com.example.core.util.AppAndChatLockStore.lockedChatIdsFlow.collectAsStateWithLifecycle()
@@ -509,8 +516,20 @@ fun ChatDetailScreen(
 
     val listState = rememberLazyListState()
     val allMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    val groupActivityEvents = remember(allMessages) {
+        allMessages
+            .filter { it.messageType == MessageType.SYSTEM.name }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+    }
+    val chatFeedMessages = remember(allMessages, isGroupAdmin) {
+        allMessages.filter {
+            it.messageType != MessageType.SYSTEM.name || !it.adminsOnly || isGroupAdmin
+        }
+    }
     val pinnedMessages = remember(allMessages) {
-        com.example.core.util.ChatPinUtils.extractPinnedMessages(allMessages)
+        com.example.core.util.ChatPinUtils.extractPinnedMessages(
+            allMessages.filter { it.messageType != MessageType.SYSTEM.name }
+        )
     }
     var activePinnedIndex by remember(chatId) { mutableStateOf(0) }
     val latestPinnedId = pinnedMessages.firstOrNull()?.id
@@ -524,9 +543,9 @@ fun ChatDetailScreen(
     LaunchedEffect(latestPinnedId) {
         activePinnedIndex = 0
     }
-    val filteredMessages = remember(allMessages, messageSearchQuery, selectedSearchDateMillis) {
+    val filteredMessages = remember(chatFeedMessages, messageSearchQuery, selectedSearchDateMillis) {
         ChatMessageSearchHelper.filterMessages(
-            messages = allMessages,
+            messages = chatFeedMessages,
             query = messageSearchQuery,
             selectedUtcDateMillis = selectedSearchDateMillis
         )
@@ -547,9 +566,9 @@ fun ChatDetailScreen(
             timestampProvider = { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
         )
     }
-    val allGroupedMessages = remember(allMessages) {
+    val allGroupedMessages = remember(chatFeedMessages) {
         MediaAlbumMeta.groupItems(
-            items = allMessages,
+            items = chatFeedMessages,
             idProvider = { it.id },
             mediaNameProvider = { it.mediaName },
             isEligibleForAlbum = { msg ->
@@ -564,7 +583,11 @@ fun ChatDetailScreen(
         )
     }
     val starredMessages = remember(allMessages, uid) {
-        allMessages.filter { uid in it.starredByUids && !it.deletedForEveryone }
+        allMessages.filter {
+            it.messageType != MessageType.SYSTEM.name &&
+                uid in it.starredByUids &&
+                !it.deletedForEveryone
+        }
     }
     val sharedPhotos = remember(allMessages) { extractSharedPhotos(allMessages) }
     val sharedVideos = remember(allMessages) { extractSharedVideos(allMessages) }
@@ -931,7 +954,9 @@ fun ChatDetailScreen(
         (partnerStatusGroup == null && isDirectChat && otherUid != null && otherUid in activeStatusAuthorUids)
     val partnerHasSeenStatus = partnerStatusGroup != null && !partnerStatusGroup.hasUnseen
     val headerSubtitle = when {
+        isKickedFromGroup -> "Bu gruptan çıkarıldınız"
         isLeftGroupMember -> "Gruptan ayrıldınız • Salt okunur"
+        isOtherBlockedByMe && isDirectChat -> "Engellediğiniz kişi"
         othersTyping -> strings.typing
         isSelfChat -> strings.selfChatSubtitle
         room?.chatType == ChatType.GROUP.name -> "${room.memberUids.size} üye • Bilgi için dokunun"
@@ -941,7 +966,7 @@ fun ChatDetailScreen(
         }
         else -> ""
     }
-    val isOtherOnline = isDirectChat && MentionAndPresenceUtils.isProfileActiveNow(otherProfile) && !othersTyping
+    val isOtherOnline = isDirectChat && !isOtherBlockedByMe && MentionAndPresenceUtils.isProfileActiveNow(otherProfile) && !othersTyping
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -1313,13 +1338,14 @@ fun ChatDetailScreen(
                                     leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, tint = PrimaryBlue) },
                                     onClick = { showTopMenu = false; showStarredSheet = true }
                                 )
-                                if (allMessages.isNotEmpty()) {
+                                val selectableMessages = chatFeedMessages.filter { it.messageType != MessageType.SYSTEM.name }
+                                if (selectableMessages.isNotEmpty()) {
                                     DropdownMenuItem(
                                         text = { Text(strings.selectMessages) },
                                         leadingIcon = { Icon(Icons.Rounded.CheckCircleOutline, contentDescription = null) },
                                         onClick = {
                                             showTopMenu = false
-                                            allMessages.lastOrNull()?.let { selectedMessageIds = setOf(it.id) }
+                                            selectableMessages.lastOrNull()?.let { selectedMessageIds = setOf(it.id) }
                                         }
                                     )
                                 }
@@ -1395,11 +1421,19 @@ fun ChatDetailScreen(
                                         leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = PrimaryBlue) },
                                         onClick = { showTopMenu = false; onOpenUserProfile(otherProfile.uid) }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Kullanıcıyı Engelle") },
-                                        leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) },
-                                        onClick = { showTopMenu = false; onBlockUser(otherProfile) }
-                                    )
+                                    if (isOtherBlockedByMe && onUnblockUser != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Engeli Kaldır", color = PrimaryBlue) },
+                                            leadingIcon = { Icon(Icons.Rounded.LockOpen, contentDescription = null, tint = PrimaryBlue) },
+                                            onClick = { showTopMenu = false; onUnblockUser(otherProfile) }
+                                        )
+                                    } else {
+                                        DropdownMenuItem(
+                                            text = { Text("Kullanıcıyı Engelle") },
+                                            leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) },
+                                            onClick = { showTopMenu = false; onBlockUser(otherProfile) }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Kullanıcıyı Raporla") },
                                         leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null) },
@@ -1442,7 +1476,52 @@ fun ChatDetailScreen(
                 thickness = 0.8.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
             )
-            AnimatedVisibility(visible = showSearchBar) {
+            if (isOtherBlockedByMe && isDirectChat) {
+                Surface(
+                    color = ErrorRed.copy(alpha = 0.12f),
+                    border = BorderStroke(0.8.dp, ErrorRed.copy(alpha = 0.30f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_blocked_person_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = "Engellediğiniz kişi",
+                            tint = ErrorRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Engellediğiniz kişi",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = ErrorRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (otherProfile != null && onUnblockUser != null) {
+                            TextButton(
+                                onClick = { onUnblockUser(otherProfile) },
+                                modifier = Modifier.testTag("chat_unblock_person_button")
+                            ) {
+                                Text(
+                                    text = "Engeli Kaldır",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ErrorRed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!isKickedFromGroup) {
+                AnimatedVisibility(visible = showSearchBar) {
                 val filteredCount = if (messagesState is UiState.Success) {
                     ChatMessageSearchHelper.filterMessages(
                         messages = (messagesState as UiState.Success<List<ChatMessage>>).data,
@@ -1579,8 +1658,9 @@ fun ChatDetailScreen(
                     }
                 }
             }
+            }
 
-            if (isGroupChat && activeGroupCall != null && onJoinGroupCall != null && !isLeftGroupMember) {
+            if (isGroupChat && activeGroupCall != null && onJoinGroupCall != null && !isLeftGroupMember && !isKickedFromGroup) {
                 val isGroupVideo = activeGroupCall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                 val callGradient = if (isGroupVideo) {
                     listOf(Color(0xFF0284C7), PrimaryBlue)
@@ -1782,7 +1862,7 @@ fun ChatDetailScreen(
                 }
             }
 
-            if (pinnedMessages.isNotEmpty() && room != null) {
+            if (!isKickedFromGroup && pinnedMessages.isNotEmpty() && room != null) {
                 PinnedMessagesBanner(
                     pinnedMessages = pinnedMessages,
                     activeIndex = activePinnedIndex,
@@ -1818,7 +1898,55 @@ fun ChatDetailScreen(
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                when (val state = messagesState) {
+                if (isKickedFromGroup) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_kicked_from_group_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Block,
+                                    contentDescription = null,
+                                    tint = ErrorRed,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "Bu gruptan çıkarıldınız",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ErrorRed,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Artık bu grubun mesajlarını görüntüleyemez veya gruba mesaj gönderemezsiniz.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("chat_kicked_back_button")
+                                ) {
+                                    Text("Sohbetlere Dön")
+                                }
+                            }
+                        }
+                    }
+                } else when (val state = messagesState) {
                     is UiState.Loading -> SkeletonListPlaceholder(count = 5)
                     is UiState.Error -> {
                         EmptyStateView(
@@ -1900,6 +2028,11 @@ fun ChatDetailScreen(
                                                 )
                                             }
                                         }
+                                    }
+
+                                    if (msg.messageType == MessageType.SYSTEM.name) {
+                                        GroupSystemEventPill(message = msg)
+                                        return@itemsIndexed
                                     }
 
                                     val isMine = msg.senderId == uid
@@ -2938,23 +3071,25 @@ fun ChatDetailScreen(
                     ) {
                         Icon(
                             imageVector = when {
+                                isKickedFromGroup -> Icons.Rounded.Block
                                 isLeftGroupMember -> Icons.AutoMirrored.Rounded.ExitToApp
                                 isGroupMessagingBlocked -> Icons.Rounded.AdminPanelSettings
                                 else -> Icons.Rounded.Lock
                             },
                             contentDescription = null,
-                            tint = if (isLeftGroupMember) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
+                            tint = if (isLeftGroupMember && !isKickedFromGroup) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = when {
+                                isKickedFromGroup -> "Bu gruptan çıkarıldınız. Mesajlara erişemez ve mesaj gönderemezsiniz."
                                 isLeftGroupMember -> "Bu gruptan ayrıldınız. Eski mesajları görebilirsiniz ancak mesaj gönderemez veya tepki koyamazsınız."
                                 isGroupMessagingBlocked -> strings.onlyAdminsCanMessageNotice
                                 else -> strings.messagingDisabledWarning
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isLeftGroupMember) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
+                            color = if (isLeftGroupMember && !isKickedFromGroup) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -3523,21 +3658,62 @@ fun ChatDetailScreen(
         }
         val adminCount = room.adminUids.count { it in room.memberUids }.coerceAtLeast(1)
 
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { showGroupMembersSheet = false },
-            properties = nonDismissingModalSheetProperties(),
-            containerColor = MaterialTheme.colorScheme.background
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
-            ModalSheetImeBackHandler(onDismiss = { showGroupMembersSheet = false })
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScrollbar(sheetScrollState)
-                    .verticalScroll(sheetScrollState)
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 26.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            ConfigureFullscreenDialogWindow()
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = "Grup Bilgileri",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${room.memberUids.size} üye",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(
+                                onClick = { showGroupMembersSheet = false },
+                                modifier = Modifier.testTag("group_info_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Geri"
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            ) { groupInfoPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(groupInfoPadding)
+                        .navigationBarsPadding()
+                        .verticalScrollbar(sheetScrollState)
+                        .verticalScroll(sheetScrollState)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 val onlineMemberCount = remember(room.memberUids, directoryProfiles, uid) {
                     room.memberUids.count { mUid ->
@@ -3965,7 +4141,8 @@ fun ChatDetailScreen(
                             )
                         }
 
-                        if (allMessages.isNotEmpty()) {
+                        val selectableInfoMessages = chatFeedMessages.filter { it.messageType != MessageType.SYSTEM.name }
+                        if (selectableInfoMessages.isNotEmpty()) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                 modifier = Modifier.padding(start = 62.dp, end = 14.dp)
@@ -3975,7 +4152,7 @@ fun ChatDetailScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         showGroupMembersSheet = false
-                                        allMessages.lastOrNull()?.let { selectedMessageIds = setOf(it.id) }
+                                        selectableInfoMessages.lastOrNull()?.let { selectedMessageIds = setOf(it.id) }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("group_info_select_messages_row"),
@@ -4623,6 +4800,12 @@ fun ChatDetailScreen(
                     }
                 }
 
+                // Group Activity Log (visible to all active group members)
+                GroupActivitySectionCard(
+                    events = groupActivityEvents,
+                    isDark = isDark
+                )
+
                 // Members Section Header + Search
                 Row(
                     modifier = Modifier
@@ -4778,26 +4961,85 @@ fun ChatDetailScreen(
                                         }
                                     }
                                     if (isAdmin && !memberIsSelf) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        var showMemberMenu by remember(memberUid, memberIsAdmin) { mutableStateOf(false) }
+                                        Box {
                                             IconButton(
-                                                onClick = { transferAdminTarget = memberUid to name }
+                                                onClick = { showMemberMenu = true },
+                                                modifier = Modifier.testTag("member_actions_$memberUid")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.SwapHoriz,
-                                                    contentDescription = strings.transferAdmin,
-                                                    tint = PrimaryBlue,
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = "Üye işlemleri",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             }
-                                            IconButton(
-                                                onClick = { kickMemberTarget = memberUid to name },
-                                                modifier = Modifier.testTag("kick_member_$memberUid")
+                                            DropdownMenu(
+                                                expanded = showMemberMenu,
+                                                onDismissRequest = { showMemberMenu = false }
                                             ) {
-                                                Icon(
-                                                    Icons.Rounded.PersonRemove,
-                                                    contentDescription = "Gruptan at",
-                                                    tint = ErrorRed,
-                                                    modifier = Modifier.size(20.dp)
+                                                if (!memberIsAdmin) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Yönetici Yap") },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                Icons.Rounded.AdminPanelSettings,
+                                                                contentDescription = null,
+                                                                tint = PrimaryBlue
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showMemberMenu = false
+                                                            chatViewModel.addGroupAdmin(room, memberUid, name)
+                                                        },
+                                                        modifier = Modifier.testTag("promote_admin_$memberUid")
+                                                    )
+                                                } else if (room.adminUids.size > 1) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Yöneticilikten Al") },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                Icons.Rounded.Shield,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showMemberMenu = false
+                                                            chatViewModel.removeGroupAdmin(room, memberUid, name)
+                                                        },
+                                                        modifier = Modifier.testTag("demote_admin_$memberUid")
+                                                    )
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.transferAdmin) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.SwapHoriz,
+                                                            contentDescription = null,
+                                                            tint = PrimaryBlue
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showMemberMenu = false
+                                                        transferAdminTarget = memberUid to name
+                                                    },
+                                                    modifier = Modifier.testTag("transfer_admin_$memberUid")
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Gruptan At", color = ErrorRed) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.PersonRemove,
+                                                            contentDescription = null,
+                                                            tint = ErrorRed
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showMemberMenu = false
+                                                        kickMemberTarget = memberUid to name
+                                                    },
+                                                    modifier = Modifier.testTag("kick_member_$memberUid")
                                                 )
                                             }
                                         }
@@ -4932,6 +5174,7 @@ fun ChatDetailScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(24.dp))
+                }
             }
         }
     }
@@ -5137,7 +5380,6 @@ fun ChatDetailScreen(
             allMessages = allMessages,
             onDismiss = { showDetailsAndMediaDialog = false },
             onOpenPhoto = { msg ->
-                returnToDetailsAfterMediaViewer = true
                 showDetailsAndMediaDialog = false
                 if (msg.messageType == MessageType.IMAGE.name) {
                     val albumEntry = allGroupedMessages.firstOrNull { entry ->
@@ -5157,7 +5399,6 @@ fun ChatDetailScreen(
                 }
             },
             onOpenVideo = { msg ->
-                returnToDetailsAfterMediaViewer = true
                 showDetailsAndMediaDialog = false
                 previewVideoState = Triple(
                     msg.mediaUrl,
@@ -5276,14 +5517,6 @@ fun ChatDetailScreen(
         )
     }
 
-    val dismissImageViewer: () -> Unit = {
-        previewImageState = null
-        if (returnToDetailsAfterMediaViewer) {
-            returnToDetailsAfterMediaViewer = false
-            showDetailsAndMediaDialog = true
-        }
-    }
-
     previewImageState?.let { (imageUrl, imageName, sourceMessage) ->
         val galleryItems = remember(allMessages, imageUrl, imageName, sourceMessage) {
             val collected = allMessages.mapNotNull { msg ->
@@ -5322,7 +5555,7 @@ fun ChatDetailScreen(
         var activePageZoomed by remember(activeUrl, currentPageIndex) { mutableStateOf(false) }
 
         Dialog(
-            onDismissRequest = dismissImageViewer,
+            onDismissRequest = { previewImageState = null },
             properties = nonDismissingDialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false
@@ -5332,7 +5565,7 @@ fun ChatDetailScreen(
                 lightStatusBars = false,
                 lightNavigationBars = false
             )
-            DialogImeBackHandler(onDismiss = dismissImageViewer)
+            DialogImeBackHandler(onDismiss = { previewImageState = null })
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -5540,7 +5773,6 @@ fun ChatDetailScreen(
                         Surface(
                             onClick = {
                                 previewImageState = null
-                                returnToDetailsAfterMediaViewer = false
                                 forwardMessageTargets = listOf(activeMessage)
                             },
                             shape = CircleShape,
@@ -5590,7 +5822,7 @@ fun ChatDetailScreen(
                         }
                     }
                     Surface(
-                        onClick = dismissImageViewer,
+                        onClick = { previewImageState = null },
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.58f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
@@ -5702,13 +5934,7 @@ fun ChatDetailScreen(
                 initialIndex = resolvedInitialIndex,
                 albumCaption = "",
                 isDownloading = isDownloadingMedia,
-                onDismiss = {
-                    viewerAlbumState = null
-                    if (returnToDetailsAfterMediaViewer) {
-                        returnToDetailsAfterMediaViewer = false
-                        showDetailsAndMediaDialog = true
-                    }
-                },
+                onDismiss = { viewerAlbumState = null },
                 onDeletePhoto = { viewerItem ->
                     val targetEntry = allChatPhotoEntries.firstOrNull { it.message.id == viewerItem.id }
                     if (targetEntry != null) {
@@ -5736,18 +5962,11 @@ fun ChatDetailScreen(
         InAppVideoPlayerDialog(
             videoUrl = videoUrl,
             videoTitle = videoTitle,
-            onDismiss = {
-                previewVideoState = null
-                if (returnToDetailsAfterMediaViewer) {
-                    returnToDetailsAfterMediaViewer = false
-                    showDetailsAndMediaDialog = true
-                }
-            },
+            onDismiss = { previewVideoState = null },
             onDownloadClick = { triggerGalleryDownload(videoUrl, true, videoTitle) },
             onForwardClick = if (sourceMessage != null && !sourceMessage.deletedForEveryone) {
                 {
                     previewVideoState = null
-                    returnToDetailsAfterMediaViewer = false
                     forwardMessageTargets = listOf(sourceMessage)
                 }
             } else null,
@@ -5755,7 +5974,6 @@ fun ChatDetailScreen(
                 val resolved = MediaUtils.resolvePlayableVideoUri(context, videoUrl)
                 if (resolved != null) {
                     previewVideoState = null
-                    returnToDetailsAfterMediaViewer = false
                     trimmingVideoState = resolved to videoTitle
                 } else {
                     Toast.makeText(context, "Video düzenleme için açılamadı.", Toast.LENGTH_SHORT).show()

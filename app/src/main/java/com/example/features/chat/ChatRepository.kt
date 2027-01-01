@@ -416,6 +416,7 @@ class ChatRepository(
             MessageType.POST_SHARE -> "🖼️ ${text.trim().ifBlank { sharedPost?.title?.ifBlank { "Gönderi paylaşıldı" } ?: "Gönderi paylaşıldı" }}"
             MessageType.PROFILE_SHARE -> "👤 ${text.trim().ifBlank { sharedProfile?.displayName?.ifBlank { "@${sharedProfile.username}" } ?: "Profil paylaşıldı" }}"
             MessageType.CALL -> "📞 ${text.trim().ifBlank { "Sesli arama" }}"
+            MessageType.SYSTEM -> text.trim()
         }.take(450)
 
         val statusPreviewText = sharedStatus?.let { st ->
@@ -803,6 +804,7 @@ class ChatRepository(
             MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
             MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
             MessageType.CALL.name -> "📞 ${msg.text.ifBlank { "Sesli arama" }}"
+            MessageType.SYSTEM.name -> msg.text
             else -> ""
         }
     }
@@ -1198,7 +1200,9 @@ class ChatRepository(
                     )
                 ).await()
             }
-            messages.filter { it.senderId != uid }.takeLast(30).forEach { msg ->
+            messages.filter {
+                it.senderId != uid && it.messageType != MessageType.SYSTEM.name
+            }.takeLast(30).forEach { msg ->
                 val needsDelivery = uid !in msg.deliveredToUids
                 val needsRead = readReceiptsEnabled && uid !in msg.readByUids
                 if (needsDelivery || needsRead) {
@@ -1247,10 +1251,81 @@ class ChatRepository(
     suspend fun hideChat(chatId: String): Result<Unit> =
         toggleListField(chatId, "hiddenByUids", false)
 
+    private suspend fun resolveMemberDisplayName(
+        uid: String,
+        summaries: Map<String, Map<String, Any?>>? = null,
+        fallbackProfile: PublicProfile? = null
+    ): String {
+        fallbackProfile?.displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(60) }
+        fallbackProfile?.username?.trim()?.takeIf { it.isNotEmpty() }?.let { return "@$it".take(60) }
+        val summaryName = (summaries?.get(uid)?.get("displayName") as? String)?.trim()
+        if (!summaryName.isNullOrEmpty()) return summaryName.take(60)
+        val summaryUsername = (summaries?.get(uid)?.get("username") as? String)?.trim()
+        if (!summaryUsername.isNullOrEmpty()) return "@$summaryUsername".take(60)
+        return runCatching {
+            val doc = db.collection("public_profiles").document(uid).get().await()
+            val dName = doc.getString("displayName")?.trim()
+            val uName = doc.getString("username")?.trim()
+            when {
+                !dName.isNullOrEmpty() -> dName
+                !uName.isNullOrEmpty() -> "@$uName"
+                else -> "Kullanıcı"
+            }
+        }.getOrDefault("Kullanıcı").take(60)
+    }
+
+    private suspend fun writeGroupSystemEvent(
+        chatId: String,
+        actorUid: String,
+        actorName: String,
+        memberUids: List<String>,
+        eventType: String,
+        text: String,
+        adminsOnly: Boolean,
+        updateChatPreview: Boolean
+    ) {
+        val safeMembers = (memberUids.filter { it.isNotBlank() } + actorUid).distinct().take(50)
+        if (safeMembers.isEmpty()) return
+        val safeActorName = actorName.trim().ifBlank { "Kullanıcı" }.take(60)
+        val safeText = text.trim().take(4000)
+        if (safeText.isEmpty()) return
+        val chatRef = db.collection("chats").document(chatId)
+        val msgRef = chatRef.collection("messages").document()
+        runCatching {
+            msgRef.set(
+                mapOf(
+                    "chatId" to chatId,
+                    "senderId" to actorUid,
+                    "senderName" to safeActorName,
+                    "memberUids" to safeMembers,
+                    "text" to safeText,
+                    "messageType" to MessageType.SYSTEM.name,
+                    "systemEventType" to eventType.take(40),
+                    "adminsOnly" to adminsOnly,
+                    "deletedForEveryone" to false,
+                    "edited" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (updateChatPreview) {
+                chatRef.update(
+                    mapOf(
+                        "lastMessageText" to safeText.take(450),
+                        "lastMessageType" to MessageType.SYSTEM.name,
+                        "lastMessageSenderId" to actorUid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
     suspend fun addGroupMember(chatRoom: ChatRoom, profile: PublicProfile): Result<Unit> {
         val path = "chats/${chatRoom.id}"
         return try {
-            requireUid()
+            val uid = requireUid()
             val updatedSummaries = chatRoom.memberSummaries.toMutableMap()
             updatedSummaries[profile.uid] = buildSummary(profile)
             db.document(path).update(
@@ -1261,6 +1336,19 @@ class ChatRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val actorName = resolveMemberDisplayName(uid, chatRoom.memberSummaries)
+            val targetName = profile.displayName.trim().ifBlank { profile.username.trim().let { if (it.isNotEmpty()) "@$it" else "Kullanıcı" } }
+            val membersAfterAdd = (chatRoom.memberUids + profile.uid + uid).distinct()
+            writeGroupSystemEvent(
+                chatId = chatRoom.id,
+                actorUid = uid,
+                actorName = actorName,
+                memberUids = membersAfterAdd,
+                eventType = "MEMBER_ADDED",
+                text = "$actorName, $targetName kişisini gruba ekledi",
+                adminsOnly = false,
+                updateChatPreview = true
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1275,6 +1363,25 @@ class ChatRepository(
         return try {
             val uid = requireUid()
             val docRef = db.document(path)
+            val preSnap = docRef.get().await()
+            val preData = preSnap.data ?: throw IllegalStateException("Grup bulunamadı.")
+            val preAdmins = (preData["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val preMembers = (preData["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            if (uid !in preAdmins) {
+                throw IllegalStateException("Yalnızca grup yöneticileri üye çıkarabilir.")
+            }
+            if (targetUid == uid) {
+                throw IllegalArgumentException("Kendinizi atmak yerine gruptan ayrıl seçeneğini kullanın.")
+            }
+            if (targetUid !in preMembers) {
+                return Result.success(Unit)
+            }
+            @Suppress("UNCHECKED_CAST")
+            val preSummaries = (preData["memberSummaries"] as? Map<String, Map<String, Any?>>) ?: chatRoom.memberSummaries
+            val actorName = resolveMemberDisplayName(uid, preSummaries)
+            val targetName = resolveMemberDisplayName(targetUid, preSummaries)
+            val remainingAfterKick = preMembers.filter { it != targetUid }
+
             db.runTransaction { tx ->
                 val snap = tx.get(docRef)
                 val data = snap.data ?: throw IllegalStateException("Grup bulunamadı.")
@@ -1307,10 +1414,13 @@ class ChatRepository(
                     ?: mutableMapOf()
                 currentUnread.remove(targetUid)
 
+                val currentLeft = (data["leftMemberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+
                 tx.update(
                     docRef,
                     mapOf(
                         "memberUids" to nextMembers,
+                        "leftMemberUids" to currentLeft.filter { it != targetUid },
                         "adminUids" to nextAdmins,
                         "memberSummaries" to currentSummaries,
                         "unreadCounts" to currentUnread,
@@ -1323,6 +1433,16 @@ class ChatRepository(
                     )
                 )
             }.await()
+            writeGroupSystemEvent(
+                chatId = chatRoom.id,
+                actorUid = uid,
+                actorName = actorName,
+                memberUids = remainingAfterKick,
+                eventType = "MEMBER_REMOVED",
+                text = "$actorName, $targetName kişisini gruptan çıkardı",
+                adminsOnly = true,
+                updateChatPreview = false
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1359,6 +1479,30 @@ class ChatRepository(
                         )
                     }
                     batch.commit().await()
+                }
+            }
+
+            // Record leave event BEFORE removing uid from memberUids so security rules verify active membership.
+            // adminsOnly = true ensures only admins see it in the chat feed, while all members see it in Grup Hareketleri.
+            val preLeaveSnap = docRef.get().await()
+            val preLeaveData = preLeaveSnap.data
+            if (preLeaveData != null) {
+                val preMembers = (preLeaveData["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val preChatType = preLeaveData["chatType"] as? String ?: ChatType.DIRECT.name
+                if (preChatType == ChatType.GROUP.name && uid in preMembers && preMembers.size > 1) {
+                    @Suppress("UNCHECKED_CAST")
+                    val preSummaries = (preLeaveData["memberSummaries"] as? Map<String, Map<String, Any?>>) ?: chatRoom.memberSummaries
+                    val actorName = resolveMemberDisplayName(uid, preSummaries)
+                    writeGroupSystemEvent(
+                        chatId = chatRoom.id,
+                        actorUid = uid,
+                        actorName = actorName,
+                        memberUids = preMembers,
+                        eventType = "MEMBER_LEFT",
+                        text = "$actorName gruptan ayrıldı",
+                        adminsOnly = true,
+                        updateChatPreview = false
+                    )
                 }
             }
 
@@ -1680,6 +1824,8 @@ class ChatRepository(
             }
 
             val chatRef = db.collection("chats").document(invite.chatId)
+            var joinedNewly = false
+            var membersAfterJoin: List<String> = emptyList()
             db.runTransaction { tx ->
                 val chatSnap = tx.get(chatRef)
                 val data = chatSnap.data ?: throw IllegalStateException("Grup artık mevcut değil.")
@@ -1732,6 +1878,8 @@ class ChatRepository(
                 val nextLeft = currentLeftMembers.filter { it != uid }
                 val nextAdmins = if (currentAdmins.isEmpty()) listOf(uid) else currentAdmins
                 currentUnread[uid] = 0L
+                joinedNewly = true
+                membersAfterJoin = nextMembers
 
                 tx.update(
                     chatRef,
@@ -1746,6 +1894,20 @@ class ChatRepository(
                     )
                 )
             }.await()
+            if (joinedNewly) {
+                val targetName = currentProfile.displayName.trim()
+                    .ifBlank { currentProfile.username.trim().let { if (it.isNotEmpty()) "@$it" else "Kullanıcı" } }
+                writeGroupSystemEvent(
+                    chatId = invite.chatId,
+                    actorUid = uid,
+                    actorName = targetName,
+                    memberUids = membersAfterJoin,
+                    eventType = "MEMBER_JOINED_INVITE",
+                    text = "$targetName davet bağlantısıyla gruba katıldı",
+                    adminsOnly = false,
+                    updateChatPreview = true
+                )
+            }
             Result.success(invite.chatId)
         } catch (e: CancellationException) {
             throw e
@@ -1961,6 +2123,121 @@ class ChatRepository(
         }
     }
 
+    suspend fun addGroupAdmin(
+        chatRoom: ChatRoom,
+        targetUid: String
+    ): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            val docRef = db.document(path)
+            var promoted = false
+            var membersSnapshot: List<String> = chatRoom.memberUids
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: throw IllegalStateException("Grup bulunamadı.")
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid !in currentAdmins) {
+                    throw IllegalStateException("Yalnızca grup yöneticileri yeni yönetici atayabilir.")
+                }
+                if (targetUid !in currentMembers) {
+                    throw IllegalArgumentException("Seçilen kullanıcı grubun üyesi değil.")
+                }
+                if (targetUid in currentAdmins) {
+                    return@runTransaction
+                }
+                promoted = true
+                membersSnapshot = currentMembers
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "adminUids" to (currentAdmins + targetUid).distinct(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            if (promoted) {
+                val actorName = resolveMemberDisplayName(uid, chatRoom.memberSummaries)
+                val targetName = resolveMemberDisplayName(targetUid, chatRoom.memberSummaries)
+                writeGroupSystemEvent(
+                    chatId = chatRoom.id,
+                    actorUid = uid,
+                    actorName = actorName,
+                    memberUids = membersSnapshot,
+                    eventType = "ADMIN_ADDED",
+                    text = "$actorName, $targetName kişisini yönetici yaptı",
+                    adminsOnly = true,
+                    updateChatPreview = false
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeGroupAdmin(
+        chatRoom: ChatRoom,
+        targetUid: String
+    ): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            val docRef = db.document(path)
+            var demoted = false
+            var membersSnapshot: List<String> = chatRoom.memberUids
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: throw IllegalStateException("Grup bulunamadı.")
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid !in currentAdmins) {
+                    throw IllegalStateException("Yalnızca grup yöneticileri yöneticilik yetkisini kaldırabilir.")
+                }
+                if (targetUid !in currentAdmins) {
+                    return@runTransaction
+                }
+                val nextAdmins = currentAdmins.filter { it != targetUid }
+                if (nextAdmins.isEmpty()) {
+                    throw IllegalStateException("Grupta en az bir yönetici bulunmalıdır.")
+                }
+                demoted = true
+                membersSnapshot = currentMembers
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "adminUids" to nextAdmins,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            if (demoted) {
+                val actorName = resolveMemberDisplayName(uid, chatRoom.memberSummaries)
+                val targetName = resolveMemberDisplayName(targetUid, chatRoom.memberSummaries)
+                writeGroupSystemEvent(
+                    chatId = chatRoom.id,
+                    actorUid = uid,
+                    actorName = actorName,
+                    memberUids = membersSnapshot,
+                    eventType = "ADMIN_REMOVED",
+                    text = "$actorName, $targetName kişisinin yöneticiliğini kaldırdı",
+                    adminsOnly = true,
+                    updateChatPreview = false
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun transferGroupAdmin(
         chatRoom: ChatRoom,
         newAdminUid: String
@@ -1968,21 +2245,44 @@ class ChatRepository(
         val path = "chats/${chatRoom.id}"
         return try {
             val uid = requireUid()
-            if (uid !in chatRoom.adminUids) {
-                return Result.failure(IllegalStateException("Yalnızca grup yöneticisi yöneticiliği devredebilir."))
-            }
-            if (newAdminUid !in chatRoom.memberUids) {
-                return Result.failure(IllegalArgumentException("Seçilen kullanıcı grubun üyesi değil."))
-            }
-            if (newAdminUid == uid) {
-                return Result.failure(IllegalArgumentException("Zaten bu grubun yöneticisisiniz."))
-            }
-            db.document(path).update(
-                mapOf(
-                    "adminUids" to listOf(newAdminUid),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val docRef = db.document(path)
+            var membersSnapshot: List<String> = chatRoom.memberUids
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: throw IllegalStateException("Grup bulunamadı.")
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid !in currentAdmins) {
+                    throw IllegalStateException("Yalnızca grup yöneticisi yöneticiliği devredebilir.")
+                }
+                if (newAdminUid !in currentMembers) {
+                    throw IllegalArgumentException("Seçilen kullanıcı grubun üyesi değil.")
+                }
+                if (newAdminUid == uid) {
+                    throw IllegalArgumentException("Zaten bu grubun yöneticisisiniz.")
+                }
+                membersSnapshot = currentMembers
+                val nextAdmins = ((currentAdmins - uid) + newAdminUid).distinct()
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "adminUids" to nextAdmins,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
+            val actorName = resolveMemberDisplayName(uid, chatRoom.memberSummaries)
+            val targetName = resolveMemberDisplayName(newAdminUid, chatRoom.memberSummaries)
+            writeGroupSystemEvent(
+                chatId = chatRoom.id,
+                actorUid = uid,
+                actorName = actorName,
+                memberUids = membersSnapshot,
+                eventType = "ADMIN_TRANSFERRED",
+                text = "$actorName yöneticiliği $targetName kişisine devretti",
+                adminsOnly = true,
+                updateChatPreview = false
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

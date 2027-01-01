@@ -114,8 +114,6 @@ fun StatusScreen(
     directoryProfiles: List<PublicProfile> = emptyList(),
     pendingQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
     onConsumePendingQuestionReply: () -> Unit = {},
-    pendingSharedPost: com.example.core.model.ProfilePost? = null,
-    onConsumePendingSharedPost: () -> Unit = {},
     onOpenStatusViewer: (groups: List<StatusAuthorGroup>, authorUid: String, startStoryIndex: Int) -> Unit = { _, _, _ -> },
     onStatusPublished: (StatusStory) -> Unit = {},
     onComposerVisibilityChanged: (Boolean) -> Unit = {},
@@ -138,25 +136,13 @@ fun StatusScreen(
     var composerLaunchActionName by rememberSaveable { mutableStateOf(StatusComposerLaunchAction.NONE.name) }
     var selectedFilter by rememberSaveable { mutableStateOf(StatusFeedFilter.ALL.name) }
     var activeQuestionReply by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }
-    var activeSharedPost by remember { mutableStateOf<com.example.core.model.ProfilePost?>(null) }
 
     LaunchedEffect(pendingQuestionReply?.id) {
         if (pendingQuestionReply != null) {
             activeQuestionReply = pendingQuestionReply
-            activeSharedPost = null
             composerLaunchActionName = StatusComposerLaunchAction.NONE.name
             showComposer = true
             onConsumePendingQuestionReply()
-        }
-    }
-
-    LaunchedEffect(pendingSharedPost?.id) {
-        if (pendingSharedPost != null) {
-            activeSharedPost = pendingSharedPost
-            activeQuestionReply = null
-            composerLaunchActionName = StatusComposerLaunchAction.NONE.name
-            showComposer = true
-            onConsumePendingSharedPost()
         }
     }
 
@@ -184,11 +170,9 @@ fun StatusScreen(
             followerUids = followerUids,
             candidateProfiles = candidateProfiles,
             initialQuestionReply = activeQuestionReply,
-            initialSharedPost = activeSharedPost,
             onBack = {
                 showComposer = false
                 activeQuestionReply = null
-                activeSharedPost = null
                 composerLaunchActionName = StatusComposerLaunchAction.NONE.name
             },
             onPublishText = { text, fontSize, textColorHex, bgHex, align, pos, privacy, selectedAudienceUids, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare, questionDraft ->
@@ -233,7 +217,6 @@ fun StatusScreen(
                 ) {
                     showComposer = false
                     activeQuestionReply = null
-                    activeSharedPost = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             },
@@ -282,7 +265,6 @@ fun StatusScreen(
                 ) {
                     showComposer = false
                     activeQuestionReply = null
-                    activeSharedPost = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             }

@@ -147,37 +147,39 @@ class AuthRepository(
                 ?: return Result.failure(IllegalStateException("Hesap oluşturulamadı. Lütfen tekrar deneyin."))
             val uid = firebaseUser.uid
 
-            try {
-                initializeUserDocuments(
+            withContext(NonCancellable) {
+                try {
+                    initializeUserDocuments(
+                        uid = uid,
+                        username = displayUsername,
+                        email = email,
+                        displayName = displayUsername,
+                        bio = "",
+                        firebaseUser = firebaseUser
+                    )
+                } catch (txError: Exception) {
+                    if (txError is CancellationException) throw txError
+                    try {
+                        firebaseUser.delete().await()
+                    } catch (_: Exception) {
+                    }
+                    if (txError.message?.contains("USERNAME_TAKEN") == true) {
+                        return@withContext Result.failure(IllegalStateException("Bu kullanıcı adı zaten alınmış."))
+                    }
+                    handleFirestoreError(txError, OperationType.WRITE, "users/$uid")
+                    return@withContext Result.failure(IllegalStateException(mapFriendlyAuthError(txError)))
+                }
+
+                multiAccountManager?.recordSignedInAccount(
                     uid = uid,
                     username = displayUsername,
-                    email = email,
                     displayName = displayUsername,
-                    bio = "",
-                    firebaseUser = firebaseUser
+                    email = email,
+                    photoUrl = "",
+                    password = password
                 )
-            } catch (txError: Exception) {
-                if (txError is CancellationException) throw txError
-                try {
-                    firebaseUser.delete().await()
-                } catch (_: Exception) {
-                }
-                if (txError.message?.contains("USERNAME_TAKEN") == true) {
-                    return Result.failure(IllegalStateException("Bu kullanıcı adı zaten alınmış."))
-                }
-                handleFirestoreError(txError, OperationType.WRITE, "users/$uid")
-                return Result.failure(IllegalStateException(mapFriendlyAuthError(txError)))
+                Result.success(Unit)
             }
-
-            multiAccountManager?.recordSignedInAccount(
-                uid = uid,
-                username = displayUsername,
-                displayName = displayUsername,
-                email = email,
-                photoUrl = "",
-                password = password
-            )
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -302,6 +304,16 @@ class AuthRepository(
                 )
             )
         }.await()
+    }
+
+    private suspend fun markUserOffline(uid: String) {
+        val updateMap = mapOf(
+            "onlineNow" to false,
+            "lastSeen" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        runCatching { db.collection("users").document(uid).update(updateMap).await() }
+        runCatching { db.collection("public_profiles").document(uid).update(updateMap).await() }
     }
 
     private suspend fun markUserOnline(uid: String) {
@@ -456,13 +468,20 @@ class AuthRepository(
                 return Result.failure(it)
             }
 
-            val result = auth.signInWithEmailAndPassword(resolvedEmail, password).await()
-            val uid = result.user?.uid
-            if (uid != null) {
-                markUserOnline(uid)
-                recordAuthenticatedUser(uid, resolvedEmail, password)
+            val previousUid = auth.currentUser?.uid
+            withContext(NonCancellable) {
+                if (!previousUid.isNullOrBlank()) {
+                    runCatching { markUserOffline(previousUid) }
+                }
+                val result = auth.signInWithEmailAndPassword(resolvedEmail, password).await()
+                val uid = result.user?.uid
+                if (uid != null) {
+                    multiAccountManager?.saveCredential(uid, password)
+                    runCatching { markUserOnline(uid) }
+                    runCatching { recordAuthenticatedUser(uid, resolvedEmail, password) }
+                }
+                Result.success(Unit)
             }
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -489,26 +508,36 @@ class AuthRepository(
             if (resolvedEmail.isBlank()) {
                 return Result.failure(IllegalStateException("Hesap e-posta bilgisi bulunamadı."))
             }
-            val result = auth.signInWithEmailAndPassword(resolvedEmail, secret).await()
-            val uid = result.user?.uid
-                ?: return Result.failure(IllegalStateException("Hesap geçişi tamamlanamadı."))
-            val modSnap = runCatching {
-                db.collection("user_moderation").document(uid).get().await()
-            }.getOrNull()
-            if (modSnap?.getString("status") != "DELETED") {
-                val userSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
-                if (userSnap != null && userSnap.exists()) {
-                    markUserOnline(uid)
+            val previousUid = auth.currentUser?.uid
+            withContext(NonCancellable) {
+                if (!previousUid.isNullOrBlank() && previousUid != target.uid) {
+                    runCatching { markUserOffline(previousUid) }
                 }
+                val result = auth.signInWithEmailAndPassword(resolvedEmail, secret).await()
+                val uid = result.user?.uid
+                    ?: return@withContext Result.failure(IllegalStateException("Hesap geçişi tamamlanamadı."))
+                // Persist credential immediately so switching back and forth always works reliably.
+                multiAccountManager?.saveCredential(uid, secret)
+                val modSnap = runCatching {
+                    db.collection("user_moderation").document(uid).get().await()
+                }.getOrNull()
+                if (modSnap?.getString("status") != "DELETED") {
+                    val userSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+                    if (userSnap != null && userSnap.exists()) {
+                        runCatching { markUserOnline(uid) }
+                    }
+                }
+                runCatching {
+                    recordAuthenticatedUser(
+                        uid = uid,
+                        fallbackEmail = resolvedEmail,
+                        password = secret,
+                        fallbackUsername = target.username,
+                        fallbackDisplayName = target.displayName
+                    )
+                }
+                Result.success(SwitchAccountOutcome.Switched)
             }
-            recordAuthenticatedUser(
-                uid = uid,
-                fallbackEmail = resolvedEmail,
-                password = secret,
-                fallbackUsername = target.username,
-                fallbackDisplayName = target.displayName
-            )
-            Result.success(SwitchAccountOutcome.Switched)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseAuthInvalidCredentialsException) {
@@ -959,6 +988,27 @@ class AuthRepository(
         }
     }
 
+    suspend fun finalizeAdminDeletedAccountIfExpired(
+        record: com.example.core.model.UserModerationRecord
+    ): Boolean {
+        val currentUser = auth.currentUser ?: return false
+        if (record.status != "DELETED" || record.purged) return false
+        val purgeAfterMs = record.purgeAfter?.toDate()?.time
+            ?: record.updatedAt?.toDate()?.time?.let {
+                AccountClosureLifecycle.computeAdminPurgeAfterMs(it)
+            }
+            ?: return false
+        if (System.currentTimeMillis() < purgeAfterMs) return false
+        val uid = currentUser.uid
+        withContext(NonCancellable) {
+            runCatching { purgeAllOwnedAccountData(uid, "") }
+            runCatching { multiAccountManager?.removeAccount(uid) }
+            runCatching { currentUser.delete().await() }
+            runCatching { auth.signOut() }
+        }
+        return true
+    }
+
     private suspend fun purgeAllOwnedAccountData(uid: String, usernameHint: String) {
         val userRef = db.collection("users").document(uid)
         val publicRef = db.collection("public_profiles").document(uid)
@@ -979,7 +1029,7 @@ class AuthRepository(
 
         purgeFollowsAndRequestsForUser(uid)
 
-        listOf("settings", "blocked_users", "channel_subscriptions", "saved_posts").forEach { sub ->
+        listOf("settings", "blocked_users", "channel_subscriptions", "saved_posts", "linked_devices").forEach { sub ->
             runCatching {
                 val subSnap = userRef.collection(sub).get().await()
                 subSnap.documents.chunked(400).forEach { chunk ->

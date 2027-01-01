@@ -15,11 +15,16 @@ data class ClosedAccountEvaluation(
 
 object AccountClosureLifecycle {
     const val GRACE_PERIOD_DAYS = 30
+    const val ADMIN_DELETED_PURGE_DAYS = 7
     const val DAY_MS = 24L * 60L * 60L * 1000L
     const val GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * DAY_MS
+    const val ADMIN_DELETED_PURGE_MS = ADMIN_DELETED_PURGE_DAYS * DAY_MS
 
     fun computeScheduledDeletionMs(closedAtMs: Long): Long =
         closedAtMs + GRACE_PERIOD_MS
+
+    fun computeAdminPurgeAfterMs(deletedAtMs: Long): Long =
+        deletedAtMs + ADMIN_DELETED_PURGE_MS
 
     fun evaluate(
         closedAtMs: Long?,

@@ -106,21 +106,26 @@ export default function App() {
   const bootFirebase = () => {
     setConfigError(false);
     setAuthReady(false);
+    let active = true;
     let unsubAuth: (() => void) | null = null;
     initializeFirebaseBundle()
       .then((b) => {
+        if (!active) return;
         setBundle(b);
         void completePendingGoogleRedirect(b.auth, b.db);
         unsubAuth = onAuthStateChanged(b.auth, (u) => {
+          if (!active) return;
           setUser(u);
           setAuthReady(true);
         });
       })
       .catch(() => {
+        if (!active) return;
         setConfigError(true);
         setAuthReady(true);
       });
     return () => {
+      active = false;
       if (unsubAuth) unsubAuth();
     };
   };
@@ -141,7 +146,7 @@ export default function App() {
             e.preventDefault();
             if (!manualApiKey.trim()) return;
             saveCustomFirebaseOptions(manualApiKey, manualProjectId);
-            bootFirebase();
+            window.location.reload();
           }}
         >
           <h2 style={{ fontSize: 20, fontWeight: 800 }}>İmaChat Bağlantı Bilgileri</h2>

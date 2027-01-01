@@ -586,7 +586,6 @@ private fun AuthenticatedImaChatShell(
     val myReports by adminViewModel.myReports.collectAsStateWithLifecycle()
     val adminBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
     var pendingQuestionReplyToShare by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }
-    var pendingSharedPostToStory by remember { mutableStateOf<ProfilePost?>(null) }
     val isDeletingAccount by settingsViewModel.isDeletingAccount.collectAsStateWithLifecycle()
     val needsDeleteReauth by settingsViewModel.needsDeleteReauth.collectAsStateWithLifecycle()
     val settingsBusy by settingsViewModel.isBusy.collectAsStateWithLifecycle()
@@ -1204,19 +1203,6 @@ private fun AuthenticatedImaChatShell(
             )
         }
     }
-    val addPostToStoryAction: (ProfilePost) -> Unit = { post ->
-        statusViewerSession = null
-        inspectedUserUid = null
-        inspectedOwnProfileFromStatus = false
-        openChatId = null
-        openChannelId = null
-        showNotifications = false
-        showSettingsMain = false
-        showAdminPanel = false
-        selectedSettingsCategoryName = null
-        pendingSharedPostToStory = post
-        currentTab = MainTab.STATUS
-    }
 
     val activeProfileByUid = remember(directoryProfiles, effectiveMyProfile) {
         (directoryProfiles + listOfNotNull(effectiveMyProfile))
@@ -1344,6 +1330,12 @@ private fun AuthenticatedImaChatShell(
     }
 
     if (activeModeration != null && isAccountResolved && !isOfficialImaChat) {
+        LaunchedEffect(activeModeration.id, activeModeration.status, activeModeration.purgeAfter, activeModeration.purged) {
+            if (activeModeration.status == "DELETED" && !activeModeration.purged) {
+                AuthRepository(db, auth, multiAccountManager)
+                    .finalizeAdminDeletedAccountIfExpired(activeModeration)
+            }
+        }
         com.example.features.admin.AccountModerationLockScreen(
             record = activeModeration,
             myReports = myReports,
@@ -1721,7 +1713,6 @@ private fun AuthenticatedImaChatShell(
                                     onSharePostToUser = sharePostToUserAction,
                                     onShareProfileToChat = shareProfileToChatAction,
                                     onShareProfileToUser = shareProfileToUserAction,
-                                    onAddPostToStory = addPostToStoryAction,
                                     onOpenStatusGroup = { grp ->
                                         statusViewerSession = StatusViewerSession(
                                             groups = listOf(grp),
@@ -1755,6 +1746,8 @@ private fun AuthenticatedImaChatShell(
                                             callsViewModel.startVoiceCall(me, target)
                                         }
                                     },
+                                    isBlockedByMe = target.uid in blockedUids,
+                                    onUnblockUser = { profileViewModel.unblockUser(target.uid) },
                                     isOfficialImaChat = isOfficialImaChat,
                                     onModeratePost = moderatePostAction
                                 )
@@ -1774,7 +1767,6 @@ private fun AuthenticatedImaChatShell(
                         onSharePostToUser = sharePostToUserAction,
                         onShareProfileToChat = shareProfileToChatAction,
                         onShareProfileToUser = shareProfileToUserAction,
-                        onAddPostToStory = addPostToStoryAction,
                         onStartChatWithUser = { target ->
                             val me = effectiveMyProfile ?: return@ProfileScreen
                             statusViewerSession = null
@@ -1880,7 +1872,14 @@ private fun AuthenticatedImaChatShell(
                         },
                         onBlockUser = { target ->
                             profileViewModel.blockUser(target)
-                            openChatId = null
+                        },
+                        isOtherBlockedByMe = allChats.firstOrNull { it.id == openChatId }
+                            ?.takeIf { it.chatType == ChatType.DIRECT.name }
+                            ?.memberUids
+                            ?.firstOrNull { it != uid }
+                            ?.let { it in blockedUids } == true,
+                        onUnblockUser = { target ->
+                            profileViewModel.unblockUser(target.uid)
                         },
                         onReport = { targetId, targetType, reason, details ->
                             profileViewModel.report(targetId, targetType, reason, details)
@@ -1937,7 +1936,6 @@ private fun AuthenticatedImaChatShell(
                         availableChats = visibleUnlockedChats,
                         onSharePostToChat = sharePostToChatAction,
                         onSharePostToUser = sharePostToUserAction,
-                        onAddPostToStory = addPostToStoryAction,
                         onOpenUserProfile = { targetUid ->
                             if (targetUid != uid) {
                                 inspectedUserUid = targetUid
@@ -2046,8 +2044,6 @@ private fun AuthenticatedImaChatShell(
                                 directoryProfiles = unblockedDirectory,
                                 pendingQuestionReply = pendingQuestionReplyToShare,
                                 onConsumePendingQuestionReply = { pendingQuestionReplyToShare = null },
-                                pendingSharedPost = pendingSharedPostToStory,
-                                onConsumePendingSharedPost = { pendingSharedPostToStory = null },
                                 onOpenStatusViewer = { groups, authorUid, startStoryIdx ->
                                     statusViewerSession = StatusViewerSession(
                                         groups = groups,
@@ -2119,7 +2115,6 @@ private fun AuthenticatedImaChatShell(
                                         showPostsSection = showPostsSection,
                                         onSharePostToChat = sharePostToChatAction,
                                         onSharePostToUser = sharePostToUserAction,
-                                        onAddPostToStory = addPostToStoryAction,
                                         onInspectUserProfile = { targetUid ->
                                             if (targetUid.isNotBlank() && targetUid != uid) {
                                                 inspectedUserUid = targetUid
@@ -2137,7 +2132,6 @@ private fun AuthenticatedImaChatShell(
                                 onSharePostToUser = sharePostToUserAction,
                                 onShareProfileToChat = shareProfileToChatAction,
                                 onShareProfileToUser = shareProfileToUserAction,
-                                onAddPostToStory = addPostToStoryAction,
                                 onStartChatWithUser = { target ->
                                     val me = effectiveMyProfile ?: return@ProfileScreen
                                     chatViewModel.startDirectChat(me, target) { chatId ->

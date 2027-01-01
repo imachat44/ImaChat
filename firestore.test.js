@@ -4717,6 +4717,136 @@ test("web_link_sessions enforces pairing rules and blocks unauthenticated listin
   );
 });
 
+test("Group SYSTEM activity events work with onlyAdminsCanMessage while blocking non-members and regular texts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieUid = "charlie_uid_sys_test";
+  const charlieDb = testEnv.authenticatedContext(charlieUid).firestore();
+  const now = pastDate(1000);
+  const groupId = "grp_system_events_1";
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).set({
+      chatType: "GROUP",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      createdBy: ALICE_UID,
+      groupName: "Test Grup",
+      groupDescription: "Grup hareketleri testi",
+      groupPhotoUrl: "",
+      onlyAdminsCanMessage: true,
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular TEXT message from non-admin Bob is STILL blocked when onlyAdminsCanMessage == true
+  await assertFails(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("txt_bob").set({
+      chatId: groupId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Yasak mesaj",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob CAN emit a SYSTEM leave event even when onlyAdminsCanMessage == true
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("sys_bob_left").set({
+      chatId: groupId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Bob gruptan ayrıldı",
+      messageType: "SYSTEM",
+      systemEventType: "MEMBER_LEFT",
+      adminsOnly: true,
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice CAN emit a SYSTEM member added event (visible to all)
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).collection("messages").doc("sys_alice_added").set({
+      chatId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Alice, Bob kişisini gruba ekledi",
+      messageType: "SYSTEM",
+      systemEventType: "MEMBER_ADDED",
+      adminsOnly: false,
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-member Charlie CANNOT read or create SYSTEM events
+  await assertFails(
+    charlieDb.collection("chats").doc(groupId).collection("messages").doc("sys_bob_left").get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(groupId).collection("messages").doc("sys_charlie").set({
+      chatId: groupId,
+      senderId: charlieUid,
+      senderName: "Charlie",
+      memberUids: [ALICE_UID, BOB_UID, charlieUid],
+      text: "Charlie katıldı",
+      messageType: "SYSTEM",
+      systemEventType: "MEMBER_JOINED_INVITE",
+      adminsOnly: false,
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid adminsOnly type or overly long systemEventType is rejected
+  await assertFails(
+    aliceDb.collection("chats").doc(groupId).collection("messages").doc("sys_bad").set({
+      chatId: groupId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Hatalı olay",
+      messageType: "SYSTEM",
+      systemEventType: "A".repeat(45),
+      adminsOnly: "yes",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Both Alice (admin) and Bob (member) can read SYSTEM events (for Grup Hareketleri)
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(groupId).collection("messages").doc("sys_bob_left").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(groupId).collection("messages").doc("sys_bob_left").get()
+  );
+});
+
 
 
 

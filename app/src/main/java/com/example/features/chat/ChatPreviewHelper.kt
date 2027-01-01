@@ -35,6 +35,7 @@ object ChatPreviewHelper {
             MessageType.POST_SHARE -> "🖼️ ${msg.text.trim().ifBlank { msg.sharedPostTitle.ifBlank { "Gönderi paylaşıldı" } }}"
             MessageType.PROFILE_SHARE -> "👤 ${msg.text.trim().ifBlank { msg.sharedProfileDisplayName.ifBlank { if (msg.sharedProfileUsername.isNotBlank()) "@${msg.sharedProfileUsername}" else "Profil paylaşıldı" } }}"
             MessageType.CALL -> "📞 ${msg.text.trim().ifBlank { "Sesli arama" }}"
+            MessageType.SYSTEM -> msg.text.trim()
         }.take(450)
         return if (preview.trim() == DELETED_MESSAGE_PLACEHOLDER) "" else preview
     }
@@ -44,7 +45,9 @@ object ChatPreviewHelper {
         messages: List<ChatMessage>
     ): ComputedChatPreview {
         val sortedDesc = messages.sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
-        val newestGlobal = sortedDesc.firstOrNull { !it.deletedForEveryone }
+        val newestGlobal = sortedDesc.firstOrNull {
+            !it.deletedForEveryone && !(it.messageType == MessageType.SYSTEM.name && it.adminsOnly)
+        }
         val globalText = newestGlobal?.let { msg ->
             val alb = com.example.core.util.MediaAlbumMeta.parse(msg.mediaName)
             if (alb != null && !msg.deletedForEveryone) {

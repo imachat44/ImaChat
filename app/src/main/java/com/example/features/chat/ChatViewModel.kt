@@ -1164,6 +1164,22 @@ class ChatViewModel(
         }
     }
 
+    fun addGroupAdmin(chatRoom: ChatRoom, targetUid: String, targetName: String) {
+        viewModelScope.launch {
+            chatRepository.addGroupAdmin(chatRoom, targetUid)
+                .onSuccess { _actionFeedback.value = "$targetName yönetici olarak atandı." }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Yönetici atanamadı.") }
+        }
+    }
+
+    fun removeGroupAdmin(chatRoom: ChatRoom, targetUid: String, targetName: String) {
+        viewModelScope.launch {
+            chatRepository.removeGroupAdmin(chatRoom, targetUid)
+                .onSuccess { _actionFeedback.value = "$targetName yöneticilikten alındı." }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Yöneticilik kaldırılamadı.") }
+        }
+    }
+
     fun transferGroupAdmin(chatRoom: ChatRoom, newAdminUid: String, newAdminName: String) {
         viewModelScope.launch {
             chatRepository.transferGroupAdmin(chatRoom, newAdminUid)

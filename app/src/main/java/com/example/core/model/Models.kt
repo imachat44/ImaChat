@@ -61,7 +61,7 @@ enum class ChatType {
 }
 
 enum class MessageType {
-    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY, POST_SHARE, PROFILE_SHARE, CALL
+    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY, POST_SHARE, PROFILE_SHARE, CALL, SYSTEM
 }
 
 enum class StatusType {
@@ -330,6 +330,8 @@ data class ChatMessage(
     val deletedForUids: List<String> = emptyList(),
     val deletedForEveryone: Boolean = false,
     val edited: Boolean = false,
+    val systemEventType: String = "",
+    val adminsOnly: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -775,6 +777,10 @@ data class UserModerationRecord(
     val reason: String = "",
     val durationLabel: String = "",
     val suspendedUntil: Timestamp? = null,
+    val deletedAt: Timestamp? = null,
+    val purgeAfter: Timestamp? = null,
+    val purged: Boolean = false,
+    val purgedAt: Timestamp? = null,
     val updatedByUid: String = "",
     val updatedByUsername: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null

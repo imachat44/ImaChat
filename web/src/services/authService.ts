@@ -96,9 +96,11 @@ export async function signInWithIdentifier(
   if (trimmed.startsWith("@") || !trimmed.includes("@")) {
     const found = await resolveEmailForUsername(db, trimmed);
     if (!found) {
-      throw new Error("Bu kullanıcı adına ait bir hesap bulunamadı. E-posta adresinizle de deneyebilirsiniz.");
+      throw new Error("Bu kullanıcı adına ait bir hesap bulunamadı. E-posta adresinizle giriş yapmayı deneyebilirsiniz.");
     }
     resolvedEmail = found;
+  } else {
+    resolvedEmail = trimmed.replace(/\s+/g, "");
   }
 
   const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);

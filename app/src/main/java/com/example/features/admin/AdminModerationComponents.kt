@@ -1422,7 +1422,27 @@ fun AccountModerationLockScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
                         )
-                        if (isUnlimited) {
+                        if (isDeleted) {
+                            val purgeAfterMs = record.purgeAfter?.toDate()?.time
+                                ?: record.updatedAt?.toDate()?.time?.let {
+                                    com.example.features.auth.AccountClosureLifecycle.computeAdminPurgeAfterMs(it)
+                                }
+                                ?: 0L
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Text(
+                                text = when {
+                                    record.purged || (purgeAfterMs in 1..nowMs) ->
+                                        "7 günlük süre dolduğu için bu hesaba ait bilgiler kalıcı olarak temizlenmektedir."
+                                    purgeAfterMs > nowMs ->
+                                        "Bu hesap ve ilişkili kayıtlar en geç ${formatUntilDateTime(purgeAfterMs)} tarihinde otomatik olarak kalıcı şekilde kaldırılacaktır."
+                                    else ->
+                                        "Bu hesap ve ilişkili kayıtlar silinme tarihinden itibaren 1 hafta içinde otomatik olarak kalıcı şekilde kaldırılacaktır."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        } else if (isUnlimited) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             Text(
                                 text = "Bu engel süresiz olarak uygulanmıştır. Aşağıdan @imachat ekibine geri bildirim göndererek hesabınızın yeniden açılmasını talep edebilirsiniz.",
@@ -1430,7 +1450,7 @@ fun AccountModerationLockScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                        } else if (!isDeleted && untilMs > nowMs) {
+                        } else if (untilMs > nowMs) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             Text(
                                 text = "Kalan Süre: ${formatRemainingDuration(untilMs, nowMs)}\n" +

@@ -185,7 +185,7 @@ class MultiAccountManager(context: Context) {
             return false
         }
 
-        var hasCred = existing?.hasSavedCredential ?: false
+        var hasCred = existing?.hasSavedCredential ?: prefs.contains(credKey(uid))
         if (!password.isNullOrEmpty()) {
             val saved = saveCredentialInternal(uid, password)
             if (saved) hasCred = true
@@ -198,7 +198,7 @@ class MultiAccountManager(context: Context) {
             email = email.trim().ifBlank { existing?.email.orEmpty() },
             photoUrl = photoUrl.trim().ifBlank { existing?.photoUrl.orEmpty() },
             lastActiveAtMs = System.currentTimeMillis(),
-            hasSavedCredential = hasCred && !readCredential(uid).isNullOrEmpty()
+            hasSavedCredential = hasCred && prefs.contains(credKey(uid))
         )
 
         current.removeAll { it.uid == uid }
@@ -242,7 +242,7 @@ class MultiAccountManager(context: Context) {
             email = cleanEmail,
             photoUrl = cleanPhoto,
             lastActiveAtMs = existing?.lastActiveAtMs ?: System.currentTimeMillis(),
-            hasSavedCredential = (existing?.hasSavedCredential == true) && !readCredential(uid).isNullOrEmpty()
+            hasSavedCredential = (existing?.hasSavedCredential == true) || prefs.contains(credKey(uid))
         )
         current.removeAll { it.uid == uid }
         current.add(0, updated)

@@ -63,7 +63,6 @@ fun PublicPostsFeedTab(
     directoryProfiles: List<PublicProfile>,
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
-    onAddPostToStory: ((ProfilePost) -> Unit)?,
     onInspectUserProfile: (String) -> Unit,
     isOfficialImaChat: Boolean = false,
     onModeratePost: ((ProfilePost) -> Unit)? = null,
@@ -227,15 +226,6 @@ fun PublicPostsFeedTab(
                             profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
                         }
                     },
-                    onAddToStoryClick = if (onAddPostToStory != null) {
-                        {
-                            if (post.allowShare || isOwner) {
-                                onAddPostToStory(post)
-                            } else {
-                                profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
-                            }
-                        }
-                    } else null,
                     onSaveClick = { profileViewModel.toggleSavePost(post) },
                     onTogglePinClick = if (isOwner) {
                         { profileViewModel.togglePostPin(post) }
@@ -350,12 +340,6 @@ fun PublicPostsFeedTab(
                     }
                 }
             },
-            onShareToStory = if (onAddPostToStory != null) {
-                {
-                    shareSheetPost = null
-                    onAddPostToStory(livePost)
-                }
-            } else null,
             onSystemShare = {
                 val postUrl = PostShareLinkUtils.buildPostUrl(livePost.id)
                 if (postUrl.isNotBlank()) {

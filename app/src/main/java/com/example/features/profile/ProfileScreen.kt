@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOff
@@ -185,7 +186,6 @@ fun ProfileScreen(
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
-    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onStartChatWithUser: (PublicProfile) -> Unit,
     onCallUser: ((PublicProfile) -> Unit)? = null,
     onChangeUsernameClick: () -> Unit,
@@ -277,7 +277,6 @@ fun ProfileScreen(
                         onSharePostToUser = onSharePostToUser,
                         onShareProfileToChat = onShareProfileToChat,
                         onShareProfileToUser = onShareProfileToUser,
-                        onAddPostToStory = onAddPostToStory,
                         onInspectUserProfile = { nextUid -> inspectedUserUid = nextUid },
                         onBack = { inspectedUserUid = null },
                         onMessageClick = {
@@ -286,6 +285,8 @@ fun ProfileScreen(
                         },
                         onCallClick = onCallUser?.let { cb -> { cb(target) } },
                         autoPlayPostVideos = autoPlayPostVideos,
+                        isBlockedByMe = profileViewModel.blockedUsers.collectAsStateWithLifecycle().value.any { it.blockedUid == target.uid },
+                        onUnblockUser = { profileViewModel.unblockUser(target.uid) },
                         isOfficialImaChat = isOfficialImaChat,
                         onModeratePost = onModeratePost
                     )
@@ -754,20 +755,33 @@ fun ProfileScreen(
                                     group = "Profil",
                                     colorRole = LiveColorRole.SURFACE_DARK,
                                     shape = RoundedCornerShape(18.dp),
-                                    showBadge = false,
-                                    modifier = Modifier.weight(1f)
+                                    showBadge = false
                                 ) {
-                                    ProfileSecondaryTonalButton(
-                                        text = "Paylaş",
-                                        icon = Icons.Rounded.Share,
+                                    Surface(
                                         onClick = {
                                             ownProfileShareError = null
                                             showOwnProfileShareSheet = true
                                         },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        ),
+                                        tonalElevation = 1.dp,
                                         modifier = Modifier
-                                            .fillMaxWidth()
+                                            .size(50.dp)
                                             .testTag("profile_share_button")
-                                    )
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "Paylaş",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -855,7 +869,6 @@ fun ProfileScreen(
                             directoryProfiles = directory,
                             onSharePostToChat = onSharePostToChat,
                             onSharePostToUser = onSharePostToUser,
-                            onAddPostToStory = onAddPostToStory,
                             onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
                             onAddPostClick = {
                                 editingPost = null
@@ -2331,13 +2344,14 @@ fun OtherUserProfileScreen(
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
-    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onOpenStatusGroup: ((StatusAuthorGroup) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onBack: () -> Unit,
     onMessageClick: () -> Unit,
     onCallClick: (() -> Unit)? = null,
     autoPlayPostVideos: Boolean = true,
+    isBlockedByMe: Boolean = false,
+    onUnblockUser: (() -> Unit)? = null,
     isOfficialImaChat: Boolean = false,
     onModeratePost: ((ProfilePost) -> Unit)? = null
 ) {
@@ -2383,6 +2397,7 @@ fun OtherUserProfileScreen(
         targetPrivate = target.privateAccount,
         isFollowing = isFollowing
     ).collectAsStateWithLifecycle(emptyList())
+    val mutualFollowersCount = visibleTargetFollowers.count { it.followerUid in myFollowingUids }
 
     var showReportDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
@@ -2483,17 +2498,30 @@ fun OtherUserProfileScreen(
                                         showReportDialog = true
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(strings.block, color = ErrorRed) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Block, contentDescription = null, tint = ErrorRed)
-                                    },
-                                    onClick = {
-                                        showMoreActionsMenu = false
-                                        profileViewModel.blockUser(target)
-                                        onBack()
-                                    }
-                                )
+                                if (isBlockedByMe && onUnblockUser != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Engeli Kaldır", color = PrimaryBlue) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.LockOpen, contentDescription = null, tint = PrimaryBlue)
+                                        },
+                                        onClick = {
+                                            showMoreActionsMenu = false
+                                            onUnblockUser()
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text(strings.block, color = ErrorRed) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = ErrorRed)
+                                        },
+                                        onClick = {
+                                            showMoreActionsMenu = false
+                                            profileViewModel.blockUser(target)
+                                            onBack()
+                                        }
+                                    )
+                                }
                             }
                         }
                     },
@@ -2662,6 +2690,51 @@ fun OtherUserProfileScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    if (isBlockedByMe) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ErrorRed.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .testTag("other_profile_blocked_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Block,
+                                    contentDescription = "Engellediğiniz kişi",
+                                    tint = ErrorRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Engellediğiniz kişi",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ErrorRed,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onUnblockUser != null) {
+                                    TextButton(
+                                        onClick = onUnblockUser,
+                                        modifier = Modifier.testTag("other_profile_unblock_button")
+                                    ) {
+                                        Text(
+                                            text = "Engeli Kaldır",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ErrorRed
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2769,6 +2842,15 @@ fun OtherUserProfileScreen(
                                     icon = Icons.Rounded.PeopleOutline,
                                     liveEditKey = "following",
                                     onClick = { openFollowListsSheet(1) }
+                                )
+                            )
+                            add(
+                                ProfileStatItem(
+                                    count = mutualFollowersCount,
+                                    label = "Ortak",
+                                    accentColor = Color.White,
+                                    icon = Icons.Rounded.Handshake,
+                                    onClick = { openFollowListsSheet(0) }
                                 )
                             )
                         }
@@ -2955,7 +3037,6 @@ fun OtherUserProfileScreen(
                     directoryProfiles = directory,
                     onSharePostToChat = onSharePostToChat,
                     onSharePostToUser = onSharePostToUser,
-                    onAddPostToStory = onAddPostToStory,
                     onInspectUserProfile = onInspectUserProfile,
                     onAddPostClick = {},
                     onEditPost = {},

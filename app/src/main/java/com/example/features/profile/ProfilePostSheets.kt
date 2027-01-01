@@ -825,7 +825,6 @@ fun PostShareSheet(
     errorMessage: String? = null,
     onShareToChat: (ChatRoom, String) -> Unit,
     onShareToUser: (PublicProfile, String) -> Unit,
-    onShareToStory: (() -> Unit)? = null,
     onSystemShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -913,44 +912,6 @@ fun PostShareSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Kapat")
-                }
-            }
-
-            if (onShareToStory != null) {
-                Surface(
-                    onClick = onShareToStory,
-                    enabled = sendingTargetKey == null,
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("post_share_to_story_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = "Hikayeye Ekle",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
                 }
             }
 

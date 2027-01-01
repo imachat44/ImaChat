@@ -163,7 +163,6 @@ fun ProfilePostsSection(
     directoryProfiles: List<PublicProfile> = emptyList(),
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
-    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onAddPostClick: () -> Unit,
     onEditPost: (ProfilePost) -> Unit,
@@ -348,15 +347,6 @@ fun ProfilePostsSection(
                                     profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
                                 }
                             },
-                            onAddToStoryClick = if (onAddPostToStory != null) {
-                                {
-                                    if (post.allowShare || isOwner) {
-                                        onAddPostToStory(post)
-                                    } else {
-                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
-                                    }
-                                }
-                            } else null,
                             onTaggedUserClick = { handle ->
                                 val target = directoryProfiles.firstOrNull {
                                     it.username.equals(handle, ignoreCase = true)
@@ -495,16 +485,6 @@ fun ProfilePostsSection(
                                     profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
                                 }
                             },
-                            onAddToStoryClick = if (onAddPostToStory != null) {
-                                {
-                                    if (activeDetailPost.allowShare || isOwner) {
-                                        selectedDetailPostId = null
-                                        onAddPostToStory(activeDetailPost)
-                                    } else {
-                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
-                                    }
-                                }
-                            } else null,
                             onSaveClick = { profileViewModel.toggleSavePost(activeDetailPost) },
                             onTogglePinClick = if (isOwner) {
                                 { profileViewModel.togglePostPin(activeDetailPost) }
@@ -626,12 +606,6 @@ fun ProfilePostsSection(
                     }
                 }
             },
-            onShareToStory = if (onAddPostToStory != null) {
-                {
-                    shareSheetPost = null
-                    onAddPostToStory(livePost)
-                }
-            } else null,
             onSystemShare = {
                 val postUrl = PostShareLinkUtils.buildPostUrl(livePost.id)
                 if (postUrl.isNotBlank()) {
@@ -710,7 +684,6 @@ private fun ProfileFeedPostItem(
     onLikesCountClick: () -> Unit,
     onCommentClick: () -> Unit,
     onShareClick: () -> Unit,
-    onAddToStoryClick: (() -> Unit)?,
     onTaggedUserClick: (String) -> Unit,
     onControlsClick: () -> Unit,
     onEditClick: () -> Unit,
@@ -734,7 +707,6 @@ private fun ProfileFeedPostItem(
         onLikesCountClick = onLikesCountClick,
         onCommentClick = onCommentClick,
         onShareClick = onShareClick,
-        onAddToStoryClick = onAddToStoryClick,
         onSaveClick = { profileViewModel.toggleSavePost(post) },
         onTogglePinClick = if (isOwner) {
             { profileViewModel.togglePostPin(post) }
@@ -1054,7 +1026,6 @@ fun ProfilePostCard(
     onLikesCountClick: () -> Unit,
     onCommentClick: () -> Unit,
     onShareClick: () -> Unit,
-    onAddToStoryClick: (() -> Unit)? = null,
     onSaveClick: () -> Unit,
     onTogglePinClick: (() -> Unit)? = null,
     onTaggedUserClick: (String) -> Unit = {},
@@ -1636,23 +1607,6 @@ fun ProfilePostCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                    }
-
-                    // Add to Story
-                    if (onAddToStoryClick != null) {
-                        IconButton(
-                            onClick = onAddToStoryClick,
-                            modifier = Modifier
-                                .alpha(if (shareAllowed) 1f else 0.45f)
-                                .testTag("add_post_to_story_${post.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = "Hikayeye ekle",
-                                tint = Turquoise,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
                 }

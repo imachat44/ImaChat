@@ -543,13 +543,18 @@ class AdminControlRepository(
             if (targetUid.isBlank() || targetUid == uid) {
                 return Result.failure(IllegalArgumentException("Resmi @imachat hesabı silinemez."))
             }
+            val purgeAfterMs = com.example.features.auth.AccountClosureLifecycle
+                .computeAdminPurgeAfterMs(System.currentTimeMillis())
             db.document(modPath).set(
                 mapOf(
                     "uid" to targetUid,
                     "status" to "DELETED",
-                    "reason" to reason.trim().ifBlank { "Hesap @imachat yönetimi tarafından kalıcı olarak silindi." }.take(300),
-                    "durationLabel" to "Kalıcı Silme",
+                    "reason" to reason.trim().ifBlank { "Hesap @imachat yönetimi tarafından silindi. 7 gün içinde tüm veriler kalıcı olarak kaldırılacaktır." }.take(300),
+                    "durationLabel" to "Kalıcı Silme (7 Gün)",
                     "suspendedUntil" to null,
+                    "deletedAt" to FieldValue.serverTimestamp(),
+                    "purgeAfter" to Timestamp(Date(purgeAfterMs)),
+                    "purged" to false,
                     "updatedByUid" to uid,
                     "updatedByUsername" to adminUsername.trim().ifBlank { "imachat" }.take(40),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -558,6 +563,13 @@ class AdminControlRepository(
 
             runCatching { db.collection("public_profiles").document(targetUid).delete().await() }
             runCatching { db.collection("users").document(targetUid).delete().await() }
+
+            runCatching {
+                val postsSnap = db.collection("posts").whereEqualTo("authorUid", targetUid).get().await()
+                for (postDoc in postsSnap.documents) {
+                    runCatching { postDoc.reference.delete().await() }
+                }
+            }
 
             val rawName = targetUsername?.trim()?.removePrefix("@")?.trim().orEmpty()
             if (rawName.length >= 3) {
